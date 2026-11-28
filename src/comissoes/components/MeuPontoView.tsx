@@ -4,7 +4,7 @@ import{formatCurrency}from'../utils/storage';
 import{getWorkWeekBounds,getDescontosValesBounds}from'../utils/caixaSemanalStorage';
 import{diaEspecial,diasEspeciaisDoAno,diasEntre,ehFeriado}from'../../lib/feriados';
 import{PontoJornada,PontoRegistro,limitarInicioPonto,PONTO_DATA_INICIO,fmtHM,hhmm,hojeStr,jornadaDoDia,minutosPrevistos,somarDias}from'../../lib/pontoCalc';
-import{analisarSemanaPonto,calcularSalarioPonto,minutosDiferencaSemanaBanco,getDestinacaoExtras,setDestinacaoExtras}from'../utils/salarioPonto';
+import{analisarSemanaPonto,calcularSalarioPonto,minutosDiferencaSemanaBanco,normalizarDestinacao,lerDestinacaoLocal,setDestinacaoExtras}from'../utils/salarioPonto';
 import{Clock3,CalendarDays,WalletCards,Coffee,ChevronLeft,ChevronRight,Pencil}from'lucide-react';
 import{BancoHorasLancamentos}from'../../components/ponto/BancoHorasLancamentos';
 import{RegistroModal}from'../../components/ponto/PontoModals';
@@ -42,7 +42,7 @@ export const MeuPontoView:React.FC<{colaboradorId:string;nome:string;salarioBase
  const[editReg,setEditReg]=useState<{funcionario_id:string;data:string;reg:PontoRegistro|null}|null>(null);
  const[reloadKey,setReloadKey]=useState(0);
  // Tempo real: batidas, banco de horas e decisão do DSR (de outro admin/aba) atualizam a semana na hora.
- const rtTick=useRealtimeReload(['ponto_registros','ponto_banco_horas','ponto_dsr_semanal','ponto_jornadas']);
+ const rtTick=useRealtimeReload(['ponto_funcionarios','ponto_registros','ponto_banco_horas','ponto_dsr_semanal','ponto_jornadas']);
  // Decisão do DSR da semana exibida: true/false salvo no Supabase; null = automático (sem decisão salva).
  const[dsrDecisao,setDsrDecisao]=useState<boolean|null>(null);
  const[dsrInfo,setDsrInfo]=useState<{alterado_por:string|null;alterado_em:string}|null>(null);
@@ -51,11 +51,19 @@ export const MeuPontoView:React.FC<{colaboradorId:string;nome:string;salarioBase
  // Semana de pagamento do ponto: sempre o ciclo anterior ao exibido (ex.: ciclo 17/10 a 23/10, inclusive no sábado 24/10 -> ponto de 10/10 a 16/10).
  const pagamentoOffset=-1;
  const[weekOffset,setWeekOffset]=useState<number>(pagamentoOffset);
- const [destinacaoExtra, setDestinacaoExtra] = useState<'pagar' | 'folga'>(() => canEdit ? getDestinacaoExtras(colaboradorId) : 'pagar');
- const handleSetDestinacao = (val: 'pagar' | 'folga') => {
-   if (!canEdit) return;
+ // Vem do banco (ponto_funcionarios.destinacao_extra): o que o admin escolhe aparece igual no celular do colaborador.
+ const [destinacaoExtra, setDestinacaoExtra] = useState<'pagar' | 'folga'>('pagar');
+ const handleSetDestinacao = async (val: 'pagar' | 'folga') => {
+   if (!canEdit || !func) return;
+   const anterior = destinacaoExtra;
    setDestinacaoExtra(val);
    setDestinacaoExtras(colaboradorId, val);
+   const { error } = await supabase.from('ponto_funcionarios').update({ destinacao_extra: val }).eq('id', func.id);
+   if (error) {
+     setDestinacaoExtra(anterior);
+     setDestinacaoExtras(colaboradorId, anterior);
+     showAlert(`Erro ao salvar a destinação das horas extras: ${error.message}`);
+   }
  };
 
  const bounds=useMemo(()=>getWorkWeekBounds(weekOffset),[weekOffset]);
@@ -70,9 +78,18 @@ export const MeuPontoView:React.FC<{colaboradorId:string;nome:string;salarioBase
  useEffect(()=>{
    let ok=true;
    (async()=>{
-     const{data:f}=await supabase.from('ponto_funcionarios').select('id,numero_relogio,tolerancia_minutos').eq('colaborador_id',colaboradorId).eq('ativo',true).maybeSingle();
+     const{data:f}=await supabase.from('ponto_funcionarios').select('id,numero_relogio,tolerancia_minutos,destinacao_extra').eq('colaborador_id',colaboradorId).eq('ativo',true).maybeSingle();
      if(!ok)return;
      setFunc(f||null);
+     if(f){
+       let dest=normalizarDestinacao(f.destinacao_extra);
+       // Migração única: admin que já tinha 'banco de horas' salvo só neste navegador passa a gravar no banco.
+       if(canEdit&&dest==='pagar'&&lerDestinacaoLocal(colaboradorId)==='folga'){
+         dest='folga';
+         await supabase.from('ponto_funcionarios').update({destinacao_extra:'folga'}).eq('id',f.id);
+       }
+       if(ok)setDestinacaoExtra(dest);
+     }
      if(f){
        const [rRes,jRes,bRes,dsrDec,dsrAlt]=await Promise.all([
          supabase.from('ponto_registros').select('*').eq('funcionario_id',f.id).gte('data',limitarInicioPonto(bounds.start)).lte('data',bounds.end),

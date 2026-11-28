@@ -17,14 +17,25 @@ import { resumoExtras, detalheFeriado, ehFeriado, valorHora, valorDiaria, valorM
 
 export type DestinacaoExtras = 'pagar' | 'folga';
 
-// A destinação continua guardada no navegador (sem migração de banco nesta etapa).
-// Todo acesso passa por estas duas funções.
+// A destinação (pagar extras ou levar ao banco de horas) é guardada no banco (ponto_funcionarios.destinacao_extra),
+// para o celular do colaborador ver o mesmo que o administrador definiu. O localStorage fica só como cache/legado.
 const chaveDestinacao = (colaboradorId: string) => `rpro_ponto_dest_${colaboradorId}`;
 
+/** Normaliza o valor vindo do banco: 'folga' = banco de horas; qualquer outra coisa = pagar. */
+export function normalizarDestinacao(v: unknown): DestinacaoExtras {
+  return v === 'folga' ? 'folga' : 'pagar';
+}
+
+/** Valor salvo neste navegador (legado), ou null se nunca foi definido. */
+export function lerDestinacaoLocal(colaboradorId: string): DestinacaoExtras | null {
+  try {
+    const v = localStorage.getItem(chaveDestinacao(colaboradorId));
+    return v === null ? null : normalizarDestinacao(v);
+  } catch { return null; }
+}
+
 export function getDestinacaoExtras(colaboradorId: string): DestinacaoExtras {
-  let v: string | null = null;
-  try { v = localStorage.getItem(chaveDestinacao(colaboradorId)); } catch { /* sem storage: usa o padrão */ }
-  return (v || 'pagar') === 'pagar' ? 'pagar' : 'folga';
+  return lerDestinacaoLocal(colaboradorId) ?? 'pagar';
 }
 
 export function setDestinacaoExtras(colaboradorId: string, destinacao: DestinacaoExtras): void {

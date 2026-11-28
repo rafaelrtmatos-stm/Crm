@@ -12,7 +12,7 @@ import { buscarDecisaoDsr } from '../../lib/pontoDsr';
 import {
   analisarSemanaPonto,
   calcularSalarioPonto,
-  getDestinacaoExtras,
+  normalizarDestinacao,
   DiaPontoAnalisado,
   ResultadoSalarioPonto,
 } from './salarioPonto';
@@ -34,9 +34,9 @@ export async function calcularPontoSalarioColab(
   c: any,
   pointBounds: { start: string; end: string }
 ): Promise<PontoSalarioSemana | null> {
-    let { data: f } = await supabase.from('ponto_funcionarios').select('id, tolerancia_minutos').eq('colaborador_id', c.id).maybeSingle();
+    let { data: f } = await supabase.from('ponto_funcionarios').select('id, tolerancia_minutos, destinacao_extra').eq('colaborador_id', c.id).maybeSingle();
     if (!f) {
-      const { data: f2 } = await supabase.from('ponto_funcionarios').select('id, tolerancia_minutos').eq('id', c.id).maybeSingle();
+      const { data: f2 } = await supabase.from('ponto_funcionarios').select('id, tolerancia_minutos, destinacao_extra').eq('id', c.id).maybeSingle();
       f = f2;
     }
     if (!f) return null;
@@ -63,7 +63,7 @@ export async function calcularPontoSalarioColab(
       salarioMensal: Number(c.salario_base) || 0,
       tolerancia: tol,
       dias: dias.map((d) => d.dia),
-      destinacao: getDestinacaoExtras(c.id),
+      destinacao: normalizarDestinacao(f.destinacao_extra),
       modalidade: c.modalidade_remuneracao,
       debitoMin: debMin,
       descontarDSR: dsrDecisao,
