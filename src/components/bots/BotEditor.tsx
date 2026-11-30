@@ -10,7 +10,7 @@ import { ArrowLeft, Save, Play, Trash2, Plus, X, Upload, AlertTriangle, Zap, Ima
 import { Button, Badge, cn } from '../SharedUI';
 import { showAlert, showConfirm } from '../../lib/notify';
 import { supabase } from '../../supabase';
-import { Bot, Passo, TipoPasso, Gatilho, INFO_PASSO, saidasDoPasso, novoPasso, salvarBot, enviarMidiaBot } from '../../lib/bots';
+import { Bot, Passo, TipoPasso, Gatilho, INFO_PASSO, saidasDoPasso, novoPasso, salvarBot, enviarMidiaBot, rotuloCondicao } from '../../lib/bots';
 import { Toggle, inputCls, labelCls } from '../robozinho/ui';
 import { useGravadorAudio, formatarDuracao } from '../../lib/gravadorAudio';
 
@@ -22,7 +22,7 @@ const resumo = (p: Passo): string => {
   switch (p.tipo) {
     case 'mensagem': return [d.midia ? `[${d.midia.tipo}]` : d.midiaPendente ? `[${d.midiaPendente} — reenviar]` : '', d.texto || ''].filter(Boolean).join(' ') || 'Mensagem vazia';
     case 'reacao': return d.emoji || '👍';
-    case 'pausa': return d.modo === 'resposta' ? 'Até o cliente responder' : d.modo === 'horario' ? 'Por horário' : `${Number(d.segundos) || 0} s`;
+    case 'pausa': return d.modo === 'condicoes' ? `O que vier primeiro: ${(d.condicoes || []).length} condição(ões)` : d.modo === 'resposta' ? 'Até o cliente responder' : d.modo === 'horario' ? 'Por horário' : `${Number(d.segundos) || 0} s`;
     case 'condicao_ia': return `${(d.opcoes || []).length} opção(ões)`;
     case 'condicao': return `${(d.regras || []).length} regra(s)`;
     case 'validacao': return `Formato: ${d.formato}`;
@@ -72,7 +72,7 @@ const Formulario = ({ passo, onChange, bots, etapas }: { passo: Passo; onChange:
   const arquivo = useRef<HTMLInputElement>(null);
 
   // Remover um item de lista reindexa as saídas (o1 vira o0 etc.).
-  const removerItem = (lista: 'opcoes' | 'regras' | 'faixas', prefixo: string, i: number) => {
+  const removerItem = (lista: 'opcoes' | 'regras' | 'faixas' | 'condicoes', prefixo: string, i: number) => {
     const itens = [...(d[lista] || [])];
     itens.splice(i, 1);
     const saidas: Record<string, string | null> = { ...passo.saidas };
@@ -172,12 +172,60 @@ const Formulario = ({ passo, onChange, bots, etapas }: { passo: Passo; onChange:
         <div className="space-y-3">
           <div>
             <label className={labelCls}>Esperar</label>
-            <select value={d.modo || 'tempo'} onChange={e => onChange({ ...passo, dados: { ...d, modo: e.target.value, faixas: d.faixas || [{ de: '08:30', ate: '12:00', dias: [1, 2, 3, 4, 5, 6] }] }, saidas: {} })} className={cn(inputCls, 'bg-slate-900')}>
+            <select value={d.modo || 'tempo'} onChange={e => onChange({ ...passo, dados: { ...d, modo: e.target.value, faixas: d.faixas || [{ de: '08:30', ate: '12:00', dias: [1, 2, 3, 4, 5, 6] }], condicoes: d.condicoes || [{ tipo: 'resposta' }, { tipo: 'tempo', segundos: 3600 }] }, saidas: {} })} className={cn(inputCls, 'bg-slate-900')}>
+              <option value="condicoes">Várias condições (igual ao Kommo)</option>
               <option value="tempo">Um tempo</option>
               <option value="resposta">Até o cliente responder</option>
               <option value="horario">Pelo horário</option>
             </select>
           </div>
+          {d.modo === 'condicoes' && (
+            <div className="space-y-2">
+              <p className="text-[10px] text-white/40">Segue pela condição que acontecer primeiro. Cada uma tem a sua seta.</p>
+              {(d.condicoes || []).map((c: any, i: number) => {
+                const trocar = (novo: any) => set({ condicoes: d.condicoes.map((x: any, j: number) => j === i ? novo : x) });
+                const unidadeC = c.unidade || (c.segundos % 86400 === 0 ? 'dia' : c.segundos % 3600 === 0 ? 'hora' : c.segundos % 60 === 0 ? 'min' : 'seg');
+                return (
+                  <div key={i} className="p-2 rounded-xl bg-white/5 border border-white/10 space-y-2">
+                    <div className="flex items-center gap-2">
+                      <select value={c.tipo} onChange={e => trocar(e.target.value === 'tempo' ? { tipo: 'tempo', segundos: 3600 } : e.target.value === 'horario' ? { tipo: 'horario', de: '08:30', ate: '18:00', dias: [1, 2, 3, 4, 5, 6] } : { tipo: 'resposta' })} className={cn(inputCls, 'bg-slate-900 text-xs py-1.5')}>
+                        <option value="resposta">Mensagem recebida</option>
+                        <option value="tempo">Tempo (cronômetro)</option>
+                        <option value="horario">Horário de funcionamento</option>
+                      </select>
+                      <button onClick={() => removerItem('condicoes', 'c', i)} className="text-white/40 hover:text-rose-400" aria-label="Remover condição"><Trash2 size={13} /></button>
+                    </div>
+                    {c.tipo === 'tempo' && (
+                      <div className="flex gap-2">
+                        <input type="number" min={1} value={Math.round((Number(c.segundos) || 0) / mult[unidadeC])} onChange={e => trocar({ ...c, unidade: unidadeC, segundos: Math.max(1, Number(e.target.value) || 1) * mult[unidadeC] })} className={inputCls} />
+                        <select value={unidadeC} onChange={e => trocar({ ...c, unidade: e.target.value, segundos: Math.max(1, Math.round((Number(c.segundos) || 0) / mult[unidadeC])) * mult[e.target.value] })} className={cn(inputCls, 'bg-slate-900 w-28')}>
+                          <option value="seg">segundos</option><option value="min">minutos</option><option value="hora">horas</option><option value="dia">dias</option>
+                        </select>
+                      </div>
+                    )}
+                    {c.tipo === 'horario' && (
+                      <>
+                        <div className="flex items-center gap-2">
+                          <input type="time" value={c.de} onChange={e => trocar({ ...c, de: e.target.value })} className={inputCls} />
+                          <span className="text-white/40 text-xs">às</span>
+                          <input type="time" value={c.ate} onChange={e => trocar({ ...c, ate: e.target.value })} className={inputCls} />
+                        </div>
+                        <div className="flex gap-1">
+                          {['D', 'S', 'T', 'Q', 'Q', 'S', 'S'].map((l, dia) => {
+                            const on = (c.dias || []).includes(dia);
+                            return <button key={dia} onClick={() => trocar({ ...c, dias: on ? c.dias.filter((y: number) => y !== dia) : [...(c.dias || []), dia] })}
+                              className={cn('w-7 h-7 rounded-lg text-[10px] font-black', on ? 'bg-primary-500 text-slate-950' : 'bg-white/5 text-white/40')}>{l}</button>;
+                          })}
+                        </div>
+                      </>
+                    )}
+                    <p className="text-[10px] text-white/40">Seta: {rotuloCondicao(c)}</p>
+                  </div>
+                );
+              })}
+              <Button variant="secondary" icon={Plus} onClick={() => set({ condicoes: [...(d.condicoes || []), { tipo: 'tempo', segundos: 3600 }] })}>Condição</Button>
+            </div>
+          )}
           {(d.modo || 'tempo') === 'tempo' && (
             <div className="flex gap-2">
               <input type="number" min={1} value={Math.round((Number(d.segundos) || 0) / mult[unidade])} onChange={e => set({ segundos: Math.max(1, Number(e.target.value) || 1) * mult[unidade] })} className={inputCls} />

@@ -62,21 +62,22 @@ export function importarKommo(json: any): Omit<Bot, 'id' | 'lancados' | 'conclui
         break;
       case 'waits': {
         const conds: any[] = pr.conditions || [];
-        const timer = conds.find(c => c.event?.source === 'timer');
-        const msg = conds.find(c => c.event?.source === 'message');
-        const horarios = conds.filter(c => c.event?.source === 'working-time');
         const alvo = (c: any) => c?.action?.type === 'finish' ? null : (c?.action ? id(c.action.step) : null);
-        if (horarios.length) {
-          const faixas = horarios.map(c => ({ de: c.settings?.time_from || '00:00', ate: c.settings?.time_to || '00:00', dias: (c.settings?.week_days || []).map((d: number) => d % 7) }));
-          const saidas: Record<string, string | null> = {};
-          horarios.forEach((c, i) => { saidas[`f${i}`] = alvo(c); });
-          saidas.senao = null;
-          passos.push({ id: meuId, tipo: 'pausa', x: pos.x, y: pos.y, dados: { modo: 'horario', faixas }, saidas });
-          if (msg) avisos.push('Uma pausa por horário também esperava mensagem do cliente; essa parte não foi importada.');
-        } else if (msg) {
-          passos.push({ id: meuId, tipo: 'pausa', x: pos.x, y: pos.y, dados: { modo: 'resposta', timeoutSegundos: Number(timer?.event?.delay) || 86400 }, saidas: { resposta: alvo(msg), timeout: timer ? alvo(timer) : null } });
-        } else if (timer) {
-          passos.push({ id: meuId, tipo: 'pausa', x: pos.x, y: pos.y, dados: { modo: 'tempo', segundos: Number(timer.event?.delay) || 5 }, saidas: { proximo: alvo(timer) } });
+        // Igual ao Kommo: um bloco só, com as mesmas condições na mesma ordem; segue pela que acontecer primeiro.
+        const condicoes: any[] = [];
+        const saidas: Record<string, string | null> = {};
+        conds.forEach((c) => {
+          const src = c.event?.source;
+          let cond: any = null;
+          if (src === 'message') cond = { tipo: 'resposta' };
+          else if (src === 'timer') cond = { tipo: 'tempo', segundos: Number(c.event?.delay) || 5 };
+          else if (src === 'working-time') cond = { tipo: 'horario', de: c.settings?.time_from || '00:00', ate: c.settings?.time_to || '00:00', dias: (c.settings?.week_days || []).map((d: number) => d % 7) };
+          if (!cond) { avisos.push(`Condição "${src}" de uma pausa do Kommo não existe no CRM e foi pulada.`); return; }
+          saidas[`c${condicoes.length}`] = alvo(c);
+          condicoes.push(cond);
+        });
+        if (condicoes.length) {
+          passos.push({ id: meuId, tipo: 'pausa', x: pos.x, y: pos.y, dados: { modo: 'condicoes', condicoes }, saidas });
         } else {
           alias[meuId] = gotoFinal;
         }

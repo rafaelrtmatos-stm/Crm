@@ -48,10 +48,31 @@ export const INFO_PASSO: Record<TipoPasso, { nome: string; cor: string; descrica
 };
 
 // Saídas de cada passo, na ordem em que aparecem no bloco.
+// Pausa "como no Kommo": várias condições no mesmo bloco; segue pela que acontecer PRIMEIRO.
+export type CondicaoPausa = { tipo: 'resposta' } | { tipo: 'tempo'; segundos: number } | { tipo: 'horario'; de: string; ate: string; dias: number[] };
+const DIAS = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
+export function formatarSegundos(seg: number): string {
+  const s = Number(seg) || 0;
+  if (s % 86400 === 0 && s >= 86400) return `${s / 86400} dia(s)`;
+  if (s % 3600 === 0 && s >= 3600) return `${s / 3600} h`;
+  if (s % 60 === 0 && s >= 60) return `${s / 60} min`;
+  return `${s} s`;
+}
+export function rotuloCondicao(c: any): string {
+  if (c?.tipo === 'resposta') return 'Cliente respondeu';
+  if (c?.tipo === 'tempo') return `Passou ${formatarSegundos(c.segundos)}`;
+  if (c?.tipo === 'horario') {
+    const dias = (c.dias || []).length === 7 || !(c.dias || []).length ? 'todo dia' : (c.dias || []).slice().sort().map((d: number) => DIAS[d]).join(', ');
+    return `Horário ${c.de}–${c.ate} (${dias})`;
+  }
+  return 'Condição';
+}
+
 export function saidasDoPasso(p: Passo): { chave: string; rotulo: string }[] {
   const d = p.dados || {};
   switch (p.tipo) {
     case 'pausa':
+      if (d.modo === 'condicoes') return (d.condicoes || []).map((c: any, i: number) => ({ chave: `c${i}`, rotulo: rotuloCondicao(c) }));
       if (d.modo === 'resposta') return [{ chave: 'resposta', rotulo: 'Cliente respondeu' }, { chave: 'timeout', rotulo: 'Sem resposta' }];
       if (d.modo === 'horario') return [...(d.faixas || []).map((f: any, i: number) => ({ chave: `f${i}`, rotulo: `${f.de}–${f.ate}` })), { chave: 'senao', rotulo: 'Fora dos horários' }];
       return [{ chave: 'proximo', rotulo: '' }];

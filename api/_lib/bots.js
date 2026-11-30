@@ -179,6 +179,32 @@ async function executar(phone, bot, passoId, sessao, vars, { emLinha = true } = 
         break;
       case 'pausa': {
         const modo = d.modo || 'tempo';
+        if (modo === 'condicoes') {
+          // Igual ao Kommo ("logic: or"): segue pela condição que acontecer PRIMEIRO.
+          //  - horário: se já estiver dentro da faixa agora, segue na hora; senão, quando a faixa abrir (cron).
+          //  - tempo: quando o tempo passar (cron; curto roda aqui mesmo).
+          //  - resposta: quando o cliente mandar mensagem (processarMensagemBots).
+          const conds = d.condicoes || [];
+          const l = agoraLocal();
+          const iHorario = conds.findIndex((c) => c.tipo === 'horario' && dentroDaFaixa(c, l));
+          if (iHorario >= 0) { proximo = s[`c${iHorario}`] ?? null; break; }
+          const tempos = conds.map((c, i) => ({ c, i })).filter((x) => x.c.tipo === 'tempo');
+          const menor = tempos.sort((a, b) => (Number(a.c.segundos) || 0) - (Number(b.c.segundos) || 0))[0];
+          const temOutra = conds.some((c) => c.tipo !== 'tempo');
+          if (menor && !temOutra && emLinha && (Number(menor.c.segundos) || 0) <= PAUSA_EM_LINHA_MAX_S) {
+            await new Promise((ok) => setTimeout(ok, (Number(menor.c.segundos) || 0) * 1000));
+            proximo = s[`c${menor.i}`] ?? null; break;
+          }
+          await gravarSessao(phone, sessao, { botId: bot.id, passo: passo.id, vars, esperando: {
+            tipo: 'condicoes',
+            ate: menor ? new Date(Date.now() + (Number(menor.c.segundos) || 0) * 1000).toISOString() : null,
+            saidaTempo: menor ? (s[`c${menor.i}`] ?? null) : null,
+            temTempo: !!menor,
+            resposta: conds.some((c) => c.tipo === 'resposta'),
+            saidaResposta: (() => { const i = conds.findIndex((c) => c.tipo === 'resposta'); return i >= 0 ? (s[`c${i}`] ?? null) : null; })(),
+          } });
+          return;
+        }
         if (modo === 'tempo') {
           const seg = Math.max(0, Number(d.segundos) || 0);
           if (emLinha && seg <= PAUSA_EM_LINHA_MAX_S) { await new Promise((ok) => setTimeout(ok, seg * 1000)); break; }
@@ -271,6 +297,13 @@ export async function processarMensagemBots({ phone, text, msg, senderName }) {
           const v = { ...(sessao.campos.vars || {}), ...vars };
           const s = await gravarSessao(phone, sessao, { ...sessao.campos, vars: v, esperando: null });
           await executar(phone, bot, esp.saida, s, v);
+        } else if (esp?.tipo === 'condicoes' && esp.resposta) {
+          const v = { ...(sessao.campos.vars || {}), ...vars };
+          const s = await gravarSessao(phone, sessao, { ...sessao.campos, vars: v, esperando: null });
+          await executar(phone, bot, esp.saidaResposta, s, v);
+        } else if (esp?.tipo === 'condicoes') {
+          // Pausa sem condição de resposta: guarda a última mensagem (pra condições seguintes) e continua esperando.
+          await gravarSessao(phone, sessao, { ...sessao.campos, vars: { ...(sessao.campos.vars || {}), ...vars } });
         }
         return true; // há bot cuidando desta conversa
       }
@@ -308,6 +341,18 @@ export async function retomarBotsVencidos() {
       } else if (esp.tipo === 'resposta' && esp.ate && esp.ate <= agora) {
         const s = await gravarSessao(phone, sessao, { ...sessao.campos, esperando: null });
         await executar(phone, bot, esp.saidaTimeout, s, vars, { emLinha: false }); feitos++;
+      } else if (esp.tipo === 'condicoes') {
+        const passo = (bot.passos || []).find((p) => p.id === sessao.campos.passo);
+        if (!passo) { await encerrarSessao(sessao); continue; }
+        const l = agoraLocal();
+        const iHorario = (passo.dados?.condicoes || []).findIndex((c) => c.tipo === 'horario' && dentroDaFaixa(c, l));
+        if (iHorario >= 0) {
+          const s = await gravarSessao(phone, sessao, { ...sessao.campos, esperando: null });
+          await executar(phone, bot, passo.saidas?.[`c${iHorario}`] ?? null, s, vars, { emLinha: false }); feitos++;
+        } else if (esp.temTempo && esp.ate && esp.ate <= agora) {
+          const s = await gravarSessao(phone, sessao, { ...sessao.campos, esperando: null });
+          await executar(phone, bot, esp.saidaTempo, s, vars, { emLinha: false }); feitos++;
+        }
       } else if (esp.tipo === 'horario') {
         const passo = (bot.passos || []).find((p) => p.id === sessao.campos.passo);
         const l = agoraLocal();
