@@ -2,17 +2,18 @@
 // Arraste uma seta até um espaço vazio para escolher o próximo passo; clique num bloco para editar.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ReactFlow, ReactFlowProvider, Background, Controls, MiniMap, Handle, Position, useReactFlow,
+  ReactFlow, ReactFlowProvider, Background, MiniMap, Handle, Position, useReactFlow, Panel, MarkerType,
   type Node, type Edge, type NodeProps, type Connection, type NodeChange,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { ArrowLeft, Save, Play, Trash2, Plus, X, Upload, AlertTriangle, Zap, Image as ImageIcon, Mic, Video, FileText, Square } from 'lucide-react';
+import { ArrowLeft, Save, Play, Trash2, Plus, X, Upload, AlertTriangle, Zap, Image as ImageIcon, Mic, Video, FileText, Square, Maximize2, Minimize2, Minus, Network, Code2, Download, Eye, List, Workflow } from 'lucide-react';
 import { Button, Badge, cn } from '../SharedUI';
 import { showAlert, showConfirm } from '../../lib/notify';
 import { supabase } from '../../supabase';
 import { Bot, Passo, TipoPasso, Gatilho, INFO_PASSO, saidasDoPasso, novoPasso, salvarBot, enviarMidiaBot, rotuloCondicao } from '../../lib/bots';
 import { Toggle, inputCls, labelCls } from '../robozinho/ui';
 import { useGravadorAudio, formatarDuracao } from '../../lib/gravadorAudio';
+import { organizarPassos, jsonDoBot, baixarJson, JanelaJson, PreviaBot, ListaDoBot } from './BotFerramentas';
 
 const TIPOS_MENU: TipoPasso[] = ['mensagem', 'reacao', 'pausa', 'condicao_ia', 'condicao', 'validacao', 'acao', 'iniciar_bot', 'fim'];
 const INICIO_ID = '__inicio__';
@@ -352,7 +353,19 @@ const EditorInterno = ({ bot, bots, onVoltar }: { bot: Bot; bots: Bot[]; onVolta
   const [alterado, setAlterado] = useState(false);
   const [etapas, setEtapas] = useState<{ id: string; nome: string }[]>([]);
   const origemConexao = useRef<{ no: string; saida: string } | null>(null);
-  const { screenToFlowPosition } = useReactFlow();
+  const { screenToFlowPosition, zoomIn, zoomOut, fitView } = useReactFlow();
+  const [telaCheia, setTelaCheia] = useState(false);
+  const [jsonAberto, setJsonAberto] = useState(false);
+  const [previaAberta, setPreviaAberta] = useState(false);
+  const [visao, setVisao] = useState<'fluxo' | 'lista'>(() => (typeof window !== 'undefined' && window.matchMedia?.('(max-width: 767px)').matches ? 'lista' : 'fluxo'));
+  const ajustarTela = () => setTimeout(() => fitView({ padding: 0.15, duration: 300 }), 60);
+  useEffect(() => { ajustarTela(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [telaCheia, visao]);
+  useEffect(() => {
+    if (!telaCheia) return;
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setTelaCheia(false); };
+    window.addEventListener('keydown', esc);
+    return () => window.removeEventListener('keydown', esc);
+  }, [telaCheia]);
 
   useEffect(() => {
     (async () => {
@@ -378,9 +391,10 @@ const EditorInterno = ({ bot, bots, onVoltar }: { bot: Bot; bots: Bot[]; onVolta
 
   const setas: Edge[] = useMemo(() => {
     const lista: Edge[] = [];
-    if (inicio) lista.push({ id: `${INICIO_ID}-${inicio}`, source: INICIO_ID, sourceHandle: 'proximo', target: inicio, style: { stroke: '#34d399' } });
+    const seta = (cor: string) => ({ style: { stroke: cor, strokeWidth: 2 }, markerEnd: { type: MarkerType.ArrowClosed, color: cor, width: 16, height: 16 } });
+    if (inicio) lista.push({ id: `${INICIO_ID}-${inicio}`, source: INICIO_ID, sourceHandle: 'proximo', target: inicio, ...seta('#34d399') });
     passos.forEach(p => (Object.entries(p.saidas || {}) as [string, string | null][]).forEach(([k, alvo]) => {
-      if (alvo && saidasDoPasso(p).some(s => s.chave === k)) lista.push({ id: `${p.id}-${k}-${alvo}`, source: p.id, sourceHandle: k, target: alvo, style: { stroke: INFO_PASSO[p.tipo].cor } });
+      if (alvo && saidasDoPasso(p).some(s => s.chave === k)) lista.push({ id: `${p.id}-${k}-${alvo}`, source: p.id, sourceHandle: k, target: alvo, ...seta(INFO_PASSO[p.tipo].cor) });
     }));
     return lista;
   }, [passos, inicio]);
@@ -412,7 +426,10 @@ const EditorInterno = ({ bot, bots, onVoltar }: { bot: Bot; bots: Bot[]; onVolta
   const adicionar = (tipo: TipoPasso) => {
     if (!menu) return;
     const doPasso = menu.origem && passos.find(p => p.id === menu.origem!.no);
-    const pos = (menu as any).aoLado && doPasso ? { x: doPasso.x + 300, y: doPasso.y } : screenToFlowPosition({ x: menu.x, y: menu.y });
+    const ultimo = passos[passos.length - 1];
+    const pos = (menu as any).aoLado && doPasso ? { x: doPasso.x + 320, y: doPasso.y }
+      : visao === 'lista' ? { x: (ultimo?.x ?? 0) + 320, y: ultimo?.y ?? 0 }
+      : screenToFlowPosition({ x: menu.x, y: menu.y });
     const novo = novoPasso(tipo, Math.round(pos.x), Math.round(pos.y));
     setPassos(ps => [...ps, novo]);
     if (menu.origem) ligar(menu.origem, novo.id);
@@ -454,12 +471,18 @@ const EditorInterno = ({ bot, bots, onVoltar }: { bot: Bot; bots: Bot[]; onVolta
   };
 
   return (
-    <div className="flex flex-col h-[calc(100dvh-130px)] md:h-[calc(100vh-170px)] min-h-[480px] md:min-h-[560px] rounded-2xl border border-white/10 overflow-hidden bg-slate-950">
+    <div className={cn('flex flex-col overflow-hidden bg-slate-950', telaCheia
+      ? 'fixed inset-0 z-[150] h-[100dvh]'
+      : 'h-[calc(100dvh-130px)] md:h-[calc(100vh-170px)] min-h-[480px] md:min-h-[560px] rounded-2xl border border-white/10')}>
       {/* barra do topo */}
       <div className="flex flex-wrap items-center gap-2 md:gap-3 px-3 md:px-4 py-2.5 md:py-3 border-b border-white/10 bg-slate-900/80">
         <button onClick={voltar} className="text-white/60 hover:text-white p-1" aria-label="Voltar"><ArrowLeft size={18} /></button>
         <input value={nome} onChange={e => mudar(() => setNome(e.target.value))} className="bg-transparent text-white font-black uppercase tracking-wider outline-none border-b border-transparent focus:border-white/30 flex-1 min-w-[120px] md:flex-none md:min-w-[180px]" />
         <div className="flex items-center gap-2 ml-auto flex-wrap justify-end">
+          <div className="flex rounded-xl border border-white/10 overflow-hidden h-8">
+            <button onClick={() => setVisao('fluxo')} className={cn('px-2.5 text-xs font-bold flex items-center gap-1', visao === 'fluxo' ? 'bg-white/10 text-white' : 'text-white/50')} title="Blocos ligados por setas"><Workflow size={13} /> Fluxo</button>
+            <button onClick={() => setVisao('lista')} className={cn('px-2.5 text-xs font-bold flex items-center gap-1', visao === 'lista' ? 'bg-white/10 text-white' : 'text-white/50')} title="Passos em ordem (melhor no celular)"><List size={13} /> Lista</button>
+          </div>
           <button onClick={() => setGatilhosAberto(v => !v)} className={cn('h-8 px-2.5 rounded-xl border text-xs font-bold flex items-center gap-1', gatilhosAberto ? 'bg-amber-500/15 border-amber-500/40 text-amber-200' : 'bg-white/5 border-white/10 text-white/70')}>
             <Zap size={13} /> Gatilhos{gatilhos.length ? ` · ${gatilhos.length}` : ''}
           </button>
@@ -493,6 +516,20 @@ const EditorInterno = ({ bot, bots, onVoltar }: { bot: Bot; bots: Bot[]; onVolta
             <button onClick={() => mudar(() => setGatilhos([...gatilhos, { tipo: 'palavra_chave', valor: '' }]))} className="text-[11px] text-primary-300 flex items-center gap-1"><Plus size={12} /> Gatilho</button>
           </div>}
 
+          {visao === 'lista' ? (
+            <div className="absolute inset-0">
+              <div className="flex items-center gap-1 p-2 border-b border-white/10 overflow-x-auto no-scrollbar">
+                <button onClick={() => setTelaCheia(v => !v)} className="h-8 px-2.5 rounded-lg bg-white/5 border border-white/10 text-white/70 text-xs font-bold flex items-center gap-1 shrink-0">{telaCheia ? <Minimize2 size={13} /> : <Maximize2 size={13} />} {telaCheia ? 'Sair' : 'Tela cheia'}</button>
+                <button onClick={() => setJsonAberto(true)} className="h-8 px-2.5 rounded-lg bg-white/5 border border-white/10 text-white/70 text-xs font-bold flex items-center gap-1 shrink-0"><Code2 size={13} /> Código</button>
+                <button onClick={() => baixarJson(nome, jsonDoBot({ nome, ativo, gatilhos, inicio, passos }))} className="h-8 px-2.5 rounded-lg bg-white/5 border border-white/10 text-white/70 text-xs font-bold flex items-center gap-1 shrink-0"><Download size={13} /> Exportar</button>
+                <button onClick={() => setPreviaAberta(true)} className="h-8 px-2.5 rounded-lg bg-white/5 border border-white/10 text-white/80 text-xs font-bold flex items-center gap-1 shrink-0"><Play size={13} /> Pré-visualizar</button>
+              </div>
+              <div className="absolute inset-x-0 bottom-0 top-[49px]">
+                <ListaDoBot passos={passos} inicio={inicio} selecionado={selecionado} onSelecionar={setSelecionado}
+                  onAdicionar={origem => setMenu({ x: window.innerWidth / 2 - 112, y: Math.max(80, window.innerHeight / 2 - 190), origem, aoLado: true } as any)} />
+              </div>
+            </div>
+          ) : (
           <ReactFlow
             nodes={nos}
             edges={setas}
@@ -515,9 +552,25 @@ const EditorInterno = ({ bot, bots, onVoltar }: { bot: Bot; bots: Bot[]; onVolta
             minZoom={0.2}
           >
             <Background gap={24} color="#ffffff14" />
-            <Controls />
             {!celular && <MiniMap pannable zoomable style={{ background: '#0f172a' }} />}
+            <Panel position={celular ? 'bottom-center' : 'top-right'}>
+              <div className="flex items-center gap-1 p-1 rounded-xl bg-slate-900/95 border border-white/10 shadow-xl" onClick={e => e.stopPropagation()}>
+                {[
+                  { t: telaCheia ? 'Sair da tela cheia' : 'Tela cheia', i: telaCheia ? Minimize2 : Maximize2, f: () => setTelaCheia(v => !v) },
+                  { t: 'Aproximar', i: Plus, f: () => zoomIn({ duration: 200 }) },
+                  { t: 'Afastar', i: Minus, f: () => zoomOut({ duration: 200 }) },
+                  { t: 'Ajustar à tela', i: Eye, f: ajustarTela },
+                  { t: 'Organizar blocos', i: Network, f: () => { mudar(() => setPassos(ps => organizarPassos(ps, inicio))); ajustarTela(); } },
+                  { t: 'Ver código (JSON)', i: Code2, f: () => setJsonAberto(true) },
+                  { t: 'Exportar', i: Download, f: () => baixarJson(nome, jsonDoBot({ nome, ativo, gatilhos, inicio, passos })) },
+                ].map(bt => (
+                  <button key={bt.t} onClick={bt.f} title={bt.t} aria-label={bt.t} className="w-8 h-8 rounded-lg text-white/70 hover:text-white hover:bg-white/10 flex items-center justify-center"><bt.i size={15} /></button>
+                ))}
+                <button onClick={() => setPreviaAberta(true)} className="h-8 px-2.5 rounded-lg bg-white/5 border border-white/10 text-white/80 hover:text-white text-xs font-bold flex items-center gap-1.5"><Play size={13} /> <span className="hidden sm:inline">Pré-visualizar</span></button>
+              </div>
+            </Panel>
           </ReactFlow>
+          )}
 
           {menu && (
             <div className="fixed z-[60] w-56 rounded-xl bg-slate-900 border border-white/15 shadow-2xl p-1.5" style={{ left: Math.max(8, Math.min(menu.x, window.innerWidth - 240)), top: Math.max(8, Math.min(menu.y, window.innerHeight - 380)) }} onClick={e => e.stopPropagation()}>
@@ -566,6 +619,8 @@ const EditorInterno = ({ bot, bots, onVoltar }: { bot: Bot; bots: Bot[]; onVolta
           </div>
         )}
       </div>
+      {jsonAberto && <JanelaJson dados={jsonDoBot({ nome, ativo, gatilhos, inicio, passos })} nome={nome} onFechar={() => setJsonAberto(false)} />}
+      {previaAberta && <PreviaBot passos={passos} inicio={inicio} nomeBot={nome} onFechar={() => setPreviaAberta(false)} />}
     </div>
   );
 };

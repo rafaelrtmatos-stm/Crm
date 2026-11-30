@@ -110,6 +110,11 @@ export function importarKommo(json: any): Omit<Bot, 'id' | 'lancados' | 'conclui
         }
         break;
       }
+      case 'start':
+        // "Iniciar Salesbot" do Kommo: o ID de lá não vale no CRM — fica o bloco para escolher o bot daqui.
+        passos.push({ id: meuId, tipo: 'iniciar_bot', x: pos.x, y: pos.y, dados: { botId: '' }, saidas: {} });
+        avisos.push('Bloco "Iniciar Salesbot": escolha no CRM qual bot ele deve iniciar.');
+        break;
       default:
         avisos.push(`Bloco "${principal.handler}" do Kommo não existe no CRM e foi pulado.`);
         alias[meuId] = gotoFinal;
