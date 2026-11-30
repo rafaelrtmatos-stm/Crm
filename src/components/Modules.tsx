@@ -5410,7 +5410,8 @@ export const ChatPanel = ({
         scripts.companyInfo,
         scripts.positiveScript,
         scripts.negativeScript,
-        actionToUse
+        actionToUse,
+        conversation?.phone
       );
       setRobozinhoSuggestions(suggestions);
       setShowRobozinhoSuggestions(true);
