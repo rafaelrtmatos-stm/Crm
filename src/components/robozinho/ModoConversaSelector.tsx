@@ -33,6 +33,7 @@ export const ModoConversaSelector = ({ phone, nome, userId, iaAtiva = true, onMo
   const [modo, setModo] = useState<ModoConversa>('sugestoes');
   const [respostaAutoLigada, setRespostaAutoLigada] = useState(false);
   const [aberto, setAberto] = useState(false);
+  const [listaBots, setListaBots] = useState(false);
   const [pos, setPos] = useState<{ bottom: number; left: number } | null>(null);
   const botao = useRef<HTMLButtonElement>(null);
 
@@ -78,6 +79,7 @@ export const ModoConversaSelector = ({ phone, nome, userId, iaAtiva = true, onMo
     if (r) setPos({ bottom: window.innerHeight - r.top + 8, left: Math.max(12, Math.min(r.left, window.innerWidth - 280 - 12)) });
     const vaiAbrir = !aberto;
     setAberto(vaiAbrir);
+    setListaBots(false);
     if (vaiAbrir) {
       try { const lista = (await listarBots()).filter(b => b.ativo); setBots(lista); await lerBotRodando(lista); } catch { setBots([]); }
     }
@@ -125,22 +127,20 @@ export const ModoConversaSelector = ({ phone, nome, userId, iaAtiva = true, onMo
           modo === 'agente' ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300' : 'bg-white/5 border-white/10 text-white/60 hover:text-white'
         )}
       >
-        {ocupado ? <Loader2 size={11} className="animate-spin" /> : <Icone size={11} />}
-        <span>{MODOS_CONVERSA.find(m => m.id === modo)?.titulo}{pausado ? ' (pausado)' : ''}</span>
-        {botRodando && <span className="flex items-center gap-0.5 text-sky-300"><Workflow size={10} />bot</span>}
+        {ocupado ? <Loader2 size={11} className="animate-spin" /> : botRodando ? <Workflow size={11} className="text-sky-300" /> : <Icone size={11} />}
+        <span>{botRodando ? 'Bot' : `${MODOS_CONVERSA.find(m => m.id === modo)?.titulo}${pausado ? ' (pausado)' : ''}`}</span>
         <ChevronDown size={10} />
       </button>
       {aberto && pos && createPortal(
         <>
           <div className="fixed inset-0 z-[9998]" onClick={() => setAberto(false)} />
           <div className="fixed z-[9999] w-[280px] bg-slate-900 border border-white/10 rounded-2xl shadow-2xl p-1.5" style={{ bottom: pos.bottom, left: pos.left }}>
-            <p className="text-[11px] text-white/40 px-2.5 pt-1 pb-0.5">Resposta</p>
             {MODOS_CONVERSA.filter(m => iaAtiva || m.id === 'manual').map(m => {
               const I = ICONE[m.id];
               return (
                 <button key={m.id} type="button" onClick={() => escolher(m.id)}
                   className="w-full flex items-start gap-2.5 px-2.5 py-2 rounded-xl hover:bg-white/5 text-left">
-                  <span className="w-4 pt-0.5 shrink-0 text-white">{modo === m.id && <Check size={14} />}</span>
+                  <span className="w-4 pt-0.5 shrink-0 text-white">{modo === m.id && !botRodando && <Check size={14} />}</span>
                   <I size={16} className="text-white/80 mt-0.5 shrink-0" />
                   <span>
                     <span className="block text-sm text-white">{m.titulo}</span>
@@ -149,24 +149,33 @@ export const ModoConversaSelector = ({ phone, nome, userId, iaAtiva = true, onMo
                 </button>
               );
             })}
-            <div className="border-t border-white/10 my-1" />
-            <p className="text-[11px] text-white/40 px-2.5 pt-1 pb-0.5">Bot</p>
-            {botRodando && (
-              <button type="button" onClick={pausarBot} className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl hover:bg-white/5 text-left">
-                <span className="w-4 shrink-0" />
-                <Pause size={16} className="text-amber-300 shrink-0" />
-                <span><span className="block text-sm text-white">Pausar bot</span><span className="block text-[11px] text-white/50">"{botRodando.nome}" está rodando nesta conversa</span></span>
-              </button>
+            {/* 4ª opção: Bot — abre a lista para iniciar um bot, ou pausar o que está rodando */}
+            <button type="button" onClick={() => setListaBots(v => !v)}
+              className="w-full flex items-start gap-2.5 px-2.5 py-2 rounded-xl hover:bg-white/5 text-left">
+              <span className="w-4 pt-0.5 shrink-0 text-white">{botRodando && <Check size={14} />}</span>
+              <Workflow size={16} className="text-white/80 mt-0.5 shrink-0" />
+              <span className="flex-1">
+                <span className="block text-sm text-white">Bot</span>
+                <span className="block text-[11px] text-white/50">{botRodando ? `"${botRodando.nome}" está conduzindo a conversa` : 'Um bot conduz a conversa por você'}</span>
+              </span>
+              <ChevronDown size={14} className={cn('text-white/40 mt-1 transition-transform', listaBots && 'rotate-180')} />
+            </button>
+            {listaBots && (
+              <div className="ml-6 pl-2 border-l border-white/10 space-y-0.5">
+                {botRodando && (
+                  <button type="button" onClick={pausarBot} className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-white/5 text-left text-sm text-white">
+                    <Pause size={14} className="text-amber-300 shrink-0" /> Pausar bot
+                  </button>
+                )}
+                {bots === null ? <p className="text-xs text-white/40 px-2 py-1.5">Carregando bots...</p>
+                  : bots.length === 0 ? <p className="text-xs text-white/40 px-2 py-1.5">Nenhum bot ativo. Crie em Integrações → Bots.</p>
+                  : bots.map(b => (
+                    <button key={b.id} type="button" onClick={() => iniciarBot(b)} className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-white/5 text-left text-sm text-white">
+                      <Play size={14} className="text-sky-300 shrink-0" /> Iniciar "{b.nome}"
+                    </button>
+                  ))}
+              </div>
             )}
-            {bots === null ? <p className="text-xs text-white/40 px-2.5 py-2">Carregando bots...</p>
-              : bots.length === 0 ? <p className="text-xs text-white/40 px-2.5 py-2">Nenhum bot ativo. Crie em Integrações → Bots.</p>
-              : bots.map(b => (
-                <button key={b.id} type="button" onClick={() => iniciarBot(b)} className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl hover:bg-white/5 text-left">
-                  <span className="w-4 shrink-0" />
-                  <Play size={16} className="text-sky-300 shrink-0" />
-                  <span><span className="block text-sm text-white">Iniciar "{b.nome}"</span></span>
-                </button>
-              ))}
           </div>
         </>,
         document.body
