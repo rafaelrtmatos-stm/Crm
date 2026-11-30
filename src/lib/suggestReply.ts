@@ -63,10 +63,11 @@ export async function suggestReplies(
   companyInfo?: string,
   positiveScript?: string,
   negativeScript?: string,
-  action?: SuggestReplyAction | string
+  action?: SuggestReplyAction | string,
+  clientPhone?: string
 ): Promise<string[]> {
   const chosenAction = (action || 'general') as SuggestReplyAction;
-  const cacheKey = `${clientName || ''}:::${chosenAction}:::${clientMessage.trim()}:::${history.length}`;
+  const cacheKey = `${clientPhone || ''}:::${clientName || ''}:::${chosenAction}:::${clientMessage.trim()}:::${history.length}`;
   const cached = suggestionsCache.get(cacheKey);
   if (cached && (Date.now() - cached.timestamp < CACHE_TTL_MS)) {
     return cached.suggestions;
@@ -87,6 +88,7 @@ export async function suggestReplies(
       positiveScript,
       negativeScript,
       action: chosenAction,
+      clientPhone,
     }),
   });
 

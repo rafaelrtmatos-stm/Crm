@@ -38,6 +38,7 @@
 import { exigirUsuarioAutorizado } from './_lib/auth.js';
 import { gerarTextoGroq, chaveGroqTexto, ERRO_SEM_CHAVE } from './_lib/groq-chat.js';
 import { carregarConhecimentoExtra, carregarConfigRobozinho, montarBlocoConhecimento } from './_lib/conhecimento.js';
+import { historicoCompras } from './_lib/historico-compras.js';
 
 // IA de texto: Groq (api/_lib/groq-chat.js), com troca automática de modelo se um falhar.
 
@@ -282,8 +283,10 @@ async function handleSuggestReply(req, res) {
 
   // Conhecimento extra (respostas de exemplo, regras, arquivos, aprendidos) e opções de estilo da aba
   // Instruções — lidos aqui no servidor. Se a consulta falhar, segue só com o que veio do navegador.
-  const [extra, configRobo] = await Promise.all([carregarConhecimentoExtra(), carregarConfigRobozinho()]);
-  const blocoExtra = montarBlocoConhecimento(extra, configRobo.qr?.agente?.instrucoes || {});
+  const clientPhone = String(req.body?.clientPhone || '').replace(/\D/g, '').slice(0, 20);
+  const [extra, configRobo, compras] = await Promise.all([carregarConhecimentoExtra(), carregarConfigRobozinho(), clientPhone ? historicoCompras(clientPhone) : Promise.resolve('')]);
+  const blocoExtra = montarBlocoConhecimento(extra, configRobo.qr?.agente?.instrucoes || {})
+    + (compras ? `\n\n🧾 HISTÓRICO DE COMPRAS DESTE CLIENTE NO PDV (use pra contextualizar: o que já comprou, pedido em produção, valor em aberto; não invente nada além disso):\n${compras}` : '');
   if (!configRobo.ativo) {
     res.status(403).json({ error: 'O Robozinho está desligado (Robozinho → Configurações).' });
     return;
