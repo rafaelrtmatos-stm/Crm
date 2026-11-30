@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Plug, Bot, MessageCircle, Facebook, Instagram, QrCode, RefreshCw, CheckCircle2, Smile, Zap, Upload, Clock, Users } from 'lucide-react';
+import { Plug, Bot, MessageCircle, Facebook, Instagram, QrCode, RefreshCw, CheckCircle2, Smile, Zap, Upload, Clock, Users, Workflow } from 'lucide-react';
 import { GlassCard, Badge, Modal, GoogleLogo, cn } from './SharedUI';
 import { RobozinhoRafaModule } from './RobozinhoRafaModule';
+import { BotsModule } from './bots/BotsModule';
 import { FigurinhasManager } from './FigurinhasManager';
 import { QuickRepliesManager } from './QuickRepliesManager';
 import { GoogleContactsSyncModal } from './GoogleContactsSyncModal';
@@ -14,7 +15,7 @@ import { showConfirm, showAlert } from '../lib/notify';
 // (WhatsApp conectado via Evolution API, Google Contatos via Google People API,
 // Facebook/Instagram em breve), o Robozinho Rafa e a gestão de Figurinhas do WhatsApp.
 
-type IntegracoesTab = 'conexoes' | 'robozinho_rafa' | 'figurinhas' | 'mensagens_rapidas';
+type IntegracoesTab = 'conexoes' | 'robozinho_rafa' | 'bots' | 'figurinhas' | 'mensagens_rapidas';
 
 interface CanalConexao {
   id: string;
@@ -36,7 +37,7 @@ export const IntegracoesModule = ({ currentCompany, user }: { currentCompany: Co
   const [tab, setTab] = useState<IntegracoesTab>(() => {
     if (typeof window !== 'undefined') {
       const saved = localStorage.getItem('rpro_integracoes_tab');
-      if (saved && (saved === 'conexoes' || saved === 'robozinho_rafa' || saved === 'figurinhas' || saved === 'mensagens_rapidas')) {
+      if (saved && (saved === 'conexoes' || saved === 'robozinho_rafa' || saved === 'bots' || saved === 'figurinhas' || saved === 'mensagens_rapidas')) {
         return saved as IntegracoesTab;
       }
     }
@@ -46,13 +47,13 @@ export const IntegracoesModule = ({ currentCompany, user }: { currentCompany: Co
   useEffect(() => {
     // Ao montar ou receber foco, checa se há uma sub-aba alvo gravada (ex: mensagens_rapidas)
     const saved = localStorage.getItem('rpro_integracoes_tab');
-    if (saved && (saved === 'conexoes' || saved === 'robozinho_rafa' || saved === 'figurinhas' || saved === 'mensagens_rapidas')) {
+    if (saved && (saved === 'conexoes' || saved === 'robozinho_rafa' || saved === 'bots' || saved === 'figurinhas' || saved === 'mensagens_rapidas')) {
       setTab(saved as IntegracoesTab);
     }
 
     const handleSwitch = (e: any) => {
       const target = e?.detail || localStorage.getItem('rpro_integracoes_tab');
-      if (target && (target === 'conexoes' || target === 'robozinho_rafa' || target === 'figurinhas' || target === 'mensagens_rapidas')) {
+      if (target && (target === 'conexoes' || target === 'robozinho_rafa' || target === 'bots' || target === 'figurinhas' || target === 'mensagens_rapidas')) {
         setTab(target as IntegracoesTab);
       }
     };
@@ -255,6 +256,7 @@ export const IntegracoesModule = ({ currentCompany, user }: { currentCompany: Co
     { id: 'conexoes', label: 'Conexões', icon: Plug },
     { id: 'mensagens_rapidas', label: 'Mensagens Rápidas', icon: Zap },
     { id: 'robozinho_rafa', label: 'Robozinho Rafa', icon: Bot },
+    { id: 'bots', label: 'Bots', icon: Workflow },
     { id: 'figurinhas', label: 'Figurinhas WhatsApp', icon: Smile },
   ];
   const TABS = TODAS_TABS;
@@ -390,6 +392,10 @@ export const IntegracoesModule = ({ currentCompany, user }: { currentCompany: Co
 
       {tabAtual === 'robozinho_rafa' && (
         <RobozinhoRafaModule currentCompany={currentCompany} user={user} />
+      )}
+
+      {tabAtual === 'bots' && (
+        <BotsModule onAbrirAgente={() => handleTabChange('robozinho_rafa')} />
       )}
 
       {tabAtual === 'figurinhas' && (

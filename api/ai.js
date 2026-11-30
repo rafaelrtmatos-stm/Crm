@@ -348,9 +348,25 @@ export default async function handler(req, res) {
     // Agente de IA: acompanhamento depois de 23h (só faz algo se estiver ligado). Antes do envio das agendadas.
     const { enviarAcompanhamentos } = await import('./_lib/agente.js');
     await enviarAcompanhamentos();
+    // Bots: retoma pausas longas, "sem resposta" e espera por horário.
+    const { retomarBotsVencidos } = await import('./_lib/bots.js');
+    await retomarBotsVencidos();
     // Envio das mensagens agendadas feito pelo servidor (chamado pelo pg_cron, header x-cron-secret) — _lib/enviar-agendadas.js
     const { handleEnviarAgendadas } = await import('./_lib/enviar-agendadas.js');
     await handleEnviarAgendadas(req, res);
+    return;
+  }
+  if (rota === 'bot-iniciar') {
+    // Botão "Iniciar bot" no chat (x-user-id): { phone, botId, nome }
+    const { exigirUsuarioAutorizado: exigir } = await import('./_lib/auth.js');
+    if (!(await exigir(req, res))) return;
+    try {
+      const { iniciarBotManual } = await import('./_lib/bots.js');
+      await iniciarBotManual({ phone: req.body?.phone, botId: req.body?.botId, nome: req.body?.nome });
+      res.status(200).json({ ok: true });
+    } catch (err) {
+      res.status(err?.status || 500).json({ error: err?.status ? err.message : 'Não foi possível iniciar o bot.' });
+    }
     return;
   }
   if (rota === 'conhecimento-arquivo') {

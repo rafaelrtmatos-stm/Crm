@@ -21,6 +21,7 @@ const filtroTelefoneLead = (phone) => `phone=in.(${variantesTelefoneBR(phone).jo
 import { timestampParaIso } from './_lib/timestamp.js';
 import { waitUntil } from '@vercel/functions';
 import { responderComoAgente, registrarSaidaDaLoja } from './_lib/agente.js';
+import { processarMensagemBots } from './_lib/bots.js';
 import { processarTranscricao, enfileirarTranscricao } from './_lib/transcricao-fila.js';
 import { encontrarNodeMidia, extrairTextoMensagem, extrairInfoMidia as extrairInfoMidiaCompartilhado, extrairContextoCitacao, citacaoDeContexto } from './_lib/wa-parse.js';
 import { sinalizarMensagemNova } from './_lib/realtime-signal.js';
@@ -883,10 +884,14 @@ export default async function handler(req, res) {
           if (!jaExiste && !ehMinhaMensagem && !ehGrupoMsg) {
             waitUntil(analisarMensagemParaAprendizado({ phone, text, leadId: null }));
           }
-          // Agente de IA (resposta automática). Só envia algo se estiver LIGADO e a conversa estiver no
+          // Agente de IA (resposta automática): só envia algo se estiver LIGADO e a conversa estiver no
           // modo "Agente de IA" — ver api/_lib/agente.js. Nunca atrasa nem derruba o webhook.
+          // Bots (Integrações → Bots) primeiro; se nenhum bot cuidar da conversa, aí o Agente de IA.
           if (!jaExiste && !ehMinhaMensagem && !ehGrupoMsg) {
-            waitUntil(responderComoAgente({ phone, text, msg, senderName }));
+            waitUntil((async () => {
+              const tratadoPorBot = await processarMensagemBots({ phone, text, msg, senderName });
+              if (!tratadoPorBot) await responderComoAgente({ phone, text, msg, senderName });
+            })());
           }
           // Mensagem da loja (CRM ou celular) que não foi do robô = atendente assumiu: pausa o agente na conversa.
           // (Sem o !jaExiste: mensagem enviada pelo CRM já existe quando o eco chega, e também conta.)
