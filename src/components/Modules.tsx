@@ -5288,6 +5288,19 @@ export const ChatPanel = ({
   // Agradecimento ou Geral). Se a IA falhar, cai pro fallback sem travar o CRM.
   // O atendente sempre escolhe/revisa antes de enviar (a IA nunca envia sozinha).
   const [isGeneratingSuggestion, setIsGeneratingSuggestion] = useState(false);
+  // Chave geral "Robozinho Rafa ativo" (Integrações → Robozinho → Configurações): desligada, o botão some.
+  const [robozinhoAtivo, setRobozinhoAtivo] = useState(true);
+  useEffect(() => {
+    const carregar = async () => {
+      const { data } = await supabase.from('robozinho_config').select('is_active').eq('company_id', 'rafa-arts').maybeSingle();
+      setRobozinhoAtivo(data ? data.is_active !== false : true);
+    };
+    carregar();
+    const canal = supabase.channel(`robozinho-ativo-chat-${Math.random().toString(36).slice(2)}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'robozinho_config', filter: 'company_id=eq.rafa-arts' }, carregar)
+      .subscribe();
+    return () => { supabase.removeChannel(canal); };
+  }, []);
   const [robozinhoSuggestions, setRobozinhoSuggestions] = useState<string[]>([]);
   const [showRobozinhoSuggestions, setShowRobozinhoSuggestions] = useState(false);
   const [showSuggestActionMenu, setShowSuggestActionMenu] = useState(false);
@@ -5393,7 +5406,8 @@ export const ChatPanel = ({
         scripts.companyInfo,
         scripts.positiveScript,
         scripts.negativeScript,
-        actionToUse
+        actionToUse,
+        conversation?.phone
       );
       setRobozinhoSuggestions(suggestions);
       setShowRobozinhoSuggestions(true);
@@ -9212,7 +9226,7 @@ export const ChatPanel = ({
                 {/* BARRA DE AÇÕES DE IA (Sugerir resposta & Melhorar texto) */}
                 <div className="flex items-center gap-1.5 pb-0.5 overflow-x-auto no-scrollbar flex-nowrap">
                   {/* [Sugerir resposta] — Ação Principal com Categorias */}
-                  <div className="relative shrink-0 flex items-center">
+                  <div className={cn("relative shrink-0 flex items-center", !robozinhoAtivo && "hidden")}>
                     <button
                       ref={suggestBtnRef}
                       type="button"

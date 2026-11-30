@@ -29,6 +29,7 @@
 //   Reserva (com trava) as mensagens de crm_scheduled_messages já vencidas e envia cada uma via /api/whatsapp-send.
 //   resposta: { ok, enviadas, falhas, devolvidas }
 //
+// POST /api/ai?rota=conhecimento-arquivo   (CRM, x-user-id) — lê PDF/link pro conhecimento do Robozinho
 // POST /api/ai/suggest-reply  (chega aqui como ?rota=suggest-reply)
 //   headers: x-user-id: <id do usuário logado>
 //   body: { clientMessage: "...", history: [{ direction: "incoming"|"outgoing", text: "..." }], clientName?: "..." }
@@ -36,6 +37,8 @@
 
 import { exigirUsuarioAutorizado } from './_lib/auth.js';
 import { gerarTextoGroq, chaveGroqTexto, ERRO_SEM_CHAVE } from './_lib/groq-chat.js';
+import { carregarConhecimentoExtra, carregarConfigRobozinho, montarBlocoConhecimento } from './_lib/conhecimento.js';
+import { historicoCompras } from './_lib/historico-compras.js';
 
 // IA de texto: Groq (api/_lib/groq-chat.js), com troca automática de modelo se um falhar.
 
@@ -144,7 +147,7 @@ const SUGGEST_ACTION_INSTRUCTIONS = {
 - Forneça informações objetivas sobre prazos, arte, acabamentos, localização ou pagamento, com tom simpático e comercial.`
 };
 
-function montarPromptSuggest({ clientMessage, history, clientName, attendantName, memoryBlocks, products, companyInfo, positiveScript, negativeScript, action }) {
+function montarPromptSuggest({ clientMessage, history, clientName, attendantName, memoryBlocks, products, companyInfo, positiveScript, negativeScript, action, blocoExtra }) {
   const acaoInstrucao = SUGGEST_ACTION_INSTRUCTIONS[action] || SUGGEST_ACTION_INSTRUCTIONS.general;
   const historicoTexto = (history || [])
     .slice(-SUGGEST_MAX_HISTORICO)
@@ -198,6 +201,8 @@ ${memoriaTexto}
 
 CATÁLOGO DE PRODUTOS & SERVIÇOS DO PDV (Valores oficiais de tabela):
 ${produtosTexto}
+
+${blocoExtra || ''}
 
 HISTÓRICO RECENTE DA CONVERSA:
 ${historicoTexto || '(Sem mensagens anteriores)'}
@@ -276,9 +281,20 @@ async function handleSuggestReply(req, res) {
     return;
   }
 
+  // Conhecimento extra (respostas de exemplo, regras, arquivos, aprendidos) e opções de estilo da aba
+  // Instruções — lidos aqui no servidor. Se a consulta falhar, segue só com o que veio do navegador.
+  const clientPhone = String(req.body?.clientPhone || '').replace(/\D/g, '').slice(0, 20);
+  const [extra, configRobo, compras] = await Promise.all([carregarConhecimentoExtra(), carregarConfigRobozinho(), clientPhone ? historicoCompras(clientPhone) : Promise.resolve('')]);
+  const blocoExtra = montarBlocoConhecimento(extra, configRobo.qr?.agente?.instrucoes || {})
+    + (compras ? `\n\n🧾 HISTÓRICO DE COMPRAS DESTE CLIENTE NO PDV (use pra contextualizar: o que já comprou, pedido em produção, valor em aberto; não invente nada além disso):\n${compras}` : '');
+  if (!configRobo.ativo) {
+    res.status(403).json({ error: 'O Robozinho está desligado (Robozinho → Configurações).' });
+    return;
+  }
+
   let suggestions = null;
   const resultado = await gerarTextoGroq({
-    prompt: montarPromptSuggest({ clientMessage, history, clientName, attendantName, memoryBlocks, products, companyInfo, positiveScript, negativeScript, action }),
+    prompt: montarPromptSuggest({ clientMessage, history, clientName, attendantName, memoryBlocks, products, companyInfo, positiveScript, negativeScript, action, blocoExtra }),
     temperature: 0.6,
     maxTokens: 700,
     json: true,
@@ -332,6 +348,12 @@ export default async function handler(req, res) {
     // Envio das mensagens agendadas feito pelo servidor (chamado pelo pg_cron, header x-cron-secret) — _lib/enviar-agendadas.js
     const { handleEnviarAgendadas } = await import('./_lib/enviar-agendadas.js');
     await handleEnviarAgendadas(req, res);
+    return;
+  }
+  if (rota === 'conhecimento-arquivo') {
+    // Robozinho: lê o texto de um PDF ou link e guarda no conhecimento (x-user-id) — _lib/conhecimento-arquivo.js
+    const { handleConhecimentoArquivo } = await import('./_lib/conhecimento-arquivo.js');
+    await handleConhecimentoArquivo(req, res);
     return;
   }
   if (rota === 'suggest-reply') {

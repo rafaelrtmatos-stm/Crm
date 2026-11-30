@@ -23,6 +23,7 @@
 
 import { SUPABASE_URL, COMPANY_ID, supabaseHeaders } from './whatsapp-config.js';
 import { gerarTextoGroq, chaveGroqTexto } from './groq-chat.js';
+import { carregarConfigRobozinho } from './conhecimento.js';
 
 // Mensagens triviais nunca viram aprendizado -- filtradas aqui, ANTES de qualquer chamada à
 // IA, pra economizar tokens (o pedido é explícito nesse ponto).
@@ -148,6 +149,9 @@ export async function analisarMensagemParaAprendizado({ phone, text, leadId }) {
     if (!text || mensagemTrivial(text)) return;
 
     if (!chaveGroqTexto()) return; // sem chave configurada: aprendizado automático fica so desligado, nao quebra nada
+    // Chave "Aprender: ligado/desligado" da aba Conhecimento (antes era ignorada aqui no servidor).
+    const { qr } = await carregarConfigRobozinho();
+    if (qr?.auto_learn_enabled === false) return;
 
     const classificacao = await classificarMensagem({ texto: text.slice(0, 2000) });
     if (!classificacao) return;
