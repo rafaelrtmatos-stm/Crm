@@ -224,11 +224,15 @@ async function executar(phone, bot, passoId, sessao, vars, { emLinha = true } = 
         return;
       }
       case 'condicao_ia': {
+        if (precisaEsperarResposta(vars)) { await esperarRespostaNaCondicao(phone, bot, passo, sessao, vars); return; }
+        vars = { ...vars, consumida: true };
         const i = await escolherComIA(d.opcoes || [], vars.ultimaMensagem);
         proximo = i >= 0 ? (s[`o${i}`] ?? null) : (s.senao ?? null);
         break;
       }
       case 'condicao': {
+        if (precisaEsperarResposta(vars)) { await esperarRespostaNaCondicao(phone, bot, passo, sessao, vars); return; }
+        vars = { ...vars, consumida: true };
         const msg = normalizar(vars.ultimaMensagem);
         const i = (d.regras || []).findIndex((r) => {
           const v = normalizar(r.valor);
@@ -242,6 +246,8 @@ async function executar(phone, bot, passoId, sessao, vars, { emLinha = true } = 
         break;
       }
       case 'validacao':
+        if (precisaEsperarResposta(vars)) { await esperarRespostaNaCondicao(phone, bot, passo, sessao, vars); return; }
+        vars = { ...vars, consumida: true };
         proximo = validar(d.formato, vars.ultimaMensagem) ? (s.ok ?? null) : (s.erro ?? null);
         break;
       case 'acao':
@@ -265,6 +271,16 @@ async function executar(phone, bot, passoId, sessao, vars, { emLinha = true } = 
   await encerrarSessao(sessao);
 }
 
+// Cada mensagem do cliente só é avaliada por UMA condição. Se a mensagem já foi usada (ou o bot foi
+// iniciado à mão, sem mensagem), a condição ESPERA a próxima resposta do cliente — igual ao Kommo.
+// Evita o laço "Não consegui entender" → condição → "Não consegui entender"… sem o cliente responder.
+function precisaEsperarResposta(vars) {
+  return !String(vars?.ultimaMensagem || '').trim() || vars?.consumida === true;
+}
+async function esperarRespostaNaCondicao(phone, bot, passo, sessao, vars) {
+  await gravarSessao(phone, sessao, { botId: bot.id, passo: passo.id, vars, esperando: { tipo: 'condicao', passo: passo.id } });
+}
+
 async function iniciar(phone, bot, vars) {
   if (!bot.inicio) return false;
   const existente = await lerSessao(phone);
@@ -279,7 +295,7 @@ async function iniciar(phone, bot, vars) {
 export async function processarMensagemBots({ phone, text, msg, senderName }) {
   try {
     if (!phone) return false;
-    const vars = { ultimaMensagem: text || '', ultimaMensagemId: msg?.key?.id || null, nome: senderName || '' };
+    const vars = { ultimaMensagem: text || '', ultimaMensagemId: msg?.key?.id || null, nome: senderName || '', consumida: false };
 
     // Marca a hora da mensagem (pra saber o que é "nova conversa").
     const estado = await lerEstado(phone).catch(() => null);
@@ -293,7 +309,12 @@ export async function processarMensagemBots({ phone, text, msg, senderName }) {
       if (!bot || bot.ativo !== true) { await encerrarSessao(sessao); }
       else {
         const esp = sessao.campos?.esperando;
-        if (esp?.tipo === 'resposta') {
+        if (esp?.tipo === 'condicao') {
+          // A condição estava esperando a resposta: avalia agora com a mensagem nova.
+          const v = { ...(sessao.campos.vars || {}), ...vars, consumida: false };
+          const s = await gravarSessao(phone, sessao, { ...sessao.campos, vars: v, esperando: null });
+          await executar(phone, bot, esp.passo, s, v);
+        } else if (esp?.tipo === 'resposta') {
           const v = { ...(sessao.campos.vars || {}), ...vars };
           const s = await gravarSessao(phone, sessao, { ...sessao.campos, vars: v, esperando: null });
           await executar(phone, bot, esp.saida, s, v);

@@ -5,6 +5,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, PenLine, Wand2, Sparkles, ChevronDown, Workflow, Pause, Play, Loader2 } from 'lucide-react';
 import { supabase } from '../../supabase';
+import { variantesTelefoneBR } from '../../lib/phone';
 import { Bot, listarBots } from '../../lib/bots';
 import { showConfirm } from '../../lib/notify';
 import { cn } from '../SharedUI';
@@ -15,18 +16,24 @@ const ICONE: Record<ModoConversa, any> = { manual: PenLine, sugestoes: Wand2, ag
 
 export const ModoConversaSelector = ({ phone, nome, userId, iaAtiva = true, onModoChange, onSugestoes, pensando }: { phone?: string; nome?: string; userId?: string; iaAtiva?: boolean; onModoChange?: (m: ModoConversa) => void; onSugestoes?: () => void; pensando?: boolean }) => {
   const [bots, setBots] = useState<Bot[] | null>(null);
-  const [botRodando, setBotRodando] = useState<{ sessaoId: string; nome: string } | null>(null);
+  const [botRodando, setBotRodando] = useState<{ sessaoIds: string[]; nome: string } | null>(null);
   const [ocupado, setOcupado] = useState(false);
   const digitos = (phone || '').replace(/\D/g, '');
 
   const lerBotRodando = async (lista?: Bot[]) => {
     if (!digitos) { setBotRodando(null); return; }
+    // O número pode estar gravado com ou sem 55/9: procura em todas as variantes.
+    const variantes = [...new Set([digitos, ...variantesTelefoneBR(phone || '')].map(v => String(v).replace(/\D/g, '')).filter(Boolean))];
     const { data } = await supabase.from('robozinho_knowledge').select('id,campos').eq('company_id', 'rafa-arts')
-      .eq('tipo', 'bot_sessao').eq('titulo', digitos).order('updated_at', { ascending: false }).limit(1);
+      .eq('tipo', 'bot_sessao').in('titulo', variantes).order('updated_at', { ascending: false });
     const s: any = data?.[0];
     if (!s) { setBotRodando(null); return; }
-    const b = (lista || bots || []).find(x => x.id === s.campos?.botId);
-    setBotRodando({ sessaoId: s.id, nome: b?.nome || 'Bot' });
+    let nomeBot = (lista || bots || []).find(x => x.id === s.campos?.botId)?.nome;
+    if (!nomeBot && s.campos?.botId) {
+      const { data: b } = await supabase.from('robozinho_knowledge').select('titulo').eq('id', s.campos.botId).maybeSingle();
+      nomeBot = b?.titulo;
+    }
+    setBotRodando({ sessaoIds: (data || []).map((x: any) => x.id), nome: nomeBot || 'Bot' });
   };
 
   useEffect(() => { lerBotRodando(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [digitos]);
@@ -106,11 +113,11 @@ export const ModoConversaSelector = ({ phone, nome, userId, iaAtiva = true, onMo
 
   const pausarBot = async () => {
     setAberto(false);
-    if (!botRodando || !(await showConfirm(`Pausar o bot "${botRodando.nome}" nesta conversa? Ele para de enviar mensagens.`))) return;
+    if (!botRodando || !(await showConfirm(`Parar o bot "${botRodando.nome}" nesta conversa? Ele para de enviar e de esperar respostas.`))) return;
     setOcupado(true);
-    const { error } = await supabase.from('robozinho_knowledge').delete().eq('id', botRodando.sessaoId);
+    const { error } = await supabase.from('robozinho_knowledge').delete().in('id', botRodando.sessaoIds);
     setOcupado(false);
-    if (error) { showAlert('Não foi possível pausar o bot.'); return; }
+    if (error) { showAlert('Não foi possível parar o bot.'); return; }
     setBotRodando(null);
   };
 
@@ -166,7 +173,7 @@ export const ModoConversaSelector = ({ phone, nome, userId, iaAtiva = true, onMo
               <div className="ml-6 pl-2 border-l border-white/10 space-y-0.5">
                 {botRodando && (
                   <button type="button" onClick={pausarBot} className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-white/5 text-left text-sm text-white">
-                    <Pause size={14} className="text-amber-300 shrink-0" /> Pausar bot
+                    <Pause size={14} className="text-amber-300 shrink-0" /> Parar bot "{botRodando.nome}"
                   </button>
                 )}
                 {bots === null ? <p className="text-xs text-white/40 px-2 py-1.5">Carregando bots...</p>

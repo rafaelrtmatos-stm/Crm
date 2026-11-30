@@ -211,3 +211,37 @@ export const MODELOS: { id: string; nome: string; descricao: string; cor: string
     }),
   },
 ];
+
+// ---------- Mídias guardadas por ID (como no Kommo) ----------
+// Quando você envia a foto/áudio de um passo que veio do Kommo, o CRM guarda "ID do Kommo → arquivo".
+// Na próxima importação de qualquer JSON com o mesmo ID, a mídia já entra preenchida.
+const TIPO_MIDIA_GUARDADA = 'midia_bot';
+
+export async function guardarMidiaPorId(idKommo: string, midia: { tipo: string; url: string; nome?: string }) {
+  if (!idKommo || !midia?.url) return;
+  const { data } = await supabase.from('robozinho_knowledge').select('id').eq('company_id', COMPANY_ID)
+    .eq('tipo', TIPO_MIDIA_GUARDADA).eq('titulo', idKommo).maybeSingle();
+  if (data?.id) {
+    await supabase.from('robozinho_knowledge').update({ campos: midia, updated_at: new Date().toISOString() }).eq('id', data.id);
+  } else {
+    await supabase.from('robozinho_knowledge').insert({ company_id: COMPANY_ID, tipo: TIPO_MIDIA_GUARDADA, status: 'approved', titulo: idKommo, conteudo: '', campos: midia, created_by_name: 'Bots' });
+  }
+}
+
+/** Preenche as mídias dos passos importados que já têm arquivo guardado. Devolve quantas preencheu. */
+export async function preencherMidiasGuardadas(passos: Passo[]): Promise<{ passos: Passo[]; preenchidas: number }> {
+  const ids = [...new Set(passos.map(p => p.dados?.midiaKommo).filter(Boolean))] as string[];
+  if (!ids.length) return { passos, preenchidas: 0 };
+  const { data } = await supabase.from('robozinho_knowledge').select('titulo,campos').eq('company_id', COMPANY_ID)
+    .eq('tipo', TIPO_MIDIA_GUARDADA).in('titulo', ids);
+  const mapa = new Map((data || []).map((r: any) => [r.titulo, r.campos]));
+  let preenchidas = 0;
+  const novos = passos.map(p => {
+    const m = p.dados?.midiaKommo && mapa.get(p.dados.midiaKommo);
+    if (!m?.url || p.dados.midia?.url) return p;
+    preenchidas++;
+    const { midiaPendente, ...resto } = p.dados;
+    return { ...p, dados: { ...resto, midia: m } };
+  });
+  return { passos: novos, preenchidas };
+}
