@@ -104,7 +104,7 @@ export const IntegracoesModule = ({ currentCompany, user }: { currentCompany: Co
       setWhatsappStatus(data?.whatsapp_connection_status || 'close');
     };
     loadStatus();
-    const channel = supabase.channel('integracoes-whatsapp-status').on('postgres_changes', { event: '*', schema: 'public', table: 'robozinho_config', filter: `company_id=eq.rafa-arts` }, loadStatus).subscribe();
+    const channel = supabase.channel(`integracoes-whatsapp-status-${Math.random().toString(36).slice(2)}`).on('postgres_changes', { event: '*', schema: 'public', table: 'robozinho_config', filter: `company_id=eq.rafa-arts` }, loadStatus).subscribe();
     return () => { supabase.removeChannel(channel); };
   }, []);
   const whatsappConectado = whatsappStatus === 'open';

@@ -15,7 +15,7 @@ export function useAgente() {
       .then(a => { if (vivo) { atual.current = a; setAgente(a); } })
       .catch(err => console.error('[robozinho] erro ao carregar agente:', err))
       .finally(() => { if (vivo) setCarregado(true); });
-    const canal = supabase.channel('robozinho-agente')
+    const canal = supabase.channel(`robozinho-agente-${Math.random().toString(36).slice(2)}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'robozinho_config', filter: 'company_id=eq.rafa-arts' }, (p: any) => {
         const salvo = p?.new?.whatsapp_qr_integration?.agente;
         if (salvo) { const a = mesclarAgente(salvo); atual.current = a; setAgente(a); }

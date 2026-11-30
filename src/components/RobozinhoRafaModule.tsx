@@ -234,7 +234,7 @@ export const RobozinhoRafaModule = ({ currentCompany, user }: { currentCompany: 
   };
   useEffect(() => {
     loadProdutos();
-    const channel = supabase.channel('robozinho-produtos').on('postgres_changes', { event: '*', schema: 'public', table: 'produtos' }, loadProdutos).subscribe();
+    const channel = supabase.channel(`robozinho-produtos-${Math.random().toString(36).slice(2)}`).on('postgres_changes', { event: '*', schema: 'public', table: 'produtos' }, loadProdutos).subscribe();
     return () => { supabase.removeChannel(channel); };
   }, [currentCompany]);
 
@@ -247,7 +247,7 @@ export const RobozinhoRafaModule = ({ currentCompany, user }: { currentCompany: 
         : ['pix', 'dinheiro', 'cartao_credito', 'cartao_debito']);
     };
     load();
-    const channel = supabase.channel('robozinho-configuracoes').on('postgres_changes', { event: '*', schema: 'public', table: 'configuracoes' }, load).subscribe();
+    const channel = supabase.channel(`robozinho-configuracoes-${Math.random().toString(36).slice(2)}`).on('postgres_changes', { event: '*', schema: 'public', table: 'configuracoes' }, load).subscribe();
     return () => { supabase.removeChannel(channel); };
   }, [currentCompany]);
 
@@ -266,7 +266,7 @@ export const RobozinhoRafaModule = ({ currentCompany, user }: { currentCompany: 
       setLoading(false);
     };
     loadConfig();
-    const channel = supabase.channel('robozinho-config').on('postgres_changes', { event: '*', schema: 'public', table: 'robozinho_config', filter: `company_id=eq.${COMPANY_ID}` }, loadConfig).subscribe();
+    const channel = supabase.channel(`robozinho-config-${Math.random().toString(36).slice(2)}`).on('postgres_changes', { event: '*', schema: 'public', table: 'robozinho_config', filter: `company_id=eq.${COMPANY_ID}` }, loadConfig).subscribe();
     return () => { supabase.removeChannel(channel); };
   }, []);
 
