@@ -43,6 +43,8 @@ export function importarKommo(json: any): Omit<Bot, 'id' | 'lancados' | 'conclui
         const dados: any = { texto: pr.text || '' };
         if (anexo) {
           dados.midiaPendente = TIPO_MIDIA[anexo.type] || 'arquivo';
+          // ID do arquivo no Kommo: se já foi enviado antes no CRM, a mídia volta sozinha (ver lib/bots.ts).
+          if (anexo.value) dados.midiaKommo = String(anexo.value);
           avisos.push(`Passo "${(pr.text || '').slice(0, 30) || 'mensagem'}": reenviar ${dados.midiaPendente}.`);
         }
         // Mensagem com resposta esperada (botões do Kommo): vira mensagem + "Pausar até responder".

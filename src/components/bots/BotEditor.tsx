@@ -7,11 +7,11 @@ import {
   type Node, type Edge, type NodeProps, type Connection, type NodeChange,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { ArrowLeft, Save, Play, Trash2, Plus, X, Upload, AlertTriangle, Zap, Image as ImageIcon, Mic, Video, FileText, Square, Maximize2, Minimize2, Minus, Network, Code2, Download, Eye, List, Workflow } from 'lucide-react';
+import { ArrowLeft, Save, Play, Trash2, Plus, X, Upload, AlertTriangle, Zap, Image as ImageIcon, Mic, Video, FileText, Square, Maximize2, Minimize2, Minus, Network, Code2, Download, Eye, List, Workflow, Pencil } from 'lucide-react';
 import { Button, Badge, cn } from '../SharedUI';
 import { showAlert, showConfirm } from '../../lib/notify';
 import { supabase } from '../../supabase';
-import { Bot, Passo, TipoPasso, Gatilho, INFO_PASSO, saidasDoPasso, novoPasso, salvarBot, enviarMidiaBot, rotuloCondicao } from '../../lib/bots';
+import { Bot, Passo, TipoPasso, Gatilho, INFO_PASSO, saidasDoPasso, novoPasso, salvarBot, enviarMidiaBot, rotuloCondicao, guardarMidiaPorId } from '../../lib/bots';
 import { Toggle, inputCls, labelCls } from '../robozinho/ui';
 import { useGravadorAudio, formatarDuracao } from '../../lib/gravadorAudio';
 import { organizarPassos, jsonDoBot, baixarJson, JanelaJson, PreviaBot, ListaDoBot, PreviaMidia } from './BotFerramentas';
@@ -123,6 +123,8 @@ const Formulario = ({ passo, onChange, bots, etapas }: { passo: Passo; onChange:
     try {
       const midia = await enviarMidiaBot(f);
       onChange({ ...passo, dados: { ...d, midia, midiaPendente: undefined } });
+      // Passo vindo do Kommo: guarda o arquivo pelo ID para as próximas importações.
+      if (d.midiaKommo) guardarMidiaPorId(d.midiaKommo, midia).catch(err => console.warn('[bots] guardar mídia:', err));
     } catch (err) {
       console.error(err);
       showAlert('Não foi possível enviar o arquivo.');
@@ -509,7 +511,12 @@ const EditorInterno = ({ bot, bots, onVoltar }: { bot: Bot; bots: Bot[]; onVolta
       {/* barra do topo */}
       <div className="flex flex-wrap items-center gap-2 md:gap-3 px-3 md:px-4 py-2.5 md:py-3 border-b border-white/10 bg-slate-900/80">
         <button onClick={voltar} className="text-white/60 hover:text-white p-1" aria-label="Voltar"><ArrowLeft size={18} /></button>
-        <input value={nome} onChange={e => mudar(() => setNome(e.target.value))} className="bg-transparent text-white font-black uppercase tracking-wider outline-none border-b border-transparent focus:border-white/30 flex-1 min-w-[120px] md:flex-none md:min-w-[180px]" />
+        {/* Nome do bot: campo editável de verdade (antes parecia só um título) */}
+        <label className="flex items-center gap-1.5 flex-1 md:flex-none min-w-[140px] md:min-w-[260px] h-9 px-2.5 rounded-xl bg-white/5 border border-white/10 focus-within:border-white/40 cursor-text" title="Clique para mudar o nome do bot">
+          <Pencil size={13} className="text-white/40 shrink-0" />
+          <input value={nome} onChange={e => mudar(() => setNome(e.target.value))} placeholder="Nome do bot" aria-label="Nome do bot"
+            className="bg-transparent text-white font-bold tracking-wide outline-none w-full text-sm" />
+        </label>
         <div className="flex items-center gap-2 ml-auto flex-wrap justify-end">
           <div className="flex rounded-xl border border-white/10 overflow-hidden h-8">
             <button onClick={() => setVisao('fluxo')} className={cn('px-2.5 text-xs font-bold flex items-center gap-1', visao === 'fluxo' ? 'bg-white/10 text-white' : 'text-white/50')} title="Blocos ligados por setas"><Workflow size={13} /> Fluxo</button>

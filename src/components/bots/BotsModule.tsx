@@ -5,6 +5,7 @@ import { GlassCard, Button, Badge, Modal } from '../SharedUI';
 import { showAlert, showConfirm } from '../../lib/notify';
 import { Bot, listarBots, salvarBot, excluirBot, sessoesAtivasPorBot, MODELOS } from '../../lib/bots';
 import { importarKommo } from '../../lib/importarKommo';
+import { preencherMidiasGuardadas } from '../../lib/bots';
 import { ehExportacaoDoCrm } from './BotFerramentas';
 import { BotEditor } from './BotEditor';
 import { Toggle } from '../robozinho/ui';
@@ -66,8 +67,16 @@ export const BotsModule = ({ onAbrirAgente }: { onAbrirAgente: () => void }) => 
         return;
       }
       const { avisos, ...bot } = importarKommo(json);
-      setEditando({ ...VAZIO, ...bot });
-      if (avisos.length) showAlert(`Importado. Confira antes de ativar:\n\n• ${avisos.slice(0, 8).join('\n• ')}${avisos.length > 8 ? `\n• e mais ${avisos.length - 8}` : ''}`);
+      // Fotos/áudios já enviados antes (mesmo ID do Kommo) voltam sozinhos.
+      const { passos, preenchidas } = await preencherMidiasGuardadas(bot.passos).catch(() => ({ passos: bot.passos, preenchidas: 0 }));
+      setEditando({ ...VAZIO, ...bot, passos });
+      const pendentes = passos.filter(p => p.dados?.midiaPendente).length;
+      const avisosFinais = [
+        ...avisos.filter(a => !/reenviar/.test(a)),
+        ...(preenchidas ? [`${preenchidas} foto(s)/áudio(s) já preenchidos com os arquivos enviados antes.`] : []),
+        ...(pendentes ? [`${pendentes} passo(s) com mídia para enviar (marcados com ⚠).`] : []),
+      ];
+      if (avisosFinais.length) showAlert(`Importado. Confira antes de ativar:\n\n• ${avisosFinais.slice(0, 8).join('\n• ')}${avisosFinais.length > 8 ? `\n• e mais ${avisosFinais.length - 8}` : ''}`);
     } catch (err: any) {
       showAlert(err?.message || 'Não consegui ler esse arquivo.');
     }
