@@ -132,3 +132,13 @@ export const ListaConhecimento = ({
     </div>
   );
 };
+
+// Campo de texto que só salva quando o usuário sai do campo (evita gravar no banco a cada letra).
+export const CampoTexto = ({ valor, onSalvar, linhas, placeholder, className }: { valor: string; onSalvar: (v: string) => void; linhas?: number; placeholder?: string; className?: string }) => {
+  const [local, setLocal] = useState(valor);
+  useEffect(() => { setLocal(valor); }, [valor]);
+  const sair = () => { if (local !== valor) onSalvar(local); };
+  return linhas
+    ? <textarea value={local} onChange={e => setLocal(e.target.value)} onBlur={sair} rows={linhas} placeholder={placeholder} className={cn(inputCls, 'resize-y leading-relaxed', className)} />
+    : <input value={local} onChange={e => setLocal(e.target.value)} onBlur={sair} placeholder={placeholder} className={cn(inputCls, className)} />;
+};

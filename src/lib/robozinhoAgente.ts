@@ -28,6 +28,17 @@ export interface TipoAgendamento {
   pedir: string[]; // ex: ['Nome', 'Telefone']
 }
 
+// Modo de cada conversa (igual ao seletor do WhatsApp Business):
+//   manual    = Minha resposta (sem IA)
+//   sugestoes = A IA sugere, você envia (botão "Sugerir resposta")
+//   agente    = A IA escreve e envia sozinha (só vale com a resposta automática ligada)
+export type ModoConversa = 'manual' | 'sugestoes' | 'agente';
+export const MODOS_CONVERSA: { id: ModoConversa; titulo: string; descricao: string }[] = [
+  { id: 'manual', titulo: 'Minha resposta', descricao: 'Sem assistência da IA' },
+  { id: 'sugestoes', titulo: 'Sugestões', descricao: 'A IA sugere, você envia' },
+  { id: 'agente', titulo: 'Agente de IA', descricao: 'A IA escreve e envia mensagens para você' },
+];
+
 export interface AgenteConfig {
   instrucoes: {
     usarEmojis: boolean;
@@ -42,6 +53,8 @@ export interface AgenteConfig {
   };
   respostaAutomatica: {
     ativa: boolean;
+    // Modo das conversas que ainda não tiveram o modo escolhido no chat.
+    modoPadrao: ModoConversa;
     publico: { contatos: boolean; anuncios: boolean; outros: boolean };
     nuncaResponder: string[]; // telefones (só dígitos)
     horario: { modo: 'sempre' | 'selecionados'; dias: Record<DiaSemana, Periodo[]>; fechadoHoje: string | null };
@@ -62,6 +75,7 @@ export const DEFAULT_AGENTE: AgenteConfig = {
   },
   respostaAutomatica: {
     ativa: false,
+    modoPadrao: 'sugestoes',
     publico: { contatos: true, anuncios: true, outros: true },
     nuncaResponder: [],
     horario: {
@@ -201,8 +215,9 @@ export function preencherVariaveis(texto: string, h: AgenteConfig['respostaAutom
 // tipo 'arquivo' = texto lido de um PDF ou link (campos.url / campos.nomeArquivo)
 // tipo 'empresa' com campos.origem = 'auto_aprendizado' = aprendido sozinho pelo robô
 // tipo 'agendamento' = pedido de agendamento feito pela IA (campos: tipo, inicio, nome, telefone, status)
+// tipo 'agente_estado' = estado de uma conversa (titulo = telefone; campos: modo, boasVindasEm, ultimoHumanoEm...)
 
-export type TipoConhecimento = 'exemplo' | 'regra' | 'arquivo' | 'empresa' | 'agendamento';
+export type TipoConhecimento = 'exemplo' | 'regra' | 'arquivo' | 'empresa' | 'agendamento' | 'agente_estado';
 
 export interface ItemConhecimento {
   id: string;
@@ -245,4 +260,32 @@ export function assinarConhecimento(onChange: () => void): () => void {
     .on('postgres_changes', { event: '*', schema: 'public', table: 'robozinho_knowledge', filter: `company_id=eq.${COMPANY_ID}` }, onChange)
     .subscribe();
   return () => { supabase.removeChannel(canal); };
+}
+
+// ---------- Modo de cada conversa ----------
+
+export const telefoneChave = (phone: string) => String(phone || '').replace(/\D/g, '');
+
+export async function lerModoConversa(phone: string): Promise<ModoConversa | null> {
+  const chave = telefoneChave(phone);
+  if (!chave) return null;
+  const { data } = await supabase.from('robozinho_knowledge').select('campos')
+    .eq('company_id', COMPANY_ID).eq('tipo', 'agente_estado').eq('titulo', chave)
+    .order('updated_at', { ascending: false }).limit(1);
+  const modo = data?.[0]?.campos?.modo;
+  return modo === 'manual' || modo === 'sugestoes' || modo === 'agente' ? modo : null;
+}
+
+export async function salvarModoConversa(phone: string, modo: ModoConversa): Promise<void> {
+  const chave = telefoneChave(phone);
+  if (!chave) return;
+  const { data } = await supabase.from('robozinho_knowledge').select('id, campos')
+    .eq('company_id', COMPANY_ID).eq('tipo', 'agente_estado').eq('titulo', chave)
+    .order('updated_at', { ascending: false }).limit(1);
+  const atual = data?.[0];
+  const agora = new Date().toISOString();
+  const { error } = atual
+    ? await supabase.from('robozinho_knowledge').update({ campos: { ...(atual.campos || {}), modo }, updated_at: agora }).eq('id', atual.id)
+    : await supabase.from('robozinho_knowledge').insert({ company_id: COMPANY_ID, tipo: 'agente_estado', titulo: chave, conteudo: '', campos: { modo }, status: 'approved', updated_at: agora, created_by_name: 'Robozinho (modo da conversa)' });
+  if (error) throw error;
 }
