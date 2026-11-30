@@ -5,7 +5,7 @@ import { X, Copy, Download, RotateCcw, Send, ArrowRight } from 'lucide-react';
 import { cn } from '../SharedUI';
 import { Bot, Passo, INFO_PASSO, saidasDoPasso, rotuloCondicao } from '../../lib/bots';
 
-const LARGURA_COLUNA = 320;
+const LARGURA_COLUNA = 340;
 const ALTURA_BASE = 110;
 const ALTURA_SAIDA = 26;
 
@@ -65,7 +65,8 @@ export function baixarJson(nomeArquivo: string, dados: any) {
 
 const Janela = ({ titulo, onFechar, children, larga }: { titulo: string; onFechar: () => void; children: React.ReactNode; larga?: boolean }) => (
   <div className="fixed inset-0 z-[300] bg-black/60 flex items-end md:items-center justify-center" onClick={onFechar}>
-    <div className={cn('w-full bg-slate-900 border border-white/10 rounded-t-2xl md:rounded-2xl shadow-2xl flex flex-col max-h-[90dvh]', larga ? 'md:max-w-3xl' : 'md:max-w-md')} onClick={e => e.stopPropagation()}>
+    {/* largura máxima em style: o CSS global do CRM (* { max-width: 100% }) anula as classes max-w-* */}
+    <div className="w-full bg-slate-900 border border-white/10 rounded-t-2xl md:rounded-2xl shadow-2xl flex flex-col max-h-[90dvh]" style={{ maxWidth: larga ? 820 : 460 }} onClick={e => e.stopPropagation()}>
       <div className="flex items-center justify-between px-4 py-3 border-b border-white/10">
         <p className="text-sm font-black text-white">{titulo}</p>
         <button onClick={onFechar} className="text-white/50 hover:text-white p-1" aria-label="Fechar"><X size={16} /></button>

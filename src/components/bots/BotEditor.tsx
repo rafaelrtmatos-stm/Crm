@@ -1,6 +1,7 @@
 // Editor visual de um bot (parecido com o Salesbot do Kommo): blocos ligados por setas.
 // Arraste uma seta até um espaço vazio para escolher o próximo passo; clique num bloco para editar.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ReactFlow, ReactFlowProvider, Background, MiniMap, Handle, Position, useReactFlow, Panel, MarkerType,
   type Node, type Edge, type NodeProps, type Connection, type NodeChange,
@@ -39,7 +40,7 @@ const NoPasso = ({ data, selected }: NodeProps) => {
   const saidas = saidasDoPasso(p);
   const invalido = (p.tipo === 'mensagem' && !p.dados.texto && !p.dados.midia) || !!p.dados.midiaPendente;
   return (
-    <div className={cn('rounded-xl bg-slate-900 border min-w-[230px] max-w-[260px] shadow-lg', selected ? 'border-white' : 'border-white/15')}>
+    <div className={cn('rounded-xl bg-slate-900 border w-[260px] shadow-lg break-words', selected ? 'border-white' : 'border-white/15')}>
       <Handle type="target" position={Position.Left} style={{ background: info.cor, width: 14, height: 14 }} />
       <div className="px-3 py-2 rounded-t-xl text-[11px] font-black uppercase tracking-wider flex items-center justify-between gap-2" style={{ background: `${info.cor}26`, color: info.cor }}>
         <span>{info.nome}</span>
@@ -360,11 +361,20 @@ const EditorInterno = ({ bot, bots, onVoltar }: { bot: Bot; bots: Bot[]; onVolta
   const [visao, setVisao] = useState<'fluxo' | 'lista'>(() => (typeof window !== 'undefined' && window.matchMedia?.('(max-width: 767px)').matches ? 'lista' : 'fluxo'));
   const ajustarTela = () => setTimeout(() => fitView({ padding: 0.15, duration: 300 }), 60);
   useEffect(() => { ajustarTela(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [telaCheia, visao]);
+  // Tela cheia: o editor vai para o <body> (fora do layout do CRM, que prende o "fixed") e, no
+  // computador, também pede a tela cheia do navegador. Esc ou o botão saem.
   useEffect(() => {
     if (!telaCheia) return;
     const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setTelaCheia(false); };
+    const saiuDoNavegador = () => { if (!document.fullscreenElement) setTelaCheia(false); };
     window.addEventListener('keydown', esc);
-    return () => window.removeEventListener('keydown', esc);
+    document.addEventListener('fullscreenchange', saiuDoNavegador);
+    try { if (!document.fullscreenElement && document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(() => {}); } catch { /* sem suporte (iPhone) */ }
+    return () => {
+      window.removeEventListener('keydown', esc);
+      document.removeEventListener('fullscreenchange', saiuDoNavegador);
+      try { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); } catch { /* ok */ }
+    };
   }, [telaCheia]);
 
   useEffect(() => {
@@ -405,7 +415,9 @@ const EditorInterno = ({ bot, bots, onVoltar }: { bot: Bot; bots: Bot[]; onVolta
     setAlterado(true);
   };
 
-  const onNodesChange = useCallback((mud: NodeChange[]) => {
+  const onNodesChange = useCallback((conjunto: any) => {
+    // @xyflow/react v13 entrega um NodeChangeset (não mais um array).
+    const mud: NodeChange[] = Array.isArray(conjunto) ? conjunto : (conjunto?.toArray?.() ?? Array.from(conjunto ?? []));
     const pos: Record<string, { x: number; y: number }> = {};
     mud.forEach((m: any) => { if (m.type === 'position' && m.position) pos[m.id] = m.position; });
     if (Object.keys(pos).length) {
@@ -470,9 +482,9 @@ const EditorInterno = ({ bot, bots, onVoltar }: { bot: Bot; bots: Bot[]; onVolta
     onVoltar(false);
   };
 
-  return (
+  const conteudo = (
     <div className={cn('flex flex-col overflow-hidden bg-slate-950', telaCheia
-      ? 'fixed inset-0 z-[150] h-[100dvh]'
+      ? 'fixed inset-0 z-[250] h-[100dvh] w-screen'
       : 'h-[calc(100dvh-130px)] md:h-[calc(100vh-170px)] min-h-[480px] md:min-h-[560px] rounded-2xl border border-white/10')}>
       {/* barra do topo */}
       <div className="flex flex-wrap items-center gap-2 md:gap-3 px-3 md:px-4 py-2.5 md:py-3 border-b border-white/10 bg-slate-900/80">
@@ -547,12 +559,11 @@ const EditorInterno = ({ bot, bots, onVoltar }: { bot: Bot; bots: Bot[]; onVolta
             onNodeClick={(_, n) => setSelecionado(n.id === INICIO_ID ? null : n.id)}
             onPaneClick={() => setSelecionado(null)}
             deleteKeyCode={['Delete', 'Backspace']}
-            colorMode="dark"
             fitView
             minZoom={0.2}
           >
             <Background gap={24} color="#ffffff14" />
-            {!celular && <MiniMap pannable zoomable style={{ background: '#0f172a' }} />}
+            {!celular && <MiniMap pannable zoomable position="bottom-left" style={{ background: '#0f172a', width: 160, height: 100 }} maskColor="rgba(2,6,23,0.55)" nodeColor="#334155" nodeStrokeColor="#64748b" />}
             <Panel position={celular ? 'bottom-center' : 'top-right'}>
               <div className="flex items-center gap-1 p-1 rounded-xl bg-slate-900/95 border border-white/10 shadow-xl" onClick={e => e.stopPropagation()}>
                 {[
@@ -623,6 +634,7 @@ const EditorInterno = ({ bot, bots, onVoltar }: { bot: Bot; bots: Bot[]; onVolta
       {previaAberta && <PreviaBot passos={passos} inicio={inicio} nomeBot={nome} onFechar={() => setPreviaAberta(false)} />}
     </div>
   );
+  return telaCheia && typeof document !== 'undefined' ? createPortal(conteudo, document.body) : conteudo;
 };
 
 export const BotEditor = (props: { bot: Bot; bots: Bot[]; onVoltar: (salvou: boolean) => void }) => (

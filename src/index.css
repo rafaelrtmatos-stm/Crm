@@ -135,6 +135,12 @@ svg {
   height: auto;
 }
 
+/* Editor de bots (React Flow): o SVG das setas não pode ser limitado pela regra acima,
+   senão os fios entre os blocos somem. */
+.react-flow svg {
+  max-width: none;
+}
+
 
 @layer components {
   .mesh-gradient {
