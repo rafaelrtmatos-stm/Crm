@@ -5284,8 +5284,8 @@ export const ChatPanel = ({
   };
 
   // Botao "Sugestao do Robozinho" — le a ultima mensagem do cliente + contexto recente da
-  // conversa e pede 3 sugestoes de resposta ao Gemini com categorias de acao (Follow-up, Orcamento,
-  // Agradecimento ou Geral). Se o Gemini falhar, cai pro fallback sem travar o CRM.
+  // conversa e pede 3 sugestoes de resposta a IA (Groq) com categorias de acao (Follow-up, Orcamento,
+  // Agradecimento ou Geral). Se a IA falhar, cai pro fallback sem travar o CRM.
   // O atendente sempre escolhe/revisa antes de enviar (a IA nunca envia sozinha).
   const [isGeneratingSuggestion, setIsGeneratingSuggestion] = useState(false);
   const [robozinhoSuggestions, setRobozinhoSuggestions] = useState<string[]>([]);
@@ -5398,7 +5398,7 @@ export const ChatPanel = ({
       setRobozinhoSuggestions(suggestions);
       setShowRobozinhoSuggestions(true);
     } catch (err) {
-      console.error('Erro ao gerar sugestões com Gemini, usando fallback:', err);
+      console.error('Erro ao gerar sugestões com IA, usando fallback:', err);
       try {
         const [{ data: produtosRows }, { data: configRow }] = await Promise.all([
           supabase.from('produtos').select('name, sale_price, current_stock, tipo_item, controla_estoque, is_active'),

@@ -28,7 +28,7 @@ import { normalizarStatusEntrega, statusesSubstituiveis } from './_lib/wa-status
 import { analisarMensagemParaAprendizado } from './_lib/aprendizado.js';
 
 // A transcrição de áudio roda em segundo plano (waitUntil) depois da resposta ao webhook;
-// dá tempo pra ela terminar (download + Gemini + 1 retry) sem cortar a função.
+// dá tempo pra ela terminar (download + transcrição + 1 retry) sem cortar a função.
 export const config = { maxDuration: 60 };
 
 // Segredo compartilhado com a Evolution API — configura o MESMO valor nos dois lados

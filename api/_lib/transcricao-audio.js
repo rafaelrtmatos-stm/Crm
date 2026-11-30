@@ -2,7 +2,7 @@
 // e api/transcrever-audio.js (botão "Transcrever"). O provedor é a Groq (Whisper large-v3-turbo);
 // a chave fica em GROQ_API_KEY, só no servidor. Sem a chave, o erro de configuração é explícito.
 import { chaveGroq, transcreverAudioComGroq } from './groq-transcricao.js';
-import { ErroTranscricao } from './gemini-transcricao.js';
+import { ErroTranscricao } from './audio-download.js';
 
 export { ErroTranscricao };
 

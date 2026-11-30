@@ -389,9 +389,9 @@ export const RobozinhoRafaModule = ({ currentCompany, user }: { currentCompany: 
   const memoriaClientes = useMemo(() => knowledge.filter(k => k.tipo === 'cliente'), [knowledge]);
 
   // --- Geração de sugestões: SOMENTE no clique de "Gerar sugestões" (nunca
-  // automático, nunca por polling/Realtime). Chama o Gemini já integrado em
+  // automático, nunca por polling/Realtime). Chama a IA (Groq) já integrada em
   // POST /api/ai/suggest-reply (uma única chamada, retorna as 3 sugestões).
-  // Se o Gemini falhar, cai no fallback local generateSuggestion() (regras/
+  // Se a IA falhar, cai no fallback local generateSuggestion() (regras/
   // heurística), mantendo pelo menos 1 sugestão disponível. ---
   const handleGerarSugestoes = async (lead: Lead) => {
     setGeneratingLeadId(lead.id);
@@ -426,7 +426,7 @@ export const RobozinhoRafaModule = ({ currentCompany, user }: { currentCompany: 
           scripts.negativeScript
         );
       } catch (err) {
-        console.error('Robozinho Rafa: Gemini indisponível, usando fallback:', err);
+        console.error('Robozinho Rafa: IA indisponível, usando fallback:', err);
         suggestions = [generateSuggestion({ clientMessage, clientName, produtos, enabledPaymentMethods: paymentMethods, memoryBlocks })];
       }
 
@@ -679,7 +679,7 @@ export const RobozinhoRafaModule = ({ currentCompany, user }: { currentCompany: 
             {autoLearnEnabled ? "Aprendizado: Ativo" : "Aprendizado: Pausado"}
           </Badge>
           <Badge variant="primary" className="text-[10px] font-black uppercase tracking-widest px-2.5 py-1">
-            Modelo: Flash Lite (~1s)
+            Modelo: Groq
           </Badge>
         </div>
       </div>
@@ -850,7 +850,7 @@ export const RobozinhoRafaModule = ({ currentCompany, user }: { currentCompany: 
                     </h4>
                     {testDurationMs !== null && (
                       <Badge variant="success" className="text-[9px] font-mono font-bold tracking-wider">
-                        ⚡ {testDurationMs}ms (Gemini Flash Lite)
+                        ⚡ {testDurationMs}ms (Groq)
                       </Badge>
                     )}
                   </div>

@@ -1,5 +1,5 @@
-// Sugestão de resposta contextual (Gemini) do botão "Sugestão do Robozinho". A chamada real ao
-// Gemini acontece no servidor, em api/ai/suggest-reply.js, pra a chave nunca ficar exposta no
+// Sugestão de resposta contextual (Groq) do botão "Sugestão do Robozinho". A chamada real ao
+// IA acontece no servidor, em api/ai/suggest-reply.js, pra a chave nunca ficar exposta no
 // navegador. So pede as 3 sugestões; quem envia a mensagem continua sendo sempre o atendente.
 
 export interface SuggestReplyHistoryItem {

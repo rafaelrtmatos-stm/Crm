@@ -3,7 +3,7 @@
 //  - api/transcrever-audio.js (botão "Transcrever" manual, chamado pelo front-end)
 // A chave (GROQ_API_KEY) fica só no servidor (variável de ambiente da Vercel) — nunca vai pro navegador,
 // pro bundle do Vite nem pro banco. Sem dependência nova: usa fetch/FormData/Blob nativos do Node.
-import { baixarAudioDaUrl, ErroTranscricao } from './gemini-transcricao.js';
+import { baixarAudioDaUrl, ErroTranscricao } from './audio-download.js';
 
 const GROQ_URL = 'https://api.groq.com/openai/v1/audio/transcriptions';
 const MODELO = 'whisper-large-v3-turbo';
@@ -62,7 +62,7 @@ function erroDaGroq(status, corpo) {
 }
 
 // Baixa o áudio (Evolution API ao vivo ou bucket antigo do CRM), manda pra Groq e devolve o texto em português.
-// Lança ErroTranscricao (com `temporario` quando vale tentar de novo) — mesmo contrato do Gemini.
+// Lança ErroTranscricao (com `temporario` quando vale tentar de novo) .
 export async function transcreverAudioComGroq(mediaUrl) {
   const apiKey = chaveGroq();
   if (!apiKey) {
