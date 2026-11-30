@@ -15,6 +15,7 @@
 import { SUPABASE_URL, COMPANY_ID, supabaseHeaders, EVOLUTION_API_URL, EVOLUTION_API_KEY, INSTANCE_NAME } from './whatsapp-config.js';
 import { carregarConfigRobozinho, carregarConhecimentoExtra, montarBlocoConhecimento } from './conhecimento.js';
 import { gerarTextoGroq } from './groq-chat.js';
+import { historicoCompras } from './historico-compras.js';
 
 const FUSO = 'America/Belem'; // mesmo horário de Santarém (UTC-3, sem horário de verão)
 const ESPERA_AGRUPAR_MS = Number(process.env.AGENTE_ESPERA_MS ?? 8000); // cliente costuma mandar várias mensagens seguidas: responde uma vez só
@@ -193,7 +194,7 @@ async function linkPagamentoAberto(phone) {
   return linhas?.[0]?.token ? `${URL_PUBLICA}/pagar/${linhas[0].token}` : null;
 }
 
-function montarPrompt({ agente, qr, extra, conversa, mensagem, nome, produtos, dadosCliente }) {
+function montarPrompt({ agente, qr, extra, conversa, mensagem, nome, produtos, dadosCliente, compras }) {
   const { acoes } = agente;
   const blocos = (Array.isArray(qr.memory_blocks) ? qr.memory_blocks : []).slice(0, 20).map((b) => `- [${b.title}]: ${b.content}`).join('\n');
   const capacidades = [];
@@ -225,6 +226,9 @@ ${blocos || '(vazia)'}
 ${produtos || '(sem produtos cadastrados)'}
 
 ${montarBlocoConhecimento(extra, agente.instrucoes)}
+
+🧾 HISTÓRICO DE COMPRAS DESTE CLIENTE NO PDV:
+${compras || '(nenhuma compra encontrada)'}
 
 🔧 O QUE VOCÊ PODE FAZER:
 ${capacidades.join('\n')}
@@ -286,14 +290,15 @@ export async function responderComoAgente({ phone, text, msg, senderName }) {
       estado = await gravarEstado(phone, estado, { boasVindasEm: agora.toISOString() });
     }
 
-    const [extra, conversa, produtos] = await Promise.all([
+    const [extra, conversa, produtos, compras] = await Promise.all([
       carregarConhecimentoExtra(),
       historico(phone),
       produtosTexto(agente.acoes.pedidosEstoque.ativo),
+      historicoCompras(phone),
     ]);
     let saida = null;
     const resultado = await gerarTextoGroq({
-      prompt: montarPrompt({ agente, qr, extra, conversa, mensagem: text, nome: senderName, produtos, dadosCliente: estado?.campos?.dadosCliente }),
+      prompt: montarPrompt({ agente, qr, extra, conversa, mensagem: text, nome: senderName, produtos, dadosCliente: estado?.campos?.dadosCliente, compras }),
       temperature: 0.4, maxTokens: 600, json: true, timeoutMs: 15000, tag: 'agente',
       validar: (t) => { try { saida = JSON.parse(t.replace(/```json|```/gi, '').trim()); return typeof saida === 'object' && saida !== null; } catch { return false; } },
     });
