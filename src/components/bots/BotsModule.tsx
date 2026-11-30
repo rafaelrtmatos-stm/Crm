@@ -5,6 +5,7 @@ import { GlassCard, Button, Badge, Modal } from '../SharedUI';
 import { showAlert, showConfirm } from '../../lib/notify';
 import { Bot, listarBots, salvarBot, excluirBot, sessoesAtivasPorBot, MODELOS } from '../../lib/bots';
 import { importarKommo } from '../../lib/importarKommo';
+import { ehExportacaoDoCrm } from './BotFerramentas';
 import { BotEditor } from './BotEditor';
 import { Toggle } from '../robozinho/ui';
 import { useAgente } from '../robozinho/useAgente';
@@ -58,7 +59,13 @@ export const BotsModule = ({ onAbrirAgente }: { onAbrirAgente: () => void }) => 
     e.target.value = '';
     if (!f) return;
     try {
-      const { avisos, ...bot } = importarKommo(JSON.parse(await f.text()));
+      const json = JSON.parse(await f.text());
+      // Arquivo exportado pelo próprio CRM: entra igualzinho (desligado). Senão, é JSON do Kommo.
+      if (ehExportacaoDoCrm(json)) {
+        setEditando({ ...VAZIO, nome: json.nome || 'Bot importado', gatilhos: json.gatilhos || [], inicio: json.inicio || null, passos: json.passos, ativo: false });
+        return;
+      }
+      const { avisos, ...bot } = importarKommo(json);
       setEditando({ ...VAZIO, ...bot });
       if (avisos.length) showAlert(`Importado. Confira antes de ativar:\n\n• ${avisos.slice(0, 8).join('\n• ')}${avisos.length > 8 ? `\n• e mais ${avisos.length - 8}` : ''}`);
     } catch (err: any) {
