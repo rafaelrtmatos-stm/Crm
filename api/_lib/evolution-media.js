@@ -1,6 +1,6 @@
 // Busca AO VIVO a mídia de uma mensagem na Evolution API (POST /chat/getBase64FromMediaMessage).
-// Usado por api/whatsapp-media.js (o que o navegador toca/mostra) e por api/_lib/gemini-transcricao.js
-// (o que o servidor manda pro Gemini) -- assim a transcrição não depende de baixar uma URL do próprio
+// Usado por api/whatsapp-media.js (o que o navegador toca/mostra) e por api/_lib/audio-download.js
+// (o que o servidor manda pra transcrição) -- assim a transcrição não depende de baixar uma URL do próprio
 // site (que muda a cada deploy e pode estar protegida pela Vercel).
 import { EVOLUTION_API_URL, EVOLUTION_API_KEY, INSTANCE_NAME } from './whatsapp-config.js';
 

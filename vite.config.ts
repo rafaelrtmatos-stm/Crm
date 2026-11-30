@@ -2,7 +2,7 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import path from 'path';
 import fs from 'fs';
-import {defineConfig, loadEnv, Plugin} from 'vite';
+import {defineConfig, Plugin} from 'vite';
 
 function apiDevMiddleware(): Plugin {
   return {
@@ -107,13 +107,9 @@ function apiDevMiddleware(): Plugin {
   };
 }
 
-export default defineConfig(({mode}) => {
-  const env = loadEnv(mode, '.', '');
+export default defineConfig(() => {
   return {
     plugins: [react(), tailwindcss(), apiDevMiddleware()],
-    define: {
-      'process.env.GEMINI_API_KEY': JSON.stringify(env.GEMINI_API_KEY),
-    },
     resolve: {
       dedupe: ['react', 'react-dom'],
       alias: {

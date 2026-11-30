@@ -1,4 +1,4 @@
-// Endpoint combinado das funções de IA (Gemini) — agrupa em UMA Serverless Function os dois
+// Endpoint combinado das funções de IA (Groq) — agrupa em UMA Serverless Function os dois
 // endpoints que antes eram arquivos separados (ai/assist.js e ai/suggest-reply.js), só pra
 // respeitar o limite de 12 Serverless Functions do plano Hobby da Vercel.
 //
@@ -35,25 +35,13 @@
 //   resposta: { suggestions: ["...", "...", "..."] }
 
 import { exigirUsuarioAutorizado } from './_lib/auth.js';
+import { gerarTextoGroq, chaveGroqTexto, ERRO_SEM_CHAVE } from './_lib/groq-chat.js';
 
-// Modelos suportados em ordem de velocidade e preferência. Os modelos flash-lite
-// respondem em menos de 1 segundo e não sofrem sobrecarga (503). Se houver instabilidade,
-// cai automaticamente para o próximo.
-const MODELOS = [
-  process.env.GEMINI_MODEL,
-  'gemini-flash-lite-latest',
-  'gemini-3.5-flash-lite',
-  'gemini-flash-latest',
-  'gemini-3.8-flash',
-].filter(Boolean);
-
-function getApiKey() {
-  return process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || process.env.GOOGLE_GENAI_API_KEY;
-}
+// IA de texto: Groq (api/_lib/groq-chat.js), com troca automática de modelo se um falhar.
 
 // --- rota=assist (ex api/ai/assist.js) ---
 // Campo de mensagem é curto (chat de WhatsApp); 4000 caracteres é folgado pra qualquer
-// mensagem real e evita mandar texto gigante sem necessidade pro Gemini.
+// mensagem real e evita mandar texto gigante sem necessidade pra IA.
 const ASSIST_MAX_CHARS = 4000;
 
 const ASSIST_INSTRUCOES = {
@@ -71,9 +59,8 @@ const ASSIST_REGRA_BASE = 'Transforme o texto mantendo exatamente sua intenção
   + 'Retorne somente o texto final.';
 
 async function handleAssist(req, res) {
-  const apiKey = getApiKey();
-  if (!apiKey) {
-    res.status(500).json({ error: 'Assistente de escrita não configurado — adicione a variável GEMINI_API_KEY no painel da Vercel (Settings > Environment Variables).' });
+  if (!chaveGroqTexto()) {
+    res.status(500).json({ error: ERRO_SEM_CHAVE });
     return;
   }
 
@@ -96,47 +83,19 @@ async function handleAssist(req, res) {
     return;
   }
 
-  let ultimoErro = null;
-  for (const modelo of MODELOS) {
-    try {
-      const resposta = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent`, {
-        method: 'POST',
-        headers: { 'x-goog-api-key': apiKey, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: `${ASSIST_REGRA_BASE} ${instrucao}\n\nTexto:\n${text}` }] }],
-          generationConfig: { temperature: 0.3, maxOutputTokens: 600 },
-        }),
-        signal: AbortSignal.timeout(8 * 1000),
-      });
+  const resultado = await gerarTextoGroq({
+    prompt: `${ASSIST_REGRA_BASE} ${instrucao}\n\nTexto:\n${text}`,
+    temperature: 0.3,
+    maxTokens: 600,
+    timeoutMs: 8 * 1000,
+    tag: 'ai/assist',
+  });
 
-      if (!resposta.ok) {
-        const corpo = await resposta.text().catch(() => '');
-        console.warn(`[ai/assist] Gemini (${modelo}) HTTP ${resposta.status}: ${corpo.slice(0, 150)}`);
-        ultimoErro = `HTTP ${resposta.status}`;
-        continue;
-      }
-
-      const json = await resposta.json();
-      const textoFinal = (json?.candidates?.[0]?.content?.parts || [])
-        .map((p) => p?.text || '')
-        .join('')
-        .trim();
-
-      if (!textoFinal) {
-        console.warn(`[ai/assist] Gemini (${modelo}) respondeu sem texto.`);
-        continue;
-      }
-
-      res.status(200).json({ text: textoFinal });
-      return;
-    } catch (err) {
-      console.warn(`[ai/assist] falha no modelo ${modelo}:`, err?.message || err);
-      ultimoErro = err?.message;
-    }
+  if (!resultado) {
+    res.status(502).json({ error: 'Não foi possível processar o texto.' });
+    return;
   }
-
-  console.error('[ai/assist] Todos os modelos falharam:', ultimoErro);
-  res.status(502).json({ error: 'Não foi possível processar o texto.' });
+  res.status(200).json({ text: resultado.texto });
 }
 
 // --- rota=suggest-reply (ex api/ai/suggest-reply.js) ---
@@ -294,9 +253,8 @@ function extrairSugestoes(texto) {
 }
 
 async function handleSuggestReply(req, res) {
-  const apiKey = getApiKey();
-  if (!apiKey) {
-    res.status(500).json({ error: 'Sugestão com IA não configurada — adicione a variável GEMINI_API_KEY no painel da Vercel (Settings > Environment Variables).' });
+  if (!chaveGroqTexto()) {
+    res.status(500).json({ error: ERRO_SEM_CHAVE });
     return;
   }
 
@@ -318,46 +276,25 @@ async function handleSuggestReply(req, res) {
     return;
   }
 
-  let ultimoErro = null;
-  for (const modelo of MODELOS) {
-    try {
-      const resposta = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent`, {
-        method: 'POST',
-        headers: { 'x-goog-api-key': apiKey, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: montarPromptSuggest({ clientMessage, history, clientName, attendantName, memoryBlocks, products, companyInfo, positiveScript, negativeScript, action }) }] }],
-          generationConfig: { temperature: 0.6, maxOutputTokens: 500, responseMimeType: 'application/json' },
-        }),
-        signal: AbortSignal.timeout(8 * 1000),
-      });
+  let suggestions = null;
+  const resultado = await gerarTextoGroq({
+    prompt: montarPromptSuggest({ clientMessage, history, clientName, attendantName, memoryBlocks, products, companyInfo, positiveScript, negativeScript, action }),
+    temperature: 0.6,
+    maxTokens: 700,
+    json: true,
+    timeoutMs: 10 * 1000,
+    tag: 'ai/suggest-reply',
+    validar: (texto) => {
+      suggestions = extrairSugestoes(texto);
+      return Boolean(suggestions && suggestions.length > 0);
+    },
+  });
 
-      if (!resposta.ok) {
-        const corpo = await resposta.text().catch(() => '');
-        console.warn(`[ai/suggest-reply] Gemini (${modelo}) HTTP ${resposta.status}: ${corpo.slice(0, 200)}`);
-        ultimoErro = `HTTP ${resposta.status}`;
-        continue;
-      }
-
-      const json = await resposta.json();
-      const textoFinal = (json?.candidates?.[0]?.content?.parts || []).map((p) => p?.text || '').join('').trim();
-      const suggestions = textoFinal ? extrairSugestoes(textoFinal) : null;
-
-      if (!suggestions || suggestions.length === 0) {
-        console.warn(`[ai/suggest-reply] Gemini (${modelo}) respondeu sem sugestões utilizáveis.`);
-        ultimoErro = 'Sem sugestões válidas';
-        continue;
-      }
-
-      res.status(200).json({ suggestions });
-      return;
-    } catch (err) {
-      console.warn(`[ai/suggest-reply] falha no modelo ${modelo}:`, err?.message || err);
-      ultimoErro = err?.message;
-    }
+  if (!resultado || !suggestions) {
+    res.status(502).json({ error: 'Não foi possível gerar as sugestões agora.' });
+    return;
   }
-
-  console.error('[ai/suggest-reply] Todos os modelos falharam:', ultimoErro);
-  res.status(502).json({ error: 'Não foi possível gerar as sugestões agora.' });
+  res.status(200).json({ suggestions, modelo: resultado.modelo });
 }
 
 export default async function handler(req, res) {

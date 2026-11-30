@@ -10,7 +10,7 @@
 //
 // Nunca bloqueia o webhook: é sempre chamado com `waitUntil(...)` a partir de
 // whatsapp-webhook.js, depois da mensagem já estar gravada em crm_messages. Se falhar por
-// qualquer motivo (sem GEMINI_API_KEY configurada, erro de rede, JSON inválido etc.), só loga
+// qualquer motivo (sem GROQ_API_KEY configurada, erro de rede, JSON inválido etc.), só loga
 // no console e não afeta o recebimento/gravação da mensagem.
 //
 // O QUE ESTA FASE 1 FAZ: analisa a mensagem do cliente sozinha (sem esperar a resposta do
@@ -22,11 +22,10 @@
 // continua vindo ao vivo do PDV/orçamento (tabela `produtos`), nunca desta memória.
 
 import { SUPABASE_URL, COMPANY_ID, supabaseHeaders } from './whatsapp-config.js';
+import { gerarTextoGroq, chaveGroqTexto } from './groq-chat.js';
 
-const MODELO = process.env.GEMINI_MODEL || 'gemini-3.6-flash';
-
-// Mensagens triviais nunca viram aprendizado -- filtradas aqui, ANTES de qualquer chamada ao
-// Gemini, pra economizar tokens (o pedido é explícito nesse ponto).
+// Mensagens triviais nunca viram aprendizado -- filtradas aqui, ANTES de qualquer chamada à
+// IA, pra economizar tokens (o pedido é explícito nesse ponto).
 const TRIVIAIS = new Set([
   'oi', 'ola', 'oii', 'oiii', 'oie', 'bom dia', 'boa tarde', 'boa noite',
   'obrigado', 'obrigada', 'obg', 'vlw', 'valeu', 'ok', 'okay', 'okey', 'blz', 'beleza',
@@ -75,23 +74,17 @@ Onde:
 
 NÃO invente preço, prazo, estoque, desconto ou qualquer valor. Responda SOMENTE o JSON, sem nenhum texto fora dele.`;
 
-async function classificarMensagem({ apiKey, texto }) {
-  const resposta = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${MODELO}:generateContent`, {
-    method: 'POST',
-    headers: { 'x-goog-api-key': apiKey, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      contents: [{ parts: [{ text: `${INSTRUCAO}\n\nMENSAGEM ATUAL DO CLIENTE:\n${texto}` }] }],
-      generationConfig: { temperature: 0.2, responseMimeType: 'application/json' },
-    }),
-    signal: AbortSignal.timeout(20 * 1000),
+async function classificarMensagem({ texto }) {
+  const resultado = await gerarTextoGroq({
+    prompt: `${INSTRUCAO}\n\nMENSAGEM ATUAL DO CLIENTE:\n${texto}`,
+    temperature: 0.2,
+    maxTokens: 400,
+    json: true,
+    timeoutMs: 20 * 1000,
+    tag: 'aprendizado',
   });
-  if (!resposta.ok) {
-    console.error('[aprendizado] Gemini HTTP', resposta.status, (await resposta.text().catch(() => '')).slice(0, 300));
-    return null;
-  }
-  const json = await resposta.json();
-  const textoFinal = (json?.candidates?.[0]?.content?.parts || []).map((p) => p?.text || '').join('').trim();
-  if (!textoFinal) return null;
+  if (!resultado) return null;
+  const textoFinal = resultado.texto;
   let obj;
   try {
     obj = JSON.parse(textoFinal.replace(/```json|```/gi, '').trim());
@@ -154,10 +147,9 @@ export async function analisarMensagemParaAprendizado({ phone, text, leadId }) {
   try {
     if (!text || mensagemTrivial(text)) return;
 
-    const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || process.env.GOOGLE_GENAI_API_KEY;
-    if (!apiKey) return; // sem chave configurada: aprendizado automático fica so desligado, nao quebra nada
+    if (!chaveGroqTexto()) return; // sem chave configurada: aprendizado automático fica so desligado, nao quebra nada
 
-    const classificacao = await classificarMensagem({ apiKey, texto: text.slice(0, 2000) });
+    const classificacao = await classificarMensagem({ texto: text.slice(0, 2000) });
     if (!classificacao) return;
 
     const existentes = await buscarConhecimentoRecente();

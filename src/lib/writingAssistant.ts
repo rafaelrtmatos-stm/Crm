@@ -1,4 +1,4 @@
-// Assistente de escrita (Gemini) do campo de mensagem. A chamada real ao provedor acontece
+// Assistente de escrita (Groq) do campo de mensagem. A chamada real ao provedor acontece
 // no servidor, em api/ai/assist.js, pra a chave nunca ficar exposta no navegador.
 // So ajusta o TEXTO ja digitado -- nunca envia a mensagem, nunca le historico/cliente/CRM.
 
