@@ -4890,7 +4890,7 @@ export const ChatPanel = ({
   const [quickRepliesSearch, setQuickRepliesSearch] = useState('');
   const quickRepliesBtnRef = useRef<HTMLButtonElement>(null);
   const [quickRepliesPos, setQuickRepliesPos] = useState<{ bottom: number; left: number }>({ bottom: 80, left: 16 });
-  const suggestBtnRef = useRef<HTMLButtonElement>(null);
+  const suggestBtnRef = useRef<HTMLDivElement>(null);
   const melhorarBtnRef = useRef<HTMLButtonElement>(null);
   const [suggestPos, setSuggestPos] = useState<{ bottom: number; left: number }>({ bottom: 80, left: 16 });
   const [melhorarPos, setMelhorarPos] = useState<{ bottom: number; left: number }>({ bottom: 80, left: 140 });
@@ -9244,21 +9244,10 @@ export const ChatPanel = ({
               <div className="p-2 sm:p-2.5 bg-slate-950/90 border-t border-white/10 space-y-1.5 flex-shrink-0 backdrop-blur-xl">
                 {/* BARRA DE AÇÕES DE IA (Sugerir resposta & Melhorar texto) */}
                 <div className="flex items-center gap-1.5 pb-0.5 overflow-x-auto no-scrollbar flex-nowrap">
-                  <ModoConversaSelector phone={conversation?.phone} nome={conversation?.name} userId={user?.id} onModoChange={setModoConversa} />
-                  {/* [Sugerir resposta] — Ação Principal com Categorias */}
-                  <div className="relative shrink-0 flex items-center">
-                    <button
-                      ref={suggestBtnRef}
-                      type="button"
-                      onClick={() => handleOpenSuggestMenu()}
-                      disabled={isGeneratingSuggestion}
-                      className="text-[9.5px] font-black uppercase tracking-wider px-3 py-1 rounded-lg bg-gradient-to-r from-red-600 to-rose-700 hover:from-red-500 hover:to-rose-600 text-white shadow-md shadow-red-950/50 whitespace-nowrap transition-all cursor-pointer flex items-center gap-1.5 disabled:opacity-50 active:scale-95 border border-red-500/40"
-                      title="Escolha uma categoria (Follow-up, Orçamento, Agradecimento ou Geral) para o Robozinho sugerir 3 respostas ideais"
-                    >
-                      {isGeneratingSuggestion ? <Loader2 size={11} className="animate-spin" /> : <Bot size={11} />}
-                      <span>{isGeneratingSuggestion ? 'Pensando...' : 'Sugerir resposta'}</span>
-                      <ChevronDown size={11} className={cn("transition-transform duration-200 opacity-80", showSuggestActionMenu ? "rotate-180" : "")} />
-                    </button>
+                  {/* Menu do modo: tocar em "Sugestões" abre as categorias (Follow-up, Orçamento, Agradecimento, Geral) */}
+                  <div className="relative shrink-0 flex items-center" ref={suggestBtnRef as any}>
+                    <ModoConversaSelector phone={conversation?.phone} nome={conversation?.name} userId={user?.id} onModoChange={setModoConversa}
+                      onSugestoes={() => handleOpenSuggestMenu()} pensando={isGeneratingSuggestion} />
 
                     {/* MENU DE ESCOLHA DA CATEGORIA / AÇÃO */}
                     {showSuggestActionMenu && typeof document !== 'undefined' && createPortal(
