@@ -1,5 +1,4 @@
 import { ModoConversaSelector } from './robozinho/ModoConversaSelector';
-import { IniciarBotChat } from './bots/IniciarBotChat';
 import type { ModoConversa } from '../lib/robozinhoAgente';
 import { AppContext } from '../AppContext';
 import React, { useState, useEffect, useMemo, useRef, Suspense, useCallback } from 'react';
@@ -9230,10 +9229,9 @@ export const ChatPanel = ({
               <div className="p-2 sm:p-2.5 bg-slate-950/90 border-t border-white/10 space-y-1.5 flex-shrink-0 backdrop-blur-xl">
                 {/* BARRA DE AÇÕES DE IA (Sugerir resposta & Melhorar texto) */}
                 <div className="flex items-center gap-1.5 pb-0.5 overflow-x-auto no-scrollbar flex-nowrap">
-                  {robozinhoAtivo && <ModoConversaSelector phone={conversation?.phone} onModoChange={setModoConversa} />}
-                  <IniciarBotChat phone={conversation?.phone} nome={conversation?.name} userId={user?.id} />
+                  <ModoConversaSelector phone={conversation?.phone} nome={conversation?.name} userId={user?.id} iaAtiva={robozinhoAtivo} onModoChange={setModoConversa} />
                   {/* [Sugerir resposta] — Ação Principal com Categorias */}
-                  <div className={cn("relative shrink-0 flex items-center", (!robozinhoAtivo || modoConversa === 'manual') && "hidden")}>
+                  <div className={cn("relative shrink-0 flex items-center", !robozinhoAtivo && "hidden")}>
                     <button
                       ref={suggestBtnRef}
                       type="button"
