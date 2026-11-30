@@ -1,3 +1,5 @@
+import { ModoConversaSelector } from './robozinho/ModoConversaSelector';
+import type { ModoConversa } from '../lib/robozinhoAgente';
 import { AppContext } from '../AppContext';
 import React, { useState, useEffect, useMemo, useRef, Suspense, useCallback } from 'react';
 import { createPortal } from 'react-dom';
@@ -5290,6 +5292,8 @@ export const ChatPanel = ({
   const [isGeneratingSuggestion, setIsGeneratingSuggestion] = useState(false);
   // Chave geral "Robozinho Rafa ativo" (Integrações → Robozinho → Configurações): desligada, o botão some.
   const [robozinhoAtivo, setRobozinhoAtivo] = useState(true);
+  // Modo desta conversa (Minha resposta / Sugestões / Agente de IA) — ver robozinho/ModoConversaSelector.tsx.
+  const [modoConversa, setModoConversa] = useState<ModoConversa>('sugestoes');
   useEffect(() => {
     const carregar = async () => {
       const { data } = await supabase.from('robozinho_config').select('is_active').eq('company_id', 'rafa-arts').maybeSingle();
@@ -9224,8 +9228,9 @@ export const ChatPanel = ({
               <div className="p-2 sm:p-2.5 bg-slate-950/90 border-t border-white/10 space-y-1.5 flex-shrink-0 backdrop-blur-xl">
                 {/* BARRA DE AÇÕES DE IA (Sugerir resposta & Melhorar texto) */}
                 <div className="flex items-center gap-1.5 pb-0.5 overflow-x-auto no-scrollbar flex-nowrap">
+                  {robozinhoAtivo && <ModoConversaSelector phone={conversation?.phone} onModoChange={setModoConversa} />}
                   {/* [Sugerir resposta] — Ação Principal com Categorias */}
-                  <div className={cn("relative shrink-0 flex items-center", !robozinhoAtivo && "hidden")}>
+                  <div className={cn("relative shrink-0 flex items-center", (!robozinhoAtivo || modoConversa === 'manual') && "hidden")}>
                     <button
                       ref={suggestBtnRef}
                       type="button"

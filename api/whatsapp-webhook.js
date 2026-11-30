@@ -20,6 +20,7 @@ import { normalizarTelefoneBR, variantesTelefoneBR } from './_lib/phone.js';
 const filtroTelefoneLead = (phone) => `phone=in.(${variantesTelefoneBR(phone).join(',') || phone})`;
 import { timestampParaIso } from './_lib/timestamp.js';
 import { waitUntil } from '@vercel/functions';
+import { responderComoAgente, registrarSaidaDaLoja } from './_lib/agente.js';
 import { processarTranscricao, enfileirarTranscricao } from './_lib/transcricao-fila.js';
 import { encontrarNodeMidia, extrairTextoMensagem, extrairInfoMidia as extrairInfoMidiaCompartilhado, extrairContextoCitacao, citacaoDeContexto } from './_lib/wa-parse.js';
 import { sinalizarMensagemNova } from './_lib/realtime-signal.js';
@@ -881,6 +882,16 @@ export default async function handler(req, res) {
           // plano -- nunca atrasa nem derruba a resposta do webhook, e nunca envia nada sozinho.
           if (!jaExiste && !ehMinhaMensagem && !ehGrupoMsg) {
             waitUntil(analisarMensagemParaAprendizado({ phone, text, leadId: null }));
+          }
+          // Agente de IA (resposta automática). Só envia algo se estiver LIGADO e a conversa estiver no
+          // modo "Agente de IA" — ver api/_lib/agente.js. Nunca atrasa nem derruba o webhook.
+          if (!jaExiste && !ehMinhaMensagem && !ehGrupoMsg) {
+            waitUntil(responderComoAgente({ phone, text, msg, senderName }));
+          }
+          // Mensagem da loja (CRM ou celular) que não foi do robô = atendente assumiu: pausa o agente na conversa.
+          // (Sem o !jaExiste: mensagem enviada pelo CRM já existe quando o eco chega, e também conta.)
+          if (ehMinhaMensagem && !ehGrupoMsg) {
+            waitUntil(registrarSaidaDaLoja({ phone, text }));
           }
           // Mensagem minha mandada fora do CRM (direto no celular) -- atualiza a previa da
           // conversa na lista, que senao so e atualizada quando o envio parte do proprio CRM.

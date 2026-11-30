@@ -33,7 +33,9 @@ import { GlassCard, Badge, Button, Modal, cn } from './SharedUI';
 import { showAlert, showConfirm } from '../lib/notify';
 import { ConhecimentoExtras } from './robozinho/ConhecimentoExtras';
 import { InstrucoesExtras } from './robozinho/InstrucoesExtras';
-import { Toggle } from './robozinho/ui';
+import { AcoesTab } from './robozinho/AcoesTab';
+import { RespostaAutomaticaTab } from './robozinho/RespostaAutomaticaTab';
+import { useAgente } from './robozinho/useAgente';
 import {
   RobozinhoConfig,
   KnowledgeProduct,
@@ -53,14 +55,15 @@ import {
 } from '../lib/robozinhoMemoryStorage';
 
 // Robozinho Rafa — assistente de IA de atendimento da gráfica.
-// Abas: Conhecimento (o que ele sabe), Instruções (como ele responde), Testar e Configurações.
+// Abas: Conhecimento (o que ele sabe), Instruções (como ele responde), O que a IA pode fazer (ações),
+// Resposta automática (agente que responde sozinho, nasce desligado) e Testar.
 // As sugestões do chat continuam sempre no clique do atendente (ver Modules.tsx).
 //
 // "companyId" segue a mesma convenção single-tenant já usada no restante do
 // projeto (ex.: tabela `configuracoes`, company_id fixo 'rafa-arts').
 const COMPANY_ID = 'rafa-arts';
 
-const SUB_TABS = ['conhecimento', 'instrucoes', 'testes', 'configuracoes'] as const;
+const SUB_TABS = ['conhecimento', 'instrucoes', 'acoes', 'resposta', 'testes'] as const;
 type SubTab = typeof SUB_TABS[number];
 
 export const RobozinhoRafaModule = ({ currentCompany, user }: { currentCompany: Company | null; user: AppUser | null }) => {
@@ -69,6 +72,7 @@ export const RobozinhoRafaModule = ({ currentCompany, user }: { currentCompany: 
       const saved = localStorage.getItem('rpro_robozinho_subtab');
       if (saved === 'memoria' || saved === 'sugestoes') return 'conhecimento';
       if (saved === 'scripts') return 'instrucoes';
+      if (saved === 'configuracoes') return 'resposta';
       if (saved && (SUB_TABS as readonly string[]).includes(saved)) return saved as SubTab;
     }
     return 'conhecimento';
@@ -80,6 +84,8 @@ export const RobozinhoRafaModule = ({ currentCompany, user }: { currentCompany: 
       localStorage.setItem('rpro_robozinho_subtab', t);
     }
   };
+
+  const { agente } = useAgente();
 
   // --- Simulador / Teste do Robozinho (Ambiente Seguro sem grupos) ---
   const [testInput, setTestInput] = useState('');
@@ -341,8 +347,9 @@ export const RobozinhoRafaModule = ({ currentCompany, user }: { currentCompany: 
   const TABS: { id: SubTab; label: string; icon: any; badge?: number }[] = [
     { id: 'conhecimento', label: 'Conhecimento', icon: Brain, badge: memoryBlocks.length },
     { id: 'instrucoes', label: 'Instruções', icon: FileText },
+    { id: 'acoes', label: 'O que a IA pode fazer', icon: Wand2 },
+    { id: 'resposta', label: 'Resposta automática', icon: Settings2 },
     { id: 'testes', label: 'Testar Robozinho', icon: Sparkles },
-    { id: 'configuracoes', label: 'Configurações', icon: Settings2 },
   ];
 
   return (
@@ -354,12 +361,15 @@ export const RobozinhoRafaModule = ({ currentCompany, user }: { currentCompany: 
             Robozinho Rafa
           </h2>
           <p className="text-[10px] md:text-xs text-white/40 font-bold uppercase tracking-widest mt-1">
-            Assistente de IA de atendimento — sugere respostas no chat
+            Assistente de IA — sugere respostas no chat e, quando ligado, responde sozinho
           </p>
         </div>
         <div className="flex items-center gap-2">
           <Badge variant={autoLearnEnabled ? "success" : "outline"} className="text-[10px] font-black uppercase tracking-widest px-2.5 py-1">
             {autoLearnEnabled ? "Aprendizado: Ativo" : "Aprendizado: Pausado"}
+          </Badge>
+          <Badge variant={agente.respostaAutomatica.ativa ? "success" : "outline"} className="text-[10px] font-black uppercase tracking-widest px-2.5 py-1">
+            {agente.respostaAutomatica.ativa ? "Resposta automática: ligada" : "Resposta automática: desligada"}
           </Badge>
           <Badge variant="primary" className="text-[10px] font-black uppercase tracking-widest px-2.5 py-1">
             Modelo: Groq
@@ -1055,25 +1065,15 @@ export const RobozinhoRafaModule = ({ currentCompany, user }: { currentCompany: 
             </div>
           )}
 
-          {subTab === 'configuracoes' && (
-            <div className="space-y-6 max-w-2xl">
-              <GlassCard className="p-5 space-y-4">
-                <div className="flex items-center justify-between gap-4">
-                  <div>
-                    <p className="text-sm font-bold text-white">Robozinho Rafa ativo</p>
-                    <p className="text-[10px] text-white/40">Chave geral. Desligado, o botão de sugestão some do chat.</p>
-                  </div>
-                  <Toggle ligado={config.isActive} onChange={v => handleSaveConfig({ isActive: v })} />
-                </div>
-                <div className="flex items-center justify-between gap-4 pt-4 border-t border-white/5">
-                  <div>
-                    <p className="text-sm font-bold text-white">Bolinha de chat flutuante</p>
-                    <p className="text-[10px] text-white/40">Mostra ou esconde a bolinha do Robozinho no canto da tela (assistente interno pra testar/consultar o sistema).</p>
-                  </div>
-                  <Toggle ligado={config.showFloatingWidget} onChange={v => handleSaveConfig({ showFloatingWidget: v })} />
-                </div>
-              </GlassCard>
-            </div>
+          {subTab === 'acoes' && <AcoesTab />}
+
+          {subTab === 'resposta' && (
+            <RespostaAutomaticaTab
+              robozinhoAtivo={config.isActive}
+              onRobozinhoAtivo={v => handleSaveConfig({ isActive: v })}
+              widgetAtivo={config.showFloatingWidget}
+              onWidgetAtivo={v => handleSaveConfig({ showFloatingWidget: v })}
+            />
           )}
         </>
       )}

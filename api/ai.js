@@ -342,6 +342,9 @@ export default async function handler(req, res) {
     return;
   }
   if (rota === 'enviar-agendadas') {
+    // Agente de IA: acompanhamento depois de 23h (só faz algo se estiver ligado). Antes do envio das agendadas.
+    const { enviarAcompanhamentos } = await import('./_lib/agente.js');
+    await enviarAcompanhamentos();
     // Envio das mensagens agendadas feito pelo servidor (chamado pelo pg_cron, header x-cron-secret) — _lib/enviar-agendadas.js
     const { handleEnviarAgendadas } = await import('./_lib/enviar-agendadas.js');
     await handleEnviarAgendadas(req, res);
