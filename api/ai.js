@@ -287,10 +287,7 @@ async function handleSuggestReply(req, res) {
   const [extra, configRobo, compras] = await Promise.all([carregarConhecimentoExtra(), carregarConfigRobozinho(), clientPhone ? historicoCompras(clientPhone) : Promise.resolve('')]);
   const blocoExtra = montarBlocoConhecimento(extra, configRobo.qr?.agente?.instrucoes || {})
     + (compras ? `\n\n🧾 HISTÓRICO DE COMPRAS DESTE CLIENTE NO PDV (use pra contextualizar: o que já comprou, pedido em produção, valor em aberto; não invente nada além disso):\n${compras}` : '');
-  if (!configRobo.ativo) {
-    res.status(403).json({ error: 'O Robozinho está desligado (Robozinho → Configurações).' });
-    return;
-  }
+  // Sugestões funcionam sempre (independentes da chave geral e da resposta automática).
 
   let suggestions = null;
   const resultado = await gerarTextoGroq({

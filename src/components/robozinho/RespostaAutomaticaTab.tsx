@@ -220,7 +220,7 @@ export const RespostaAutomaticaTab = ({ robozinhoAtivo, onRobozinhoAtivo, widget
       <div className="space-y-3">
         <TituloSecao icon={Power} titulo="Robozinho" />
         <GlassCard className="p-5 space-y-4">
-          <LinhaToggle borda={false} titulo="Robozinho Rafa ativo" descricao="Chave geral. Desligado, some o botão de sugestão e o seletor de modo do chat, e a resposta automática para."
+          <LinhaToggle borda={false} titulo="Robozinho Rafa ativo" descricao="Chave geral da resposta automática. As sugestões de resposta e os bots no chat continuam funcionando mesmo desligado."
             ligado={robozinhoAtivo} onChange={onRobozinhoAtivo} />
           <LinhaToggle titulo="Bolinha de chat flutuante" descricao="Mostra ou esconde a bolinha do Robozinho no canto da tela (assistente interno)."
             ligado={widgetAtivo} onChange={onWidgetAtivo} />

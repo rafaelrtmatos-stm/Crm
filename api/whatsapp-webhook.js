@@ -23,7 +23,7 @@ import { waitUntil } from '@vercel/functions';
 import { responderComoAgente, registrarSaidaDaLoja } from './_lib/agente.js';
 import { processarMensagemBots } from './_lib/bots.js';
 import { processarTranscricao, enfileirarTranscricao } from './_lib/transcricao-fila.js';
-import { encontrarNodeMidia, extrairTextoMensagem, extrairInfoMidia as extrairInfoMidiaCompartilhado, extrairContextoCitacao, citacaoDeContexto } from './_lib/wa-parse.js';
+import { encontrarNodeMidia, extrairTextoMensagem, extrairInfoMidia as extrairInfoMidiaCompartilhado, extrairContextoCitacao, citacaoDeContexto, avisoMensagemNaoSuportada } from './_lib/wa-parse.js';
 import { sinalizarMensagemNova } from './_lib/realtime-signal.js';
 import { espelharFotoNoStorage } from './_lib/foto-perfil-storage.js';
 import { normalizarStatusEntrega, statusesSubstituiveis } from './_lib/wa-status.js';
@@ -272,6 +272,52 @@ async function atualizarLeadMensagemRecebida(phone, previa, createdAt, textoPuro
     if (!r.ok) console.error('Falha ao atualizar a ultima mensagem do cliente no lead:', r.status, await r.text().catch(() => ''));
   } catch (err) {
     console.error('Falha ao atualizar a ultima mensagem do cliente no lead (nao impede o resto):', err);
+  }
+}
+
+// REGRA DO CONCLUÍDO (só para concluídos): lead na etapa "Concluído" que recebe mensagem NOVA do cliente
+// volta sozinho para a PRIMEIRA etapa do funil dele (archived=false, status ENTRADA). O serviço anterior
+// vai para tracking.historicoServicos, igual ao que o App.tsx já fazia — mas aqui roda no servidor, então
+// funciona mesmo com o CRM fechado. Outras etapas (e leads excluídos) não mudam.
+async function reabrirLeadConcluido(phone) {
+  const h = { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${SUPABASE_ANON_KEY}`, 'Content-Type': 'application/json' };
+  try {
+    const rl = await fetch(`${SUPABASE_URL}/rest/v1/leads?company_id=eq.${COMPANY_ID}&${filtroTelefoneLead(phone)}&status=neq.EXCLUIDO&select=id,funnel_id,funnel_stage_id,order_summary,service_name,estimated_value,tracking,concluido_em:updated_at`, { headers: h });
+    const leads = rl.ok ? await rl.json() : [];
+    if (!Array.isArray(leads) || !leads.length) return;
+    const idsEtapa = [...new Set(leads.map(l => l.funnel_stage_id).filter(Boolean))];
+    if (!idsEtapa.length) return;
+    const re = await fetch(`${SUPABASE_URL}/rest/v1/funnel_stages?id=in.(${idsEtapa.join(',')})&select=id,name,funnel_id`, { headers: h });
+    const etapas = re.ok ? await re.json() : [];
+    const concluidas = new Map((etapas || []).filter(e => String(e.name || '').toLowerCase().includes('conclu')).map(e => [e.id, e]));
+    for (const lead of leads) {
+      const etapa = concluidas.get(lead.funnel_stage_id);
+      if (!etapa) continue;
+      const funil = lead.funnel_id || etapa.funnel_id;
+      const rp = await fetch(`${SUPABASE_URL}/rest/v1/funnel_stages?funnel_id=eq.${funil}&select=id,name,order,is_active&order=order.asc`, { headers: h });
+      const todas = rp.ok ? await rp.json() : [];
+      const primeira = (todas || []).find(e => e.is_active !== false && !String(e.name || '').toLowerCase().includes('conclu'));
+      if (!primeira) continue;
+      const tracking = (lead.tracking && typeof lead.tracking === 'object') ? lead.tracking : {};
+      const historico = Array.isArray(tracking.historicoServicos) ? tracking.historicoServicos : [];
+      const servico = String(lead.order_summary || lead.service_name || tracking.orderSummary || '').trim();
+      const novoHistorico = servico
+        ? [{ servico, valor: lead.estimated_value != null ? Number(lead.estimated_value) : null, concluidoEm: lead.concluido_em || new Date().toISOString() }, ...historico]
+        : historico;
+      const r = await fetch(`${SUPABASE_URL}/rest/v1/leads?id=eq.${lead.id}&funnel_stage_id=eq.${etapa.id}`, {
+        method: 'PATCH', headers: { ...h, Prefer: 'return=minimal' },
+        body: JSON.stringify({
+          funnel_id: funil, funnel_stage_id: primeira.id, archived: false, status: 'ENTRADA',
+          order_summary: null, service_name: null, estimated_value: null,
+          tracking: { ...tracking, orderSummary: null, historicoServicos: novoHistorico },
+          updated_at: new Date().toISOString(),
+        }),
+      });
+      if (!r.ok) console.error('[CONCLUIDO] falha ao reabrir lead:', r.status, await r.text().catch(() => ''));
+      else console.log(`[CONCLUIDO] lead ${lead.id} voltou para a etapa "${primeira.name}"`);
+    }
+  } catch (err) {
+    console.error('[CONCLUIDO] erro ao reabrir lead concluído (não impede o resto):', err);
   }
 }
 
@@ -783,7 +829,9 @@ export default async function handler(req, res) {
         const ehGrupoMsg = phoneRaw.endsWith('@g.us');
         const digitosRemoto = phoneRaw.replace('@s.whatsapp.net', '').replace('@g.us', '').replace('@lid', '').replace(/\D/g, '');
         const phone = ehGrupoMsg ? digitosRemoto : normalizarTelefoneBR(digitosRemoto, { assumirBrasil: false });
-        const text = extrairTextoMensagem(msg?.message);
+        // Sem texto reconhecível (visualização única, tipo novo do WhatsApp...): grava um aviso no lugar,
+        // para a mensagem aparecer no chat em vez de sumir. Controle do WhatsApp continua ignorado (null).
+        const text = extrairTextoMensagem(msg?.message) || avisoMensagemNaoSuportada(msg) || '';
         const whatsappMessageId = msg?.key?.id || null;
         const createdAt = timestampParaIso(msg?.messageTimestamp);
 
@@ -877,6 +925,7 @@ export default async function handler(req, res) {
           if (!ehMinhaMensagem) {
             // Em grupo a previa mostra quem falou ("Maria: texto")
             await atualizarLeadMensagemRecebida(phone, ehGrupoMsg && senderName ? `${senderName}: ${text}` : text, createdAt, text);
+            if (!jaExiste && !ehGrupoMsg) await reabrirLeadConcluido(phone);
           }
           // Aprendizado automático do Robozinho Rafa (FASE 1): so mensagem NOVA, recebida de
           // cliente INDIVIDUAL (nunca de grupo, nunca eco de mensagem minha). Roda em segundo
