@@ -13,7 +13,7 @@ import { ModoConversa, MODOS_CONVERSA, lerModoConversa, salvarModoConversa, carr
 
 const ICONE: Record<ModoConversa, any> = { manual: PenLine, sugestoes: Wand2, agente: Sparkles };
 
-export const ModoConversaSelector = ({ phone, nome, userId, iaAtiva = true, onModoChange }: { phone?: string; nome?: string; userId?: string; iaAtiva?: boolean; onModoChange?: (m: ModoConversa) => void }) => {
+export const ModoConversaSelector = ({ phone, nome, userId, iaAtiva = true, onModoChange, onSugestoes, pensando }: { phone?: string; nome?: string; userId?: string; iaAtiva?: boolean; onModoChange?: (m: ModoConversa) => void; onSugestoes?: () => void; pensando?: boolean }) => {
   const [bots, setBots] = useState<Bot[] | null>(null);
   const [botRodando, setBotRodando] = useState<{ sessaoId: string; nome: string } | null>(null);
   const [ocupado, setOcupado] = useState(false);
@@ -57,6 +57,8 @@ export const ModoConversaSelector = ({ phone, nome, userId, iaAtiva = true, onMo
 
   const escolher = async (novo: ModoConversa) => {
     setAberto(false);
+    // "Sugestões" = o antigo botão "Sugerir resposta": abre as categorias (Follow-up, Orçamento...).
+    if (novo === 'sugestoes' && onSugestoes) setTimeout(onSugestoes, 0);
     if (!phone || novo === modo) return;
     const anterior = modo;
     setModo(novo);
@@ -127,8 +129,8 @@ export const ModoConversaSelector = ({ phone, nome, userId, iaAtiva = true, onMo
           modo === 'agente' ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300' : 'bg-white/5 border-white/10 text-white/60 hover:text-white'
         )}
       >
-        {ocupado ? <Loader2 size={11} className="animate-spin" /> : botRodando ? <Workflow size={11} className="text-sky-300" /> : <Icone size={11} />}
-        <span>{botRodando ? 'Bot' : `${MODOS_CONVERSA.find(m => m.id === modo)?.titulo}${pausado ? ' (pausado)' : ''}`}</span>
+        {ocupado || pensando ? <Loader2 size={11} className="animate-spin" /> : botRodando ? <Workflow size={11} className="text-sky-300" /> : <Icone size={11} />}
+        <span>{pensando ? 'Pensando...' : botRodando ? 'Bot' : `${MODOS_CONVERSA.find(m => m.id === modo)?.titulo}${pausado ? ' (pausado)' : ''}`}</span>
         <ChevronDown size={10} />
       </button>
       {aberto && pos && createPortal(
