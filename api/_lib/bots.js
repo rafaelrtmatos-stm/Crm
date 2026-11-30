@@ -65,7 +65,7 @@ async function encerrarSessao(sessao) {
 async function evolution(rota, corpo) {
   if (!EVOLUTION_API_URL || !EVOLUTION_API_KEY) throw new Error('[bots] Evolution não configurada');
   const r = await fetch(`${EVOLUTION_API_URL}/message/${rota}/${INSTANCE_NAME}`, {
-    method: 'POST', headers: { apikey: EVOLUTION_API_KEY, 'Content-Type': 'application/json' }, body: JSON.stringify(corpo), signal: AbortSignal.timeout(20000),
+    method: 'POST', headers: { apikey: EVOLUTION_API_KEY, 'Content-Type': 'application/json' }, body: JSON.stringify(corpo), signal: AbortSignal.timeout(40000),
   });
   if (!r.ok) throw new Error(`[bots] ${rota} HTTP ${r.status}: ${(await r.text().catch(() => '')).slice(0, 200)}`);
 }
@@ -79,15 +79,21 @@ async function enviarMensagem(phone, dados, vars, estadoAgente) {
     const recentes = [...(estadoAgente?.campos?.textosIa || []), { t: texto.trim().slice(0, 500), em: new Date().toISOString() }].slice(-8);
     estadoAgente = await gravarEstado(phone, estadoAgente, { textosIa: recentes });
   }
+  // "digitando..." / "gravando áudio..." antes de enviar (dados.simular, em segundos; máx. 15).
+  // A Evolution mostra a presença durante o `delay` e só então entrega a mensagem.
+  const ehAudio = dados.midia?.url && dados.midia.tipo === 'audio';
+  const simular = Math.min(15, Math.max(0, Number(dados.simular ?? (ehAudio ? 3 : 0)) || 0));
+  const delay = simular ? { delay: Math.round(simular * 1000) } : {};
   if (dados.midia?.url) {
-    if (dados.midia.tipo === 'audio') {
-      await evolution('sendWhatsAppAudio', { number: numero, audio: dados.midia.url });
+    if (ehAudio) {
+      // encoding:true = converte para nota de voz (chega como gravação, não como arquivo).
+      await evolution('sendWhatsAppAudio', { number: numero, audio: dados.midia.url, encoding: true, ...delay });
       if (texto) await evolution('sendText', { number: numero, text: texto });
     } else {
-      await evolution('sendMedia', { number: numero, mediatype: MIME[dados.midia.tipo] || 'document', caption: texto, media: dados.midia.url, fileName: dados.midia.nome || 'arquivo' });
+      await evolution('sendMedia', { number: numero, mediatype: MIME[dados.midia.tipo] || 'document', caption: texto, media: dados.midia.url, fileName: dados.midia.nome || 'arquivo', ...delay });
     }
   } else if (texto) {
-    await evolution('sendText', { number: numero, text: texto });
+    await evolution('sendText', { number: numero, text: texto, ...delay });
   }
   return estadoAgente;
 }

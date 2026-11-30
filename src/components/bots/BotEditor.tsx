@@ -6,12 +6,13 @@ import {
   type Node, type Edge, type NodeProps, type Connection, type NodeChange,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { ArrowLeft, Save, Play, Trash2, Plus, X, Upload, AlertTriangle, Zap, Image as ImageIcon, Mic, Video, FileText } from 'lucide-react';
+import { ArrowLeft, Save, Play, Trash2, Plus, X, Upload, AlertTriangle, Zap, Image as ImageIcon, Mic, Video, FileText, Square } from 'lucide-react';
 import { Button, Badge, cn } from '../SharedUI';
 import { showAlert, showConfirm } from '../../lib/notify';
 import { supabase } from '../../supabase';
 import { Bot, Passo, TipoPasso, Gatilho, INFO_PASSO, saidasDoPasso, novoPasso, salvarBot, enviarMidiaBot } from '../../lib/bots';
 import { Toggle, inputCls, labelCls } from '../robozinho/ui';
+import { useGravadorAudio, formatarDuracao } from '../../lib/gravadorAudio';
 
 const TIPOS_MENU: TipoPasso[] = ['mensagem', 'reacao', 'pausa', 'condicao_ia', 'condicao', 'validacao', 'acao', 'iniciar_bot', 'fim'];
 const INICIO_ID = '__inicio__';
@@ -38,7 +39,7 @@ const NoPasso = ({ data, selected }: NodeProps) => {
   const invalido = (p.tipo === 'mensagem' && !p.dados.texto && !p.dados.midia) || !!p.dados.midiaPendente;
   return (
     <div className={cn('rounded-xl bg-slate-900 border min-w-[230px] max-w-[260px] shadow-lg', selected ? 'border-white' : 'border-white/15')}>
-      <Handle type="target" position={Position.Left} style={{ background: info.cor, width: 10, height: 10 }} />
+      <Handle type="target" position={Position.Left} style={{ background: info.cor, width: 14, height: 14 }} />
       <div className="px-3 py-2 rounded-t-xl text-[11px] font-black uppercase tracking-wider flex items-center justify-between gap-2" style={{ background: `${info.cor}26`, color: info.cor }}>
         <span>{info.nome}</span>
         {invalido && <AlertTriangle size={12} className="text-amber-400" />}
@@ -47,7 +48,7 @@ const NoPasso = ({ data, selected }: NodeProps) => {
       {saidas.map((s) => (
         <div key={s.chave} className="relative px-3 py-1 border-t border-white/5 text-[10px] text-white/50 text-right pr-5">
           {s.rotulo || 'Próximo'}
-          <Handle type="source" id={s.chave} position={Position.Right} style={{ background: info.cor, width: 10, height: 10 }} />
+          <Handle type="source" id={s.chave} position={Position.Right} style={{ background: info.cor, width: 14, height: 14 }} />
         </div>
       ))}
     </div>
@@ -57,7 +58,7 @@ const NoPasso = ({ data, selected }: NodeProps) => {
 const NoInicio = () => (
   <div className="rounded-lg border border-emerald-500/60 bg-emerald-500/10 text-emerald-300 text-[11px] font-black uppercase tracking-wider px-3 py-1.5 flex items-center gap-1.5">
     <Play size={12} /> Iniciar robô
-    <Handle type="source" id="proximo" position={Position.Right} style={{ background: '#34d399', width: 10, height: 10 }} />
+    <Handle type="source" id="proximo" position={Position.Right} style={{ background: '#34d399', width: 14, height: 14 }} />
   </div>
 );
 
@@ -81,10 +82,23 @@ const Formulario = ({ passo, onChange, bots, etapas }: { passo: Passo; onChange:
     onChange({ ...passo, dados: { ...d, [lista]: itens }, saidas });
   };
 
+  const gravador = useGravadorAudio();
+  const gravarAudio = async () => {
+    if (!gravador.gravando) {
+      try { await gravador.iniciar(); } catch (err: any) { showAlert(err?.message || 'Não foi possível gravar.'); }
+      return;
+    }
+    const f = await gravador.parar();
+    if (f) await enviarArquivo(f);
+  };
+
   const subir = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
     e.target.value = '';
-    if (!f) return;
+    if (f) await enviarArquivo(f);
+  };
+
+  const enviarArquivo = async (f: File) => {
     if (f.size > 16 * 1024 * 1024) { showAlert('Arquivo muito grande (limite de 16 MB).'); return; }
     setEnviando(true);
     try {
@@ -119,9 +133,24 @@ const Formulario = ({ passo, onChange, bots, etapas }: { passo: Passo; onChange:
                 <button onClick={() => set({ midia: undefined })} className="text-white/40 hover:text-rose-400" aria-label="Remover anexo"><X size={14} /></button>
               </div>
             ) : (
-              <Button variant="secondary" icon={Upload} onClick={() => arquivo.current?.click()} disabled={enviando}>{enviando ? 'Enviando...' : 'Escolher arquivo'}</Button>
+              <div className="flex flex-wrap gap-2">
+                <Button variant="secondary" icon={Upload} onClick={() => arquivo.current?.click()} disabled={enviando || gravador.gravando}>{enviando ? 'Enviando...' : 'Escolher arquivo'}</Button>
+                <Button variant="secondary" icon={gravador.gravando ? Square : Mic} onClick={gravarAudio} disabled={enviando}
+                  className={gravador.gravando ? 'text-rose-300 border-rose-500/40' : ''}>
+                  {gravador.gravando ? `Parar ${formatarDuracao(gravador.segundos)}` : 'Gravar áudio'}
+                </Button>
+              </div>
             )}
+            {d.midia?.tipo === 'audio' && <audio src={d.midia.url} controls className="w-full mt-2 h-9" />}
             <input ref={arquivo} type="file" className="hidden" accept="image/*,audio/*,video/*,application/pdf,.doc,.docx,.xls,.xlsx,.zip" onChange={subir} />
+            {d.midia?.tipo === 'audio' && <p className="text-[10px] text-white/40 mt-1">O cliente recebe como áudio gravado (nota de voz), não como arquivo.</p>}
+          </div>
+          <div>
+            <label className={labelCls}>Antes de enviar, mostrar "{d.midia?.tipo === 'audio' ? 'gravando áudio' : 'digitando'}..." por</label>
+            <div className="flex items-center gap-2">
+              <input type="number" min={0} max={15} value={d.simular ?? (d.midia?.tipo === 'audio' ? 3 : 0)} onChange={e => set({ simular: Math.min(15, Math.max(0, Number(e.target.value) || 0)) })} className={cn(inputCls, 'w-24')} />
+              <span className="text-xs text-white/50">segundos (0 a 15)</span>
+            </div>
           </div>
         </div>
       );
@@ -334,7 +363,8 @@ const EditorInterno = ({ bot, bots, onVoltar }: { bot: Bot; bots: Bot[]; onVolta
 
   const adicionar = (tipo: TipoPasso) => {
     if (!menu) return;
-    const pos = screenToFlowPosition({ x: menu.x, y: menu.y });
+    const doPasso = menu.origem && passos.find(p => p.id === menu.origem!.no);
+    const pos = (menu as any).aoLado && doPasso ? { x: doPasso.x + 300, y: doPasso.y } : screenToFlowPosition({ x: menu.x, y: menu.y });
     const novo = novoPasso(tipo, Math.round(pos.x), Math.round(pos.y));
     setPassos(ps => [...ps, novo]);
     if (menu.origem) ligar(menu.origem, novo.id);
@@ -345,6 +375,14 @@ const EditorInterno = ({ bot, bots, onVoltar }: { bot: Bot; bots: Bot[]; onVolta
   };
 
   const passoSel = passos.find(p => p.id === selecionado) || null;
+  // Celular: gatilhos ficam recolhidos num botão; o painel de edição abre como gaveta de baixo.
+  const celular = typeof window !== 'undefined' && window.matchMedia?.('(max-width: 767px)').matches;
+  const [gatilhosAberto, setGatilhosAberto] = useState(!celular);
+  // Próximo passo sem arrastar seta (bom no celular): abre o menu ligado à saída escolhida.
+  const adicionarProximo = (saida: string) => {
+    if (!passoSel) return;
+    setMenu({ x: window.innerWidth / 2 - 112, y: Math.max(80, window.innerHeight / 2 - 190), origem: { no: passoSel.id, saida }, aoLado: true } as any);
+  };
 
   const salvar = async () => {
     if (!nome.trim()) { showAlert('Dê um nome ao bot.'); return; }
@@ -368,12 +406,15 @@ const EditorInterno = ({ bot, bots, onVoltar }: { bot: Bot; bots: Bot[]; onVolta
   };
 
   return (
-    <div className="flex flex-col h-[calc(100vh-170px)] min-h-[560px] rounded-2xl border border-white/10 overflow-hidden bg-slate-950">
+    <div className="flex flex-col h-[calc(100dvh-130px)] md:h-[calc(100vh-170px)] min-h-[480px] md:min-h-[560px] rounded-2xl border border-white/10 overflow-hidden bg-slate-950">
       {/* barra do topo */}
-      <div className="flex flex-wrap items-center gap-3 px-4 py-3 border-b border-white/10 bg-slate-900/80">
-        <button onClick={voltar} className="text-white/60 hover:text-white" aria-label="Voltar"><ArrowLeft size={18} /></button>
-        <input value={nome} onChange={e => mudar(() => setNome(e.target.value))} className="bg-transparent text-white font-black uppercase tracking-wider outline-none border-b border-transparent focus:border-white/30 min-w-[180px]" />
-        <div className="flex items-center gap-2 ml-auto">
+      <div className="flex flex-wrap items-center gap-2 md:gap-3 px-3 md:px-4 py-2.5 md:py-3 border-b border-white/10 bg-slate-900/80">
+        <button onClick={voltar} className="text-white/60 hover:text-white p-1" aria-label="Voltar"><ArrowLeft size={18} /></button>
+        <input value={nome} onChange={e => mudar(() => setNome(e.target.value))} className="bg-transparent text-white font-black uppercase tracking-wider outline-none border-b border-transparent focus:border-white/30 flex-1 min-w-[120px] md:flex-none md:min-w-[180px]" />
+        <div className="flex items-center gap-2 ml-auto flex-wrap justify-end">
+          <button onClick={() => setGatilhosAberto(v => !v)} className={cn('h-8 px-2.5 rounded-xl border text-xs font-bold flex items-center gap-1', gatilhosAberto ? 'bg-amber-500/15 border-amber-500/40 text-amber-200' : 'bg-white/5 border-white/10 text-white/70')}>
+            <Zap size={13} /> Gatilhos{gatilhos.length ? ` · ${gatilhos.length}` : ''}
+          </button>
           <span className="text-[10px] font-black uppercase tracking-widest text-white/50">{ativo ? 'Ativo' : 'Desligado'}</span>
           <Toggle ligado={ativo} onChange={v => mudar(() => setAtivo(v))} />
           <Button variant="secondary" icon={Plus} onClick={() => setMenu({ x: window.innerWidth / 2, y: window.innerHeight / 2 })}>Passo</Button>
@@ -384,8 +425,9 @@ const EditorInterno = ({ bot, bots, onVoltar }: { bot: Bot; bots: Bot[]; onVolta
       <div className="flex flex-1 min-h-0">
         <div className="flex-1 relative" onClick={() => setMenu(null)}>
           {/* Gatilhos (como no Kommo) */}
-          <div className="absolute top-3 left-3 z-10 w-64 rounded-xl bg-slate-900/95 border border-white/10 p-3 space-y-2" onClick={e => e.stopPropagation()}>
-            <p className="text-xs font-black text-white flex items-center gap-1.5"><Zap size={13} className="text-amber-400" /> Gatilhos</p>
+          {gatilhosAberto && <div className="absolute top-3 left-3 right-3 md:right-auto z-10 md:w-64 rounded-xl bg-slate-900/95 border border-white/10 p-3 space-y-2" onClick={e => e.stopPropagation()}>
+            <p className="text-xs font-black text-white flex items-center gap-1.5"><Zap size={13} className="text-amber-400" /> Gatilhos
+              <button onClick={() => setGatilhosAberto(false)} className="ml-auto text-white/40 hover:text-white" aria-label="Fechar gatilhos"><X size={13} /></button></p>
             <p className="text-[10px] text-white/40">Quando o bot começa sozinho.</p>
             {gatilhos.map((g, i) => (
               <div key={i} className="flex gap-1.5 items-center">
@@ -401,7 +443,7 @@ const EditorInterno = ({ bot, bots, onVoltar }: { bot: Bot; bots: Bot[]; onVolta
               <input key={`v${i}`} value={g.valor || ''} onChange={e => mudar(() => setGatilhos(gatilhos.map((x, j) => j === i ? { ...x, valor: e.target.value } : x)))} placeholder="orçamento, preço" className={cn(inputCls, 'text-xs py-1.5')} />
             ))}
             <button onClick={() => mudar(() => setGatilhos([...gatilhos, { tipo: 'palavra_chave', valor: '' }]))} className="text-[11px] text-primary-300 flex items-center gap-1"><Plus size={12} /> Gatilho</button>
-          </div>
+          </div>}
 
           <ReactFlow
             nodes={nos}
@@ -426,11 +468,11 @@ const EditorInterno = ({ bot, bots, onVoltar }: { bot: Bot; bots: Bot[]; onVolta
           >
             <Background gap={24} color="#ffffff14" />
             <Controls />
-            <MiniMap pannable zoomable style={{ background: '#0f172a' }} />
+            {!celular && <MiniMap pannable zoomable style={{ background: '#0f172a' }} />}
           </ReactFlow>
 
           {menu && (
-            <div className="fixed z-50 w-56 rounded-xl bg-slate-900 border border-white/15 shadow-2xl p-1.5" style={{ left: Math.min(menu.x, window.innerWidth - 240), top: Math.min(menu.y, window.innerHeight - 380) }} onClick={e => e.stopPropagation()}>
+            <div className="fixed z-[60] w-56 rounded-xl bg-slate-900 border border-white/15 shadow-2xl p-1.5" style={{ left: Math.max(8, Math.min(menu.x, window.innerWidth - 240)), top: Math.max(8, Math.min(menu.y, window.innerHeight - 380)) }} onClick={e => e.stopPropagation()}>
               <p className="text-[11px] text-white/50 px-2 py-1">Adicionar próximo passo</p>
               {TIPOS_MENU.map(t => (
                 <button key={t} onClick={() => adicionar(t)} className="w-full text-left px-2 py-1.5 rounded-lg hover:bg-white/5 text-xs text-white flex items-center gap-2">
@@ -442,7 +484,8 @@ const EditorInterno = ({ bot, bots, onVoltar }: { bot: Bot; bots: Bot[]; onVolta
         </div>
 
         {passoSel && (
-          <div className="w-80 shrink-0 border-l border-white/10 bg-slate-900/80 p-4 overflow-y-auto space-y-4">
+          <div className="fixed inset-x-0 bottom-0 z-50 max-h-[62dvh] rounded-t-2xl border-t md:static md:z-auto md:max-h-none md:rounded-none md:border-t-0 md:w-80 shrink-0 md:border-l border-white/10 bg-slate-900 md:bg-slate-900/80 p-4 pt-2 md:pt-4 overflow-y-auto space-y-4 shadow-2xl md:shadow-none">
+            <div className="w-10 h-1 rounded-full bg-white/20 mx-auto md:hidden" />
             <div className="flex items-center justify-between">
               <Badge variant="outline" className="text-[10px]">{INFO_PASSO[passoSel.tipo].nome}</Badge>
               <div className="flex gap-1">
@@ -454,6 +497,24 @@ const EditorInterno = ({ bot, bots, onVoltar }: { bot: Bot; bots: Bot[]; onVolta
             <p className="text-[11px] text-white/40">{INFO_PASSO[passoSel.tipo].descricao}</p>
             <Formulario passo={passoSel} bots={bots.filter(b => b.id !== bot.id)} etapas={etapas}
               onChange={novo => mudar(() => setPassos(ps => ps.map(p => p.id === novo.id ? novo : p)))} />
+            {saidasDoPasso(passoSel).length > 0 && (
+              <div className="space-y-1.5 pt-2 border-t border-white/10">
+                <p className={labelCls}>Próximo passo</p>
+                {saidasDoPasso(passoSel).map(sd => {
+                  const alvo = passos.find(p => p.id === passoSel.saidas[sd.chave]);
+                  return (
+                    <div key={sd.chave} className="flex items-center gap-2 text-xs">
+                      <span className="text-white/50 truncate flex-1">{sd.rotulo || 'Próximo'}</span>
+                      {alvo ? (
+                        <button onClick={() => setSelecionado(alvo.id)} className="px-2 py-1 rounded-lg bg-white/5 border border-white/10 text-white/80 truncate max-w-[60%]">→ {INFO_PASSO[alvo.tipo].nome}</button>
+                      ) : (
+                        <button onClick={() => adicionarProximo(sd.chave)} className="px-2 py-1 rounded-lg border border-dashed border-white/20 text-primary-300 flex items-center gap-1"><Plus size={12} /> Adicionar</button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
       </div>

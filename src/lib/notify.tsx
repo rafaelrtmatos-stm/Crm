@@ -253,47 +253,11 @@ export function NotifyHost() {
       )}
 
       {messageToastList.length > 0 && (
-        <div className="fixed bottom-4 right-4 sm:right-24 z-[350] flex flex-col gap-2 w-[calc(100vw-2rem)] sm:w-80">
-          {messageToastList.map(t => (
-            <div
-              key={t.id}
-              role="button"
-              tabIndex={0}
-              onClick={() => { dismissMessageToast(t.id); t.onClick?.(); }}
-              onKeyDown={(e) => { if (e.key === 'Enter') { dismissMessageToast(t.id); t.onClick?.(); } }}
-              className="flex items-start gap-3 bg-[#1a2333]/95 border border-white/10 shadow-2xl rounded-2xl px-4 py-3 cursor-pointer hover:border-primary-500/40 animate-in slide-in-from-bottom-4 fade-in duration-300"
-            >
-              {t.icon === 'pagamento' ? (
-                <div className="w-10 h-10 rounded-full bg-emerald-500/20 text-emerald-300 flex items-center justify-center shrink-0 border border-emerald-500/30">
-                  <BadgeDollarSign size={20} />
-                </div>
-              ) : (
-              <FotoNotificacao
-                url={t.photoUrl}
-                className="w-10 h-10 rounded-full object-cover shrink-0 border border-white/10 shadow-sm"
-                fallback={
-                  <div className="w-10 h-10 rounded-full bg-primary-500/20 text-primary-300 flex items-center justify-center shrink-0 text-sm font-black border border-primary-500/30">
-                    {t.title && !/^[\d+\s()-]+$/.test(t.title.trim()) ? t.title.trim().charAt(0).toUpperCase() : <User size={18} />}
-                  </div>
-                }
-              />
-              )}
-              <div className="flex-1 min-w-0">
-                <div className="flex items-center justify-between gap-2">
-                  <p className={`text-xs font-black text-white${t.icon === 'pagamento' ? ' break-words' : ' truncate'}`}>{t.title}</p>
-                  {t.time && <span className="text-[10px] text-white/40 shrink-0">{t.time}</span>}
-                </div>
-                <p className={`text-xs text-white/70 leading-snug line-clamp-2 break-words${t.icon === 'pagamento' ? ' whitespace-pre-line' : ''}`}>{t.body}</p>
-                {t.waitLabel && <p className="text-[10px] font-black uppercase tracking-wider text-rose-400 mt-1">{t.waitLabel}</p>}
-              </div>
-              <button
-                onClick={(e) => { e.stopPropagation(); dismissMessageToast(t.id); }}
-                className="text-white/30 hover:text-white shrink-0 border-0 bg-transparent cursor-pointer"
-              >
-                <X size={14} />
-              </button>
-            </div>
-          ))}
+        // Celular: no TOPO, compacto, e o card NÃO abre a conversa sozinho (evita toque acidental
+        // enquanto digita) — só o botão "Abrir". Arrastar para o lado dispensa.
+        // Computador: continua embaixo à direita, e clicar no card abre a conversa.
+        <div className="fixed top-2 left-2 right-2 sm:top-auto sm:left-auto sm:bottom-4 sm:right-24 z-[350] flex flex-col gap-2 sm:w-80 pointer-events-none">
+          {messageToastList.map(t => <MessageToastCard key={t.id} t={t} />)}
         </div>
       )}
 
@@ -416,5 +380,69 @@ export function NotifyHost() {
         </div>
       )}
     </>
+  );
+}
+
+const ehCelular = () => typeof window !== 'undefined' && window.matchMedia?.('(max-width: 639px)').matches;
+
+function MessageToastCard({ t }: { t: MessageToastItem; key?: React.Key }) {
+  const [dx, setDx] = React.useState(0);
+  const inicio = React.useRef<{ x: number; y: number } | null>(null);
+  const criadoEm = React.useRef(Date.now());
+  const abrir = () => { dismissMessageToast(t.id); t.onClick?.(); };
+  // Toque que chega logo depois do aviso aparecer quase sempre era pra outra coisa: ignora.
+  const recente = () => Date.now() - criadoEm.current < 700;
+  return (
+    <div
+      role={ehCelular() ? undefined : 'button'}
+      tabIndex={ehCelular() ? -1 : 0}
+      onClick={() => { if (!ehCelular() && !recente()) abrir(); }}
+      onKeyDown={(e) => { if (e.key === 'Enter') abrir(); }}
+      onTouchStart={(e) => { inicio.current = { x: e.touches[0].clientX, y: e.touches[0].clientY }; }}
+      onTouchMove={(e) => { if (inicio.current) setDx(e.touches[0].clientX - inicio.current.x); }}
+      onTouchEnd={() => { if (Math.abs(dx) > 80) dismissMessageToast(t.id); setDx(0); inicio.current = null; }}
+      style={{ transform: dx ? `translateX(${dx}px)` : undefined, opacity: dx ? Math.max(0.3, 1 - Math.abs(dx) / 200) : undefined }}
+      className="pointer-events-auto flex items-center sm:items-start gap-2.5 sm:gap-3 bg-[#1a2333]/95 border border-white/10 shadow-2xl rounded-2xl px-3 py-2 sm:px-4 sm:py-3 sm:cursor-pointer sm:hover:border-primary-500/40 animate-in slide-in-from-top-4 sm:slide-in-from-bottom-4 fade-in duration-300"
+    >
+      {t.icon === 'pagamento' ? (
+        <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-full bg-emerald-500/20 text-emerald-300 flex items-center justify-center shrink-0 border border-emerald-500/30">
+          <BadgeDollarSign size={18} />
+        </div>
+      ) : (
+        <FotoNotificacao
+          url={t.photoUrl}
+          className="w-8 h-8 sm:w-10 sm:h-10 rounded-full object-cover shrink-0 border border-white/10 shadow-sm"
+          fallback={
+            <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-full bg-primary-500/20 text-primary-300 flex items-center justify-center shrink-0 text-sm font-black border border-primary-500/30">
+              {t.title && !/^[\d+\s()-]+$/.test(t.title.trim()) ? t.title.trim().charAt(0).toUpperCase() : <User size={16} />}
+            </div>
+          }
+        />
+      )}
+      <div className="flex-1 min-w-0">
+        <div className="flex items-center justify-between gap-2">
+          <p className={`text-xs font-black text-white${t.icon === 'pagamento' ? ' break-words' : ' truncate'}`}>{t.title}</p>
+          {t.time && <span className="text-[10px] text-white/40 shrink-0 hidden sm:inline">{t.time}</span>}
+        </div>
+        <p className={`text-xs text-white/70 leading-snug line-clamp-1 sm:line-clamp-2 break-words${t.icon === 'pagamento' ? ' whitespace-pre-line' : ''}`}>{t.body}</p>
+        {t.waitLabel && <p className="text-[10px] font-black uppercase tracking-wider text-rose-400 mt-1 hidden sm:block">{t.waitLabel}</p>}
+      </div>
+      {t.onClick && (
+        <button
+          type="button"
+          onClick={(e) => { e.stopPropagation(); if (!recente()) abrir(); }}
+          className="sm:hidden shrink-0 h-8 px-3 rounded-xl bg-primary-500/20 border border-primary-500/40 text-primary-200 text-xs font-bold cursor-pointer"
+        >
+          Abrir
+        </button>
+      )}
+      <button
+        onClick={(e) => { e.stopPropagation(); dismissMessageToast(t.id); }}
+        className="text-white/30 hover:text-white shrink-0 border-0 bg-transparent cursor-pointer p-1"
+        aria-label="Dispensar aviso"
+      >
+        <X size={14} />
+      </button>
+    </div>
   );
 }

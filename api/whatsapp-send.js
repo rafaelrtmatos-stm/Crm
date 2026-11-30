@@ -248,6 +248,19 @@ export default async function handler(req, res) {
           sticker: mediaUrlAbsoluta,
         }),
       });
+    } else if (mediaType === 'audio') {
+      // Áudio vai como NOTA DE VOZ (igual gravação do WhatsApp): sendWhatsAppAudio com encoding:true faz a
+      // Evolution converter para OGG/Opus PTT. Pelo sendMedia ele chegava como arquivo de áudio.
+      r = await fetch(`${EVOLUTION_API_URL}/message/sendWhatsAppAudio/${INSTANCE_NAME}`, {
+        method: 'POST',
+        headers: { apikey: EVOLUTION_API_KEY, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          number: remoteJid,
+          audio: mediaUrlAbsoluta,
+          encoding: true,
+          ...(quotedPayload ? { quoted: quotedPayload } : {}),
+        }),
+      });
     } else if (ehMidia) {
       r = await fetch(`${EVOLUTION_API_URL}/message/sendMedia/${INSTANCE_NAME}`, {
         method: 'POST',

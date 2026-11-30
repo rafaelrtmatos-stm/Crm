@@ -13,7 +13,7 @@
 import { EVOLUTION_API_URL, EVOLUTION_API_KEY, INSTANCE_NAME, SUPABASE_URL, SUPABASE_ANON_KEY, COMPANY_ID, APP_BASE_URL } from './_lib/whatsapp-config.js';
 import { exigirUsuarioAutorizado } from './_lib/auth.js';
 import { timestampParaIso } from './_lib/timestamp.js';
-import { extrairTextoMensagem, extrairInfoMidia, extrairContextoCitacao, citacaoDeContexto } from './_lib/wa-parse.js';
+import { extrairTextoMensagem, avisoMensagemNaoSuportada, extrairInfoMidia, extrairContextoCitacao, citacaoDeContexto } from './_lib/wa-parse.js';
 import { statusMaisAvancado, normalizarStatusEntrega } from './_lib/wa-status.js';
 
 const supaHeaders = { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${SUPABASE_ANON_KEY}` };
@@ -70,7 +70,7 @@ export async function buscarMensagensDoChat(evoHeaders, remoteJid, limit = 50, p
 // hoje (ver src/components/Modules.tsx) -- assim o front não muda a forma como renderiza a
 // mensagem, só de onde ela veio.
 function paraFormatoDoFront(msg, numero, ehGrupo) {
-  const texto = extrairTextoMensagem(msg?.message);
+  const texto = extrairTextoMensagem(msg?.message) || avisoMensagemNaoSuportada(msg);
   if (!texto) return null;
 
   const whatsappMessageId = msg?.key?.id || null;

@@ -1,4 +1,7 @@
 import { ModoConversaSelector } from './robozinho/ModoConversaSelector';
+import { useGravadorAudio, formatarDuracao } from '../lib/gravadorAudio';
+import { excluirConversaComBackup } from '../lib/arquivoConversas';
+import { ConversasArquivadasModal } from './ConversasArquivadasModal';
 import type { ModoConversa } from '../lib/robozinhoAgente';
 import { AppContext } from '../AppContext';
 import React, { useState, useEffect, useMemo, useRef, Suspense, useCallback } from 'react';
@@ -60,6 +63,7 @@ import {
   Globe,
   MoreVertical,
   CheckCircle2,
+  Archive,
   AlertCircle,
   Clock3,
   BarChart2,
@@ -4865,7 +4869,18 @@ export const ChatPanel = ({
       setEnviandoNotaImagem(false);
     }
   };
-  const [isRecording, setIsRecording] = useState(false);
+  // Gravação de áudio pelo microfone: ao parar, sobe o arquivo e manda como nota de voz (ver lib/gravadorAudio.ts).
+  const gravador = useGravadorAudio();
+  const isRecording = gravador.gravando;
+  const alternarGravacao = async () => {
+    if (!gravador.gravando) {
+      try { await gravador.iniciar(); } catch (err: any) { showAlert(err?.message || 'Não foi possível gravar áudio.'); }
+      return;
+    }
+    const arquivo = await gravador.parar();
+    if (arquivo && arquivo.size > 1500) await handleSendFile(arquivo, 'audio', '');
+  };
+  const cancelarGravacao = () => { gravador.parar(true); };
   const [audiosComErro, setAudiosComErro] = useState<Record<string, boolean>>({});
   const isUserAdmin = Boolean(user?.isAdmin || (user?.role as any) === 'admin' || (user?.role as any) === 'master');
   const [showQuickReplies, setShowQuickReplies] = useState(false);
@@ -7404,7 +7419,7 @@ export const ChatPanel = ({
   };
 
   // `aoConcluir(ok)`: roda quando o envio TERMINA (ok=true so se o servidor confirmou o envio); permite encadear uma 2a mensagem em ordem.
-  const handleSendFile = async (arquivo: File | null | undefined, escolhido: 'image' | 'document', legendaFixa?: string, aoConcluir?: (ok: boolean) => void | Promise<void>) => {
+  const handleSendFile = async (arquivo: File | null | undefined, escolhido: 'image' | 'document' | 'audio', legendaFixa?: string, aoConcluir?: (ok: boolean) => void | Promise<void>) => {
     if (!arquivo || !conversation || !currentCompany) return;
     const canal = (conversation.sourceType || conversation.channel || 'WhatsApp');
     if (canal !== 'WhatsApp' || !conversation.phone) {
@@ -7413,7 +7428,7 @@ export const ChatPanel = ({
     }
     if (arquivo.size === 0) { showAlert('Esse arquivo está vazio.'); return; }
     const fotoValida = /^image\/(jpeg|png|webp|gif|bmp)$/i.test(arquivo.type) || arquivo.type.startsWith('image/');
-    const tipo: 'image' | 'document' = escolhido === 'image' && fotoValida && arquivo.size <= LIMITE_FOTO_MB * 1024 * 1024 ? 'image' : 'document';
+    const tipo: 'image' | 'document' | 'audio' = escolhido === 'audio' ? 'audio' : escolhido === 'image' && fotoValida && arquivo.size <= LIMITE_FOTO_MB * 1024 * 1024 ? 'image' : 'document';
     const limiteMb = tipo === 'image' ? LIMITE_FOTO_MB : LIMITE_DOCUMENTO_MB;
     if (arquivo.size > limiteMb * 1024 * 1024) {
       showAlert(`O arquivo tem ${(arquivo.size / 1024 / 1024).toFixed(1)} MB e o limite é ${limiteMb} MB (mesmo padrão do WhatsApp). Reduza o tamanho e tente de novo.`);
@@ -9848,17 +9863,23 @@ export const ChatPanel = ({
                         </button>
                       )}
 
+                      {isRecording && (
+                        <div className="flex items-center gap-1.5 pr-1">
+                          <button type="button" onClick={cancelarGravacao} className="w-8.5 h-8.5 rounded-xl flex items-center justify-center bg-white/5 border border-white/10 text-white/60 hover:text-rose-400 cursor-pointer" title="Cancelar gravação" aria-label="Cancelar gravação"><Trash2 size={14} /></button>
+                          <span className="text-[11px] font-bold text-rose-300 tabular-nums flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse" />{formatarDuracao(gravador.segundos)}</span>
+                        </div>
+                      )}
                       {newMessage.trim() === '' && pendingImages.length === 0 ? (
                         <button 
                           type="button"
-                          onClick={() => setIsRecording(!isRecording)}
+                          onClick={alternarGravacao}
                           className={cn(
                             "w-8.5 h-8.5 rounded-xl flex items-center justify-center transition-all shadow-md active:scale-95 cursor-pointer",
                             isRecording ? "bg-rose-600 shadow-lg shadow-rose-600/40 animate-pulse text-white" : "bg-white/5 hover:bg-white/10 text-white/60 hover:text-white border border-white/10"
                           )}
-                          title={isRecording ? "Parar gravação" : "Gravar áudio"}
+                          title={isRecording ? "Parar e enviar áudio" : "Gravar áudio"}
                         >
-                          <Mic size={15} />
+                          {isRecording ? <Send size={14} /> : <Mic size={15} />}
                         </button>
                       ) : (
                         <button 
@@ -10857,7 +10878,9 @@ export const CRMModule = ({ currentCompany, user }: { currentCompany: Company | 
     }
   };
 
-  const activeStages = useMemo(() => {
+  // "Concluído" fica SEPARADO do funil: não entra nas setas/bolinhas de etapas; abre pelo botão "Concluídos".
+  const ehEtapaConcluido = (s?: { name?: string } | null) => !!s?.name && s.name.toLowerCase().includes('conclu');
+  const etapasVisiveis = useMemo(() => {
     return stages.filter(s => {
       if (s.isActive === false) return false;
       // Administrador sempre vê todas as etapas
@@ -10875,16 +10898,38 @@ export const CRMModule = ({ currentCompany, user }: { currentCompany: Company | 
       return true;
     });
   }, [stages, user]);
-  const effectiveSelectedStageId = (selectedStageId && activeStages.some(s => s.id === selectedStageId))
+  const activeStages = useMemo(() => etapasVisiveis.filter(s => !ehEtapaConcluido(s)), [etapasVisiveis]);
+  const etapaConcluidos = useMemo(() => etapasVisiveis.find(s => ehEtapaConcluido(s)) || null, [etapasVisiveis]);
+  const effectiveSelectedStageId = (selectedStageId && etapasVisiveis.some(s => s.id === selectedStageId))
     ? selectedStageId
     : (activeStages.find(s => s.isInitial || s.order === 0)?.id || activeStages[0]?.id || null);
   const displayedStageId = (selectedLead ? (activeColumnStageId || selectedLead.funnelStageId || effectiveSelectedStageId) : effectiveSelectedStageId) || activeStages[0]?.id;
-  const currentStageObj = activeStages.find(s => s.id === displayedStageId) || activeStages[0];
+  const currentStageObj = etapasVisiveis.find(s => s.id === displayedStageId) || activeStages[0];
+  const vendoConcluidos = !!etapaConcluidos && displayedStageId === etapaConcluidos.id;
+  const [arquivadasAberto, setArquivadasAberto] = useState(false);
+  const excluirConversasSelecionadas = async () => {
+    const alvos = leads.filter(l => selectedLeadIds.has(l.id) && l.phone);
+    if (!alvos.length) return;
+    if (!(await showConfirm(`Excluir a conversa de ${alvos.length} contato(s)?\n\nAs mensagens saem do CRM, mas ficam guardadas em "Conversas excluídas" e podem ser recuperadas. O lead continua em Concluídos.`))) return;
+    let total = 0, falhas = 0;
+    for (const l of alvos) {
+      try { total += await excluirConversaComBackup({ phone: l.phone!, leadId: l.id, leadNome: l.contactName || l.fullName, usuario: user?.name || null }); }
+      catch (err) { console.error('Falha ao excluir conversa:', err); falhas++; }
+    }
+    setLeadSelectionMode(false);
+    setSelectedLeadIds(new Set());
+    showAlert(falhas ? `${total} mensagem(ns) movidas para o backup. ${falhas} conversa(s) deram erro e não foram apagadas.` : `${total} mensagem(ns) movidas para "Conversas excluídas".`);
+  };
   const [showColorPickerStageId, setShowColorPickerStageId] = useState<string | null>(null);
 
   const handleNavigateStage = (direction: 'next' | 'prev') => {
     const currentIndex = activeStages.findIndex(s => s.id === displayedStageId);
-    if (currentIndex === -1) return;
+    if (currentIndex === -1) {
+      // Saindo de Concluídos pelas setas: volta para a primeira etapa do funil.
+      const primeiro = activeStages[0]?.id;
+      if (primeiro) { setSelectedStageId(primeiro); setActiveColumnStageId(primeiro); }
+      return;
+    }
     if (direction === 'next' && currentIndex < activeStages.length - 1) {
       const nextId = activeStages[currentIndex + 1].id;
       setSelectedStageId(nextId);
@@ -12419,7 +12464,7 @@ export const CRMModule = ({ currentCompany, user }: { currentCompany: Company | 
               <button
                 type="button"
                 onClick={() => handleNavigateStage('prev')}
-                disabled={activeStages.findIndex(s => s.id === displayedStageId) <= 0}
+                disabled={!vendoConcluidos && activeStages.findIndex(s => s.id === displayedStageId) <= 0}
                 className="w-8 h-8 rounded-xl bg-white/5 hover:bg-white/10 disabled:opacity-20 disabled:hover:bg-white/5 text-white flex items-center justify-center transition-all cursor-pointer disabled:cursor-not-allowed active:scale-95 shrink-0"
                 title="Etapa anterior"
               >
@@ -12471,7 +12516,7 @@ export const CRMModule = ({ currentCompany, user }: { currentCompany: Company | 
               <button
                 type="button"
                 onClick={() => handleNavigateStage('next')}
-                disabled={activeStages.findIndex(s => s.id === displayedStageId) >= activeStages.length - 1}
+                disabled={vendoConcluidos || activeStages.findIndex(s => s.id === displayedStageId) >= activeStages.length - 1}
                 className="w-8 h-8 rounded-xl bg-white/5 hover:bg-white/10 disabled:opacity-20 disabled:hover:bg-white/5 text-white flex items-center justify-center transition-all cursor-pointer disabled:cursor-not-allowed active:scale-95 shrink-0"
                 title="Próxima etapa"
               >
@@ -12552,8 +12597,41 @@ export const CRMModule = ({ currentCompany, user }: { currentCompany: Company | 
                 })}
               </div>
             )}
+
+            {/* Concluídos: separados do funil. Cliente que mandar mensagem nova volta sozinho pra 1ª etapa. */}
+            {etapaConcluidos && (
+              <div className="flex items-center justify-center gap-2 pt-0.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const alvo = vendoConcluidos ? activeStages[0]?.id : etapaConcluidos.id;
+                    if (alvo) { setSelectedStageId(alvo); setActiveColumnStageId(alvo); }
+                  }}
+                  className={cn(
+                    "h-7 px-3 rounded-xl border text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer transition-all",
+                    vendoConcluidos ? "bg-emerald-500/20 border-emerald-500/40 text-emerald-200" : "bg-white/5 border-white/10 text-white/50 hover:text-white"
+                  )}
+                  title={vendoConcluidos ? 'Voltar para o funil' : 'Ver atendimentos concluídos'}
+                >
+                  {vendoConcluidos ? <ChevronLeft size={12} /> : <CheckCircle2 size={12} />}
+                  {vendoConcluidos ? 'Voltar ao funil' : `Concluídos · ${filteredLeads.filter(l => l.funnelStageId === etapaConcluidos.id).length}`}
+                </button>
+                {vendoConcluidos && (
+                  <button type="button" onClick={() => setArquivadasAberto(true)}
+                    className="h-7 px-3 rounded-xl border bg-white/5 border-white/10 text-white/50 hover:text-white text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer"
+                    title="Conversas excluídas que ficaram guardadas (backup)">
+                    <Archive size={12} /> Conversas excluídas
+                  </button>
+                )}
+              </div>
+            )}
+            {vendoConcluidos && (
+              <p className="text-[10px] text-white/40 text-center">Atendimentos finalizados, fora do funil. Se o cliente mandar mensagem, ele volta para "{activeStages[0]?.name || 'a primeira etapa'}".</p>
+            )}
           </div>
         )}
+
+        <ConversasArquivadasModal aberto={arquivadasAberto} onFechar={() => setArquivadasAberto(false)} />
 
         {leadSelectionMode && selectedLeadIds.size > 0 && (
           <div className="flex items-center justify-between gap-3 bg-rose-500/10 border border-rose-500/30 rounded-2xl px-4 py-2.5 mb-1">
@@ -12567,6 +12645,7 @@ export const CRMModule = ({ currentCompany, user }: { currentCompany: Company | 
               >
                 Limpar
               </button>
+              {vendoConcluidos && <Button variant="secondary" icon={Archive} onClick={excluirConversasSelecionadas}>Excluir conversas</Button>}
               <Button variant="danger" icon={Trash2} onClick={handleDeleteSelectedLeads}>Excluir Selecionados</Button>
             </div>
           </div>
