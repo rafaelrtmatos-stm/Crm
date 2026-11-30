@@ -14,7 +14,7 @@ import { supabase } from '../../supabase';
 import { Bot, Passo, TipoPasso, Gatilho, INFO_PASSO, saidasDoPasso, novoPasso, salvarBot, enviarMidiaBot, rotuloCondicao } from '../../lib/bots';
 import { Toggle, inputCls, labelCls } from '../robozinho/ui';
 import { useGravadorAudio, formatarDuracao } from '../../lib/gravadorAudio';
-import { organizarPassos, jsonDoBot, baixarJson, JanelaJson, PreviaBot, ListaDoBot } from './BotFerramentas';
+import { organizarPassos, jsonDoBot, baixarJson, JanelaJson, PreviaBot, ListaDoBot, PreviaMidia } from './BotFerramentas';
 
 const TIPOS_MENU: TipoPasso[] = ['mensagem', 'reacao', 'pausa', 'condicao_ia', 'condicao', 'validacao', 'acao', 'iniciar_bot', 'fim'];
 const INICIO_ID = '__inicio__';
@@ -46,7 +46,8 @@ const NoPasso = ({ data, selected }: NodeProps) => {
         <span>{info.nome}</span>
         {invalido && <AlertTriangle size={12} className="text-amber-400" />}
       </div>
-      <div className="px-3 py-2 text-[11px] text-white/70 line-clamp-3 whitespace-pre-wrap">{resumo(p)}</div>
+      {p.tipo === 'mensagem' && p.dados.midia?.url && <PreviaMidia midia={p.dados.midia} compacta />}
+      <div className="px-3 py-2 text-[11px] text-white/70 line-clamp-3 whitespace-pre-wrap">{p.tipo === 'mensagem' && p.dados.midia?.url ? (p.dados.texto || '') || ' ' : resumo(p)}</div>
       {saidas.map((s) => (
         <div key={s.chave} className="relative px-3 py-1 border-t border-white/5 text-[10px] text-white/50 text-right pr-5">
           {s.rotulo || 'Próximo'}
@@ -143,7 +144,7 @@ const Formulario = ({ passo, onChange, bots, etapas }: { passo: Passo; onChange:
                 </Button>
               </div>
             )}
-            {d.midia?.tipo === 'audio' && <audio src={d.midia.url} controls className="w-full mt-2 h-9" />}
+            {d.midia?.url && <div className="mt-2 rounded-xl overflow-hidden border border-white/10"><PreviaMidia midia={d.midia} /></div>}
             <input ref={arquivo} type="file" className="hidden" accept="image/*,audio/*,video/*,application/pdf,.doc,.docx,.xls,.xlsx,.zip" onChange={subir} />
             {d.midia?.tipo === 'audio' && <p className="text-[10px] text-white/40 mt-1">O cliente recebe como áudio gravado (nota de voz), não como arquivo.</p>}
           </div>
