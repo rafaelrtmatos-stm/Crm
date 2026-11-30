@@ -1,0 +1,466 @@
+// Editor visual de um bot (parecido com o Salesbot do Kommo): blocos ligados por setas.
+// Arraste uma seta até um espaço vazio para escolher o próximo passo; clique num bloco para editar.
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ReactFlow, ReactFlowProvider, Background, Controls, MiniMap, Handle, Position, useReactFlow,
+  type Node, type Edge, type NodeProps, type Connection, type NodeChange,
+} from '@xyflow/react';
+import '@xyflow/react/dist/style.css';
+import { ArrowLeft, Save, Play, Trash2, Plus, X, Upload, AlertTriangle, Zap, Image as ImageIcon, Mic, Video, FileText } from 'lucide-react';
+import { Button, Badge, cn } from '../SharedUI';
+import { showAlert, showConfirm } from '../../lib/notify';
+import { supabase } from '../../supabase';
+import { Bot, Passo, TipoPasso, Gatilho, INFO_PASSO, saidasDoPasso, novoPasso, salvarBot, enviarMidiaBot } from '../../lib/bots';
+import { Toggle, inputCls, labelCls } from '../robozinho/ui';
+
+const TIPOS_MENU: TipoPasso[] = ['mensagem', 'reacao', 'pausa', 'condicao_ia', 'condicao', 'validacao', 'acao', 'iniciar_bot', 'fim'];
+const INICIO_ID = '__inicio__';
+
+const resumo = (p: Passo): string => {
+  const d = p.dados || {};
+  switch (p.tipo) {
+    case 'mensagem': return [d.midia ? `[${d.midia.tipo}]` : d.midiaPendente ? `[${d.midiaPendente} — reenviar]` : '', d.texto || ''].filter(Boolean).join(' ') || 'Mensagem vazia';
+    case 'reacao': return d.emoji || '👍';
+    case 'pausa': return d.modo === 'resposta' ? 'Até o cliente responder' : d.modo === 'horario' ? 'Por horário' : `${Number(d.segundos) || 0} s`;
+    case 'condicao_ia': return `${(d.opcoes || []).length} opção(ões)`;
+    case 'condicao': return `${(d.regras || []).length} regra(s)`;
+    case 'validacao': return `Formato: ${d.formato}`;
+    case 'acao': return `${d.tipo === 'tag_add' ? 'Adicionar etiqueta' : d.tipo === 'tag_remove' ? 'Remover etiqueta' : 'Mudar etapa'}: ${d.valorNome || d.valor || '—'}`;
+    case 'iniciar_bot': return d.botNome || 'Escolha o bot';
+    default: return '';
+  }
+};
+
+const NoPasso = ({ data, selected }: NodeProps) => {
+  const p = (data as any).passo as Passo;
+  const info = INFO_PASSO[p.tipo];
+  const saidas = saidasDoPasso(p);
+  const invalido = (p.tipo === 'mensagem' && !p.dados.texto && !p.dados.midia) || !!p.dados.midiaPendente;
+  return (
+    <div className={cn('rounded-xl bg-slate-900 border min-w-[230px] max-w-[260px] shadow-lg', selected ? 'border-white' : 'border-white/15')}>
+      <Handle type="target" position={Position.Left} style={{ background: info.cor, width: 10, height: 10 }} />
+      <div className="px-3 py-2 rounded-t-xl text-[11px] font-black uppercase tracking-wider flex items-center justify-between gap-2" style={{ background: `${info.cor}26`, color: info.cor }}>
+        <span>{info.nome}</span>
+        {invalido && <AlertTriangle size={12} className="text-amber-400" />}
+      </div>
+      <div className="px-3 py-2 text-[11px] text-white/70 line-clamp-3 whitespace-pre-wrap">{resumo(p)}</div>
+      {saidas.map((s) => (
+        <div key={s.chave} className="relative px-3 py-1 border-t border-white/5 text-[10px] text-white/50 text-right pr-5">
+          {s.rotulo || 'Próximo'}
+          <Handle type="source" id={s.chave} position={Position.Right} style={{ background: info.cor, width: 10, height: 10 }} />
+        </div>
+      ))}
+    </div>
+  );
+};
+
+const NoInicio = () => (
+  <div className="rounded-lg border border-emerald-500/60 bg-emerald-500/10 text-emerald-300 text-[11px] font-black uppercase tracking-wider px-3 py-1.5 flex items-center gap-1.5">
+    <Play size={12} /> Iniciar robô
+    <Handle type="source" id="proximo" position={Position.Right} style={{ background: '#34d399', width: 10, height: 10 }} />
+  </div>
+);
+
+const tiposNo = { passo: NoPasso, inicio: NoInicio };
+
+// ---------------- painel de edição ----------------
+const Formulario = ({ passo, onChange, bots, etapas }: { passo: Passo; onChange: (p: Passo) => void; bots: Bot[]; etapas: { id: string; nome: string }[] }) => {
+  const d = passo.dados;
+  const set = (dados: Record<string, any>) => onChange({ ...passo, dados: { ...d, ...dados } });
+  const [enviando, setEnviando] = useState(false);
+  const arquivo = useRef<HTMLInputElement>(null);
+
+  // Remover um item de lista reindexa as saídas (o1 vira o0 etc.).
+  const removerItem = (lista: 'opcoes' | 'regras' | 'faixas', prefixo: string, i: number) => {
+    const itens = [...(d[lista] || [])];
+    itens.splice(i, 1);
+    const saidas: Record<string, string | null> = { ...passo.saidas };
+    const n = (d[lista] || []).length;
+    for (let k = i; k < n; k++) saidas[`${prefixo}${k}`] = k + 1 < n ? passo.saidas[`${prefixo}${k + 1}`] ?? null : null;
+    delete saidas[`${prefixo}${n - 1}`];
+    onChange({ ...passo, dados: { ...d, [lista]: itens }, saidas });
+  };
+
+  const subir = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    e.target.value = '';
+    if (!f) return;
+    if (f.size > 16 * 1024 * 1024) { showAlert('Arquivo muito grande (limite de 16 MB).'); return; }
+    setEnviando(true);
+    try {
+      const midia = await enviarMidiaBot(f);
+      onChange({ ...passo, dados: { ...d, midia, midiaPendente: undefined } });
+    } catch (err) {
+      console.error(err);
+      showAlert('Não foi possível enviar o arquivo.');
+    } finally {
+      setEnviando(false);
+    }
+  };
+
+  switch (passo.tipo) {
+    case 'mensagem':
+      return (
+        <div className="space-y-3">
+          <div>
+            <label className={labelCls}>Texto</label>
+            <textarea value={d.texto || ''} onChange={e => set({ texto: e.target.value })} rows={6} className={cn(inputCls, 'resize-y')} placeholder="Olá, {nome}! {saudacao}." />
+            <p className="text-[10px] text-white/40 mt-1">Variáveis: {'{nome}'} {'{saudacao}'}</p>
+          </div>
+          <div>
+            <label className={labelCls}>Anexo (imagem, áudio, vídeo ou arquivo)</label>
+            {d.midiaPendente && <p className="text-[11px] text-amber-300 mb-2 flex items-center gap-1"><AlertTriangle size={12} /> Veio do Kommo sem o arquivo: envie o {d.midiaPendente} de novo.</p>}
+            {d.midia ? (
+              <div className="flex items-center justify-between gap-2 p-2 rounded-xl bg-white/5 border border-white/10">
+                <a href={d.midia.url} target="_blank" rel="noreferrer" className="text-xs text-primary-300 truncate flex items-center gap-1.5">
+                  {d.midia.tipo === 'imagem' ? <ImageIcon size={13} /> : d.midia.tipo === 'audio' ? <Mic size={13} /> : d.midia.tipo === 'video' ? <Video size={13} /> : <FileText size={13} />}
+                  {d.midia.nome || d.midia.tipo}
+                </a>
+                <button onClick={() => set({ midia: undefined })} className="text-white/40 hover:text-rose-400" aria-label="Remover anexo"><X size={14} /></button>
+              </div>
+            ) : (
+              <Button variant="secondary" icon={Upload} onClick={() => arquivo.current?.click()} disabled={enviando}>{enviando ? 'Enviando...' : 'Escolher arquivo'}</Button>
+            )}
+            <input ref={arquivo} type="file" className="hidden" accept="image/*,audio/*,video/*,application/pdf,.doc,.docx,.xls,.xlsx,.zip" onChange={subir} />
+          </div>
+        </div>
+      );
+    case 'reacao':
+      return (
+        <div>
+          <label className={labelCls}>Emoji</label>
+          <div className="flex gap-2 flex-wrap">
+            {['👍', '❤️', '😊', '🙏', '👏', '🎨', '✅'].map(e => (
+              <button key={e} onClick={() => set({ emoji: e })} className={cn('text-xl w-10 h-10 rounded-xl border', d.emoji === e ? 'border-primary-500 bg-primary-500/10' : 'border-white/10')}>{e}</button>
+            ))}
+          </div>
+        </div>
+      );
+    case 'pausa': {
+      const unidade = d.unidade || 'seg';
+      const mult: Record<string, number> = { seg: 1, min: 60, hora: 3600, dia: 86400 };
+      return (
+        <div className="space-y-3">
+          <div>
+            <label className={labelCls}>Esperar</label>
+            <select value={d.modo || 'tempo'} onChange={e => onChange({ ...passo, dados: { ...d, modo: e.target.value, faixas: d.faixas || [{ de: '08:30', ate: '12:00', dias: [1, 2, 3, 4, 5, 6] }] }, saidas: {} })} className={cn(inputCls, 'bg-slate-900')}>
+              <option value="tempo">Um tempo</option>
+              <option value="resposta">Até o cliente responder</option>
+              <option value="horario">Pelo horário</option>
+            </select>
+          </div>
+          {(d.modo || 'tempo') === 'tempo' && (
+            <div className="flex gap-2">
+              <input type="number" min={1} value={Math.round((Number(d.segundos) || 0) / mult[unidade])} onChange={e => set({ segundos: Math.max(1, Number(e.target.value) || 1) * mult[unidade] })} className={inputCls} />
+              <select value={unidade} onChange={e => set({ unidade: e.target.value, segundos: Math.max(1, Math.round((Number(d.segundos) || 0) / mult[unidade])) * mult[e.target.value] })} className={cn(inputCls, 'bg-slate-900 w-32')}>
+                <option value="seg">segundos</option><option value="min">minutos</option><option value="hora">horas</option><option value="dia">dias</option>
+              </select>
+            </div>
+          )}
+          {d.modo === 'resposta' && (
+            <div>
+              <label className={labelCls}>Se não responder em (horas)</label>
+              <input type="number" min={0} step={0.5} value={(Number(d.timeoutSegundos) || 0) / 3600} onChange={e => set({ timeoutSegundos: Math.max(0, Number(e.target.value) || 0) * 3600 })} className={inputCls} />
+              <p className="text-[10px] text-white/40 mt-1">0 = espera para sempre.</p>
+            </div>
+          )}
+          {d.modo === 'horario' && (
+            <div className="space-y-2">
+              <p className="text-[10px] text-white/40">Segue pela faixa em que o horário atual estiver. Fora de todas, espera a próxima abrir.</p>
+              {(d.faixas || []).map((f: any, i: number) => (
+                <div key={i} className="p-2 rounded-xl bg-white/5 border border-white/10 space-y-2">
+                  <div className="flex items-center gap-2">
+                    <input type="time" value={f.de} onChange={e => set({ faixas: d.faixas.map((x: any, j: number) => j === i ? { ...x, de: e.target.value } : x) })} className={inputCls} />
+                    <span className="text-white/40 text-xs">às</span>
+                    <input type="time" value={f.ate} onChange={e => set({ faixas: d.faixas.map((x: any, j: number) => j === i ? { ...x, ate: e.target.value } : x) })} className={inputCls} />
+                    <button onClick={() => removerItem('faixas', 'f', i)} className="text-white/40 hover:text-rose-400" aria-label="Remover faixa"><Trash2 size={13} /></button>
+                  </div>
+                  <div className="flex gap-1">
+                    {['D', 'S', 'T', 'Q', 'Q', 'S', 'S'].map((l, dia) => {
+                      const on = (f.dias || []).includes(dia);
+                      return <button key={dia} onClick={() => set({ faixas: d.faixas.map((x: any, j: number) => j === i ? { ...x, dias: on ? x.dias.filter((y: number) => y !== dia) : [...(x.dias || []), dia] } : x) })}
+                        className={cn('w-7 h-7 rounded-lg text-[10px] font-black', on ? 'bg-primary-500 text-slate-950' : 'bg-white/5 text-white/40')}>{l}</button>;
+                    })}
+                  </div>
+                </div>
+              ))}
+              <Button variant="secondary" icon={Plus} onClick={() => set({ faixas: [...(d.faixas || []), { de: '14:00', ate: '18:30', dias: [1, 2, 3, 4, 5] }] })}>Faixa</Button>
+            </div>
+          )}
+        </div>
+      );
+    }
+    case 'condicao_ia':
+      return (
+        <div className="space-y-2">
+          <p className="text-[10px] text-white/40">A IA lê a última mensagem do cliente e escolhe a primeira opção que combinar.</p>
+          {(d.opcoes || []).map((o: any, i: number) => (
+            <div key={i} className="flex gap-2">
+              <textarea value={o.descricao} onChange={e => set({ opcoes: d.opcoes.map((x: any, j: number) => j === i ? { descricao: e.target.value } : x) })} rows={2} className={cn(inputCls, 'resize-y')} placeholder="O cliente quer fazer um orçamento" />
+              <button onClick={() => removerItem('opcoes', 'o', i)} className="text-white/40 hover:text-rose-400" aria-label="Remover opção"><Trash2 size={13} /></button>
+            </div>
+          ))}
+          <Button variant="secondary" icon={Plus} onClick={() => set({ opcoes: [...(d.opcoes || []), { descricao: '' }] })}>Opção</Button>
+        </div>
+      );
+    case 'condicao':
+      return (
+        <div className="space-y-2">
+          <p className="text-[10px] text-white/40">Confere o texto da última mensagem do cliente (sem diferenciar maiúscula e acento).</p>
+          {(d.regras || []).map((r: any, i: number) => (
+            <div key={i} className="flex gap-2">
+              <select value={r.operador} onChange={e => set({ regras: d.regras.map((x: any, j: number) => j === i ? { ...x, operador: e.target.value } : x) })} className={cn(inputCls, 'bg-slate-900 w-32')}>
+                {['contém', 'igual', 'começa com', 'termina com'].map(o => <option key={o}>{o}</option>)}
+              </select>
+              <input value={r.valor} onChange={e => set({ regras: d.regras.map((x: any, j: number) => j === i ? { ...x, valor: e.target.value } : x) })} className={inputCls} placeholder="orçamento" />
+              <button onClick={() => removerItem('regras', 'r', i)} className="text-white/40 hover:text-rose-400" aria-label="Remover regra"><Trash2 size={13} /></button>
+            </div>
+          ))}
+          <Button variant="secondary" icon={Plus} onClick={() => set({ regras: [...(d.regras || []), { operador: 'contém', valor: '' }] })}>Regra</Button>
+        </div>
+      );
+    case 'validacao':
+      return (
+        <div>
+          <label className={labelCls}>A última mensagem do cliente deve ser</label>
+          <select value={d.formato} onChange={e => set({ formato: e.target.value })} className={cn(inputCls, 'bg-slate-900')}>
+            <option value="telefone">Telefone</option><option value="email">E-mail</option><option value="numero">Número</option><option value="cpf_cnpj">CPF ou CNPJ</option><option value="data">Data (dd/mm/aaaa)</option>
+          </select>
+        </div>
+      );
+    case 'acao':
+      return (
+        <div className="space-y-3">
+          <div>
+            <label className={labelCls}>Ação</label>
+            <select value={d.tipo} onChange={e => set({ tipo: e.target.value, valor: '', valorNome: '' })} className={cn(inputCls, 'bg-slate-900')}>
+              <option value="tag_add">Adicionar etiqueta</option><option value="tag_remove">Remover etiqueta</option><option value="etapa">Mudar etapa do funil</option>
+            </select>
+          </div>
+          {d.tipo === 'etapa' ? (
+            <select value={d.valor} onChange={e => set({ valor: e.target.value, valorNome: etapas.find(x => x.id === e.target.value)?.nome || '' })} className={cn(inputCls, 'bg-slate-900')}>
+              <option value="">Escolha a etapa</option>
+              {etapas.map(x => <option key={x.id} value={x.id}>{x.nome}</option>)}
+            </select>
+          ) : (
+            <input value={d.valor} onChange={e => set({ valor: e.target.value })} className={inputCls} placeholder="ORCAMENTO" />
+          )}
+        </div>
+      );
+    case 'iniciar_bot':
+      return (
+        <div>
+          <label className={labelCls}>Bot</label>
+          <select value={d.botId} onChange={e => set({ botId: e.target.value, botNome: bots.find(b => b.id === e.target.value)?.nome || '' })} className={cn(inputCls, 'bg-slate-900')}>
+            <option value="">Escolha</option>
+            {bots.map(b => <option key={b.id} value={b.id}>{b.nome}</option>)}
+          </select>
+        </div>
+      );
+    default:
+      return <p className="text-xs text-white/50">Encerra o bot nessa conversa.</p>;
+  }
+};
+
+// ---------------- editor ----------------
+const EditorInterno = ({ bot, bots, onVoltar }: { bot: Bot; bots: Bot[]; onVoltar: (salvou: boolean) => void }) => {
+  const [nome, setNome] = useState(bot.nome);
+  const [ativo, setAtivo] = useState(bot.ativo);
+  const [gatilhos, setGatilhos] = useState<Gatilho[]>(bot.gatilhos);
+  const [passos, setPassos] = useState<Passo[]>(bot.passos);
+  const [inicio, setInicio] = useState<string | null>(bot.inicio);
+  const [selecionado, setSelecionado] = useState<string | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; origem?: { no: string; saida: string } } | null>(null);
+  const [salvando, setSalvando] = useState(false);
+  const [alterado, setAlterado] = useState(false);
+  const [etapas, setEtapas] = useState<{ id: string; nome: string }[]>([]);
+  const origemConexao = useRef<{ no: string; saida: string } | null>(null);
+  const { screenToFlowPosition } = useReactFlow();
+
+  useEffect(() => {
+    (async () => {
+      const [{ data: est }, { data: fun }] = await Promise.all([
+        supabase.from('funnel_stages').select('id, name, funnel_id'),
+        supabase.from('funnels').select('id, name'),
+      ]);
+      const nomeFunil = Object.fromEntries((fun || []).map((f: any) => [f.id, f.name]));
+      setEtapas((est || []).map((e: any) => ({ id: e.id, nome: `${nomeFunil[e.funnel_id] ? `${nomeFunil[e.funnel_id]} › ` : ''}${e.name}` })));
+    })().catch(err => console.warn('[bots] etapas não carregadas:', err));
+  }, []);
+
+  const mudar = (f: () => void) => { f(); setAlterado(true); };
+
+  const nos: Node[] = useMemo(() => {
+    const xMin = passos.length ? Math.min(...passos.map(p => p.x)) : 0;
+    const yInicio = passos.find(p => p.id === inicio)?.y ?? 0;
+    return [
+      { id: INICIO_ID, type: 'inicio', position: { x: xMin - 220, y: yInicio }, data: {}, deletable: false },
+      ...passos.map(p => ({ id: p.id, type: 'passo', position: { x: p.x, y: p.y }, data: { passo: p }, selected: p.id === selecionado })),
+    ];
+  }, [passos, inicio, selecionado]);
+
+  const setas: Edge[] = useMemo(() => {
+    const lista: Edge[] = [];
+    if (inicio) lista.push({ id: `${INICIO_ID}-${inicio}`, source: INICIO_ID, sourceHandle: 'proximo', target: inicio, style: { stroke: '#34d399' } });
+    passos.forEach(p => (Object.entries(p.saidas || {}) as [string, string | null][]).forEach(([k, alvo]) => {
+      if (alvo && saidasDoPasso(p).some(s => s.chave === k)) lista.push({ id: `${p.id}-${k}-${alvo}`, source: p.id, sourceHandle: k, target: alvo, style: { stroke: INFO_PASSO[p.tipo].cor } });
+    }));
+    return lista;
+  }, [passos, inicio]);
+
+  const ligar = (origem: { no: string; saida: string }, alvo: string | null) => {
+    if (origem.no === INICIO_ID) setInicio(alvo);
+    else setPassos(ps => ps.map(p => p.id === origem.no ? { ...p, saidas: { ...p.saidas, [origem.saida]: alvo } } : p));
+    setAlterado(true);
+  };
+
+  const onNodesChange = useCallback((mud: NodeChange[]) => {
+    const pos: Record<string, { x: number; y: number }> = {};
+    mud.forEach((m: any) => { if (m.type === 'position' && m.position) pos[m.id] = m.position; });
+    if (Object.keys(pos).length) {
+      setPassos(ps => ps.map(p => pos[p.id] ? { ...p, x: Math.round(pos[p.id].x), y: Math.round(pos[p.id].y) } : p));
+    }
+    const removidos = mud.filter(m => m.type === 'remove').map((m: any) => m.id).filter(id => id !== INICIO_ID);
+    if (removidos.length) mudar(() => {
+      setPassos(ps => ps.filter(p => !removidos.includes(p.id)).map(p => ({ ...p, saidas: Object.fromEntries(Object.entries(p.saidas).map(([k, v]) => [k, v && removidos.includes(v) ? null : v])) })));
+      setInicio(i => (i && removidos.includes(i) ? null : i));
+      setSelecionado(null);
+    });
+  }, []);
+
+  const onConnect = (c: Connection) => { if (c.source && c.target && c.source !== c.target) ligar({ no: c.source, saida: c.sourceHandle || 'proximo' }, c.target); };
+
+  const onEdgesDelete = (removidas: Edge[]) => removidas.forEach(e => ligar({ no: e.source, saida: e.sourceHandle || 'proximo' }, null));
+
+  const adicionar = (tipo: TipoPasso) => {
+    if (!menu) return;
+    const pos = screenToFlowPosition({ x: menu.x, y: menu.y });
+    const novo = novoPasso(tipo, Math.round(pos.x), Math.round(pos.y));
+    setPassos(ps => [...ps, novo]);
+    if (menu.origem) ligar(menu.origem, novo.id);
+    else if (!inicio && passos.length === 0) setInicio(novo.id);
+    setSelecionado(novo.id);
+    setMenu(null);
+    setAlterado(true);
+  };
+
+  const passoSel = passos.find(p => p.id === selecionado) || null;
+
+  const salvar = async () => {
+    if (!nome.trim()) { showAlert('Dê um nome ao bot.'); return; }
+    if (ativo && !inicio) { showAlert('Ligue o "Iniciar robô" a um passo antes de ativar.'); return; }
+    setSalvando(true);
+    try {
+      await salvarBot({ id: bot.id || undefined, nome, ativo, gatilhos, inicio, passos, lancados: bot.lancados, concluidos: bot.concluidos });
+      setAlterado(false);
+      onVoltar(true);
+    } catch (err) {
+      console.error(err);
+      showAlert('Não foi possível salvar o bot.');
+    } finally {
+      setSalvando(false);
+    }
+  };
+
+  const voltar = async () => {
+    if (alterado && !(await showConfirm('Sair sem salvar as alterações?'))) return;
+    onVoltar(false);
+  };
+
+  return (
+    <div className="flex flex-col h-[calc(100vh-170px)] min-h-[560px] rounded-2xl border border-white/10 overflow-hidden bg-slate-950">
+      {/* barra do topo */}
+      <div className="flex flex-wrap items-center gap-3 px-4 py-3 border-b border-white/10 bg-slate-900/80">
+        <button onClick={voltar} className="text-white/60 hover:text-white" aria-label="Voltar"><ArrowLeft size={18} /></button>
+        <input value={nome} onChange={e => mudar(() => setNome(e.target.value))} className="bg-transparent text-white font-black uppercase tracking-wider outline-none border-b border-transparent focus:border-white/30 min-w-[180px]" />
+        <div className="flex items-center gap-2 ml-auto">
+          <span className="text-[10px] font-black uppercase tracking-widest text-white/50">{ativo ? 'Ativo' : 'Desligado'}</span>
+          <Toggle ligado={ativo} onChange={v => mudar(() => setAtivo(v))} />
+          <Button variant="secondary" icon={Plus} onClick={() => setMenu({ x: window.innerWidth / 2, y: window.innerHeight / 2 })}>Passo</Button>
+          <Button icon={Save} onClick={salvar} disabled={salvando}>{salvando ? 'Salvando...' : 'Salvar'}</Button>
+        </div>
+      </div>
+
+      <div className="flex flex-1 min-h-0">
+        <div className="flex-1 relative" onClick={() => setMenu(null)}>
+          {/* Gatilhos (como no Kommo) */}
+          <div className="absolute top-3 left-3 z-10 w-64 rounded-xl bg-slate-900/95 border border-white/10 p-3 space-y-2" onClick={e => e.stopPropagation()}>
+            <p className="text-xs font-black text-white flex items-center gap-1.5"><Zap size={13} className="text-amber-400" /> Gatilhos</p>
+            <p className="text-[10px] text-white/40">Quando o bot começa sozinho.</p>
+            {gatilhos.map((g, i) => (
+              <div key={i} className="flex gap-1.5 items-center">
+                <select value={g.tipo} onChange={e => mudar(() => setGatilhos(gatilhos.map((x, j) => j === i ? { tipo: e.target.value as any } : x)))} className={cn(inputCls, 'bg-slate-900 text-xs py-1.5')}>
+                  <option value="nova_conversa">Qualquer nova conversa</option>
+                  <option value="palavra_chave">Palavra-chave</option>
+                  <option value="manual">Manual (pelo chat)</option>
+                </select>
+                <button onClick={() => mudar(() => setGatilhos(gatilhos.filter((_, j) => j !== i)))} className="text-white/40 hover:text-rose-400" aria-label="Remover gatilho"><X size={13} /></button>
+              </div>
+            ))}
+            {gatilhos.map((g, i) => g.tipo === 'palavra_chave' && (
+              <input key={`v${i}`} value={g.valor || ''} onChange={e => mudar(() => setGatilhos(gatilhos.map((x, j) => j === i ? { ...x, valor: e.target.value } : x)))} placeholder="orçamento, preço" className={cn(inputCls, 'text-xs py-1.5')} />
+            ))}
+            <button onClick={() => mudar(() => setGatilhos([...gatilhos, { tipo: 'palavra_chave', valor: '' }]))} className="text-[11px] text-primary-300 flex items-center gap-1"><Plus size={12} /> Gatilho</button>
+          </div>
+
+          <ReactFlow
+            nodes={nos}
+            edges={setas}
+            nodeTypes={tiposNo}
+            onNodesChange={onNodesChange}
+            onNodeDragStop={() => setAlterado(true)}
+            onConnect={onConnect}
+            onConnectStart={(_, p) => { origemConexao.current = p.nodeId ? { no: p.nodeId, saida: p.handleId || 'proximo' } : null; }}
+            onConnectEnd={(evento, estado: any) => {
+              if (estado?.isValid || !origemConexao.current) return;
+              const e = 'changedTouches' in evento ? evento.changedTouches[0] : (evento as MouseEvent);
+              setMenu({ x: e.clientX, y: e.clientY, origem: origemConexao.current });
+            }}
+            onEdgesDelete={onEdgesDelete}
+            onNodeClick={(_, n) => setSelecionado(n.id === INICIO_ID ? null : n.id)}
+            onPaneClick={() => setSelecionado(null)}
+            deleteKeyCode={['Delete', 'Backspace']}
+            colorMode="dark"
+            fitView
+            minZoom={0.2}
+          >
+            <Background gap={24} color="#ffffff14" />
+            <Controls />
+            <MiniMap pannable zoomable style={{ background: '#0f172a' }} />
+          </ReactFlow>
+
+          {menu && (
+            <div className="fixed z-50 w-56 rounded-xl bg-slate-900 border border-white/15 shadow-2xl p-1.5" style={{ left: Math.min(menu.x, window.innerWidth - 240), top: Math.min(menu.y, window.innerHeight - 380) }} onClick={e => e.stopPropagation()}>
+              <p className="text-[11px] text-white/50 px-2 py-1">Adicionar próximo passo</p>
+              {TIPOS_MENU.map(t => (
+                <button key={t} onClick={() => adicionar(t)} className="w-full text-left px-2 py-1.5 rounded-lg hover:bg-white/5 text-xs text-white flex items-center gap-2">
+                  <span className="w-2.5 h-2.5 rounded-full" style={{ background: INFO_PASSO[t].cor }} />{INFO_PASSO[t].nome}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {passoSel && (
+          <div className="w-80 shrink-0 border-l border-white/10 bg-slate-900/80 p-4 overflow-y-auto space-y-4">
+            <div className="flex items-center justify-between">
+              <Badge variant="outline" className="text-[10px]">{INFO_PASSO[passoSel.tipo].nome}</Badge>
+              <div className="flex gap-1">
+                <button onClick={() => mudar(() => { setPassos(ps => ps.filter(p => p.id !== passoSel.id).map(p => ({ ...p, saidas: Object.fromEntries(Object.entries(p.saidas).map(([k, v]) => [k, v === passoSel.id ? null : v])) }))); if (inicio === passoSel.id) setInicio(null); setSelecionado(null); })}
+                  className="p-1.5 text-white/40 hover:text-rose-400" title="Excluir passo"><Trash2 size={14} /></button>
+                <button onClick={() => setSelecionado(null)} className="p-1.5 text-white/40 hover:text-white" aria-label="Fechar"><X size={14} /></button>
+              </div>
+            </div>
+            <p className="text-[11px] text-white/40">{INFO_PASSO[passoSel.tipo].descricao}</p>
+            <Formulario passo={passoSel} bots={bots.filter(b => b.id !== bot.id)} etapas={etapas}
+              onChange={novo => mudar(() => setPassos(ps => ps.map(p => p.id === novo.id ? novo : p)))} />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+
+export const BotEditor = (props: { bot: Bot; bots: Bot[]; onVoltar: (salvou: boolean) => void }) => (
+  <ReactFlowProvider><EditorInterno {...props} /></ReactFlowProvider>
+);

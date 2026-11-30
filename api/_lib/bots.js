@@ -1,0 +1,327 @@
+// Executor dos Bots (Integrações → Bots). Mesma estrutura de src/lib/bots.ts.
+//
+//   bot    = robozinho_knowledge tipo 'bot'        (campos: ativo, gatilhos, inicio, passos, lancados, concluidos)
+//   sessão = robozinho_knowledge tipo 'bot_sessao' (titulo = telefone; campos: botId, passo, esperando, vars)
+//
+// Entradas:
+//   processarMensagemBots()  — webhook, a cada mensagem recebida. Devolve true se um bot cuidou da conversa
+//                              (aí o Agente de IA não responde por cima).
+//   retomarBotsVencidos()    — cron de 1 em 1 minuto (pausas longas, "sem resposta", horário).
+//   iniciarBotManual()       — botão "Iniciar bot" no chat.
+// Nunca derruba o webhook: erros só vão pro log.
+
+import { SUPABASE_URL, COMPANY_ID, supabaseHeaders, EVOLUTION_API_URL, EVOLUTION_API_KEY, INSTANCE_NAME } from './whatsapp-config.js';
+import { gerarTextoGroq } from './groq-chat.js';
+import { lerEstado, gravarEstado, agoraLocal } from './agente.js';
+
+const MAX_PASSOS_POR_RODADA = 40;      // proteção contra laço infinito no desenho
+const PAUSA_EM_LINHA_MAX_S = 10;       // pausas curtas rodam na hora; maiores ficam pro cron
+const NOVA_CONVERSA_HORAS = 24;        // "nova conversa" = cliente sem mandar mensagem há 24h
+
+async function rest(caminho, init = {}) {
+  const r = await fetch(`${SUPABASE_URL}/rest/v1/${caminho}`, { ...init, headers: supabaseHeaders(init.headers || {}), signal: AbortSignal.timeout(8000) });
+  if (!r.ok) throw new Error(`[bots] ${caminho.split('?')[0]} HTTP ${r.status}: ${(await r.text().catch(() => '')).slice(0, 200)}`);
+  return r.status === 204 ? null : r.json().catch(() => null);
+}
+
+const normalizar = (t) => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
+
+async function botsAtivos() {
+  const linhas = await rest(`robozinho_knowledge?company_id=eq.${COMPANY_ID}&tipo=eq.bot&campos->>ativo=eq.true&select=id,titulo,campos&order=created_at.asc`);
+  return (linhas || []).map((r) => ({ id: r.id, nome: r.titulo, ...r.campos }));
+}
+async function lerBot(id) {
+  const linhas = await rest(`robozinho_knowledge?id=eq.${id}&tipo=eq.bot&select=id,titulo,campos`);
+  const r = linhas?.[0];
+  return r ? { id: r.id, nome: r.titulo, ...r.campos } : null;
+}
+async function contar(bot, campo) {
+  try {
+    const linhas = await rest(`robozinho_knowledge?id=eq.${bot.id}&select=campos`);
+    const campos = linhas?.[0]?.campos || {};
+    await rest(`robozinho_knowledge?id=eq.${bot.id}`, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ campos: { ...campos, [campo]: (Number(campos[campo]) || 0) + 1 } }) });
+  } catch (err) { console.warn('[bots] contador:', err?.message); }
+}
+
+// ---------- sessão ----------
+async function lerSessao(phone) {
+  const linhas = await rest(`robozinho_knowledge?company_id=eq.${COMPANY_ID}&tipo=eq.bot_sessao&titulo=eq.${encodeURIComponent(phone)}&select=id,campos&order=updated_at.desc&limit=1`);
+  return linhas?.[0] || null;
+}
+async function gravarSessao(phone, sessao, campos) {
+  const agora = new Date().toISOString();
+  if (sessao?.id) {
+    await rest(`robozinho_knowledge?id=eq.${sessao.id}`, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ campos, updated_at: agora }) });
+    return { id: sessao.id, campos };
+  }
+  const r = await rest('robozinho_knowledge', { method: 'POST', headers: { Prefer: 'return=representation' }, body: JSON.stringify({ company_id: COMPANY_ID, tipo: 'bot_sessao', titulo: phone, conteudo: '', campos, status: 'approved', updated_at: agora, created_by_name: 'Bots' }) });
+  return { id: r?.[0]?.id, campos };
+}
+async function encerrarSessao(sessao) {
+  if (sessao?.id) await rest(`robozinho_knowledge?id=eq.${sessao.id}`, { method: 'DELETE' }).catch(() => null);
+}
+
+// ---------- envio (Evolution) ----------
+async function evolution(rota, corpo) {
+  if (!EVOLUTION_API_URL || !EVOLUTION_API_KEY) throw new Error('[bots] Evolution não configurada');
+  const r = await fetch(`${EVOLUTION_API_URL}/message/${rota}/${INSTANCE_NAME}`, {
+    method: 'POST', headers: { apikey: EVOLUTION_API_KEY, 'Content-Type': 'application/json' }, body: JSON.stringify(corpo), signal: AbortSignal.timeout(20000),
+  });
+  if (!r.ok) throw new Error(`[bots] ${rota} HTTP ${r.status}: ${(await r.text().catch(() => '')).slice(0, 200)}`);
+}
+const MIME = { imagem: 'image', video: 'video', arquivo: 'document' };
+
+async function enviarMensagem(phone, dados, vars, estadoAgente) {
+  const numero = `${phone}@s.whatsapp.net`;
+  const texto = preencher(dados.texto || '', vars);
+  // Marca como texto do robô ANTES de enviar (o eco no webhook não pode parecer atendente pro Agente de IA).
+  if (texto) {
+    const recentes = [...(estadoAgente?.campos?.textosIa || []), { t: texto.trim().slice(0, 500), em: new Date().toISOString() }].slice(-8);
+    estadoAgente = await gravarEstado(phone, estadoAgente, { textosIa: recentes });
+  }
+  if (dados.midia?.url) {
+    if (dados.midia.tipo === 'audio') {
+      await evolution('sendWhatsAppAudio', { number: numero, audio: dados.midia.url });
+      if (texto) await evolution('sendText', { number: numero, text: texto });
+    } else {
+      await evolution('sendMedia', { number: numero, mediatype: MIME[dados.midia.tipo] || 'document', caption: texto, media: dados.midia.url, fileName: dados.midia.nome || 'arquivo' });
+    }
+  } else if (texto) {
+    await evolution('sendText', { number: numero, text: texto });
+  }
+  return estadoAgente;
+}
+
+function preencher(texto, vars) {
+  const { hora } = agoraLocal();
+  const saudacao = hora < 5 ? 'Boa noite' : hora < 12 ? 'Bom dia' : hora < 18 ? 'Boa tarde' : 'Boa noite';
+  const nome = String(vars?.nome || '').split(' ')[0] || '';
+  return String(texto).replace(/\{saudacao\}/g, saudacao).replace(/\{nome\}/g, nome).replace(/,\s*!/g, '!');
+}
+
+// ---------- passos ----------
+function dentroDaFaixa(f, l) {
+  const [h1, m1] = String(f.de).split(':').map(Number);
+  const [h2, m2] = String(f.ate).split(':').map(Number);
+  const ini = h1 * 60 + m1;
+  const fim = (h2 * 60 + m2) || 1440;
+  const diaOk = !Array.isArray(f.dias) || f.dias.length === 0 || f.dias.includes(l.dia);
+  return diaOk && l.minutos >= ini && l.minutos < fim;
+}
+
+function validar(formato, texto) {
+  const t = String(texto || '').trim();
+  const dig = t.replace(/\D/g, '');
+  switch (formato) {
+    case 'telefone': return dig.length >= 10 && dig.length <= 13;
+    case 'email': return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(t);
+    case 'numero': return /^-?\d+([.,]\d+)?$/.test(t.replace(/\s/g, ''));
+    case 'cpf_cnpj': return dig.length === 11 || dig.length === 14;
+    case 'data': return /^\d{1,2}\/\d{1,2}(\/\d{2,4})?$/.test(t);
+    default: return true;
+  }
+}
+
+async function escolherComIA(opcoes, mensagem) {
+  if (!mensagem) return -1;
+  const lista = opcoes.map((o, i) => `${i + 1}. ${o.descricao}`).join('\n');
+  let escolha = -1;
+  await gerarTextoGroq({
+    prompt: `Mensagem do cliente: "${String(mensagem).slice(0, 800)}"\n\nQual opção abaixo descreve essa mensagem? Responda SOMENTE em JSON {"opcao": N}, com N = número da primeira opção que combinar, ou 0 se nenhuma.\n\n${lista}`,
+    temperature: 0, maxTokens: 30, json: true, timeoutMs: 8000, tag: 'bots-condicao-ia',
+    validar: (t) => { try { const n = Number(JSON.parse(t).opcao); if (Number.isInteger(n) && n >= 0 && n <= opcoes.length) { escolha = n - 1; return true; } } catch { /* tenta outro modelo */ } return false; },
+  });
+  return escolha;
+}
+
+async function aplicarAcao(phone, dados) {
+  const leads = await rest(`leads?company_id=eq.${COMPANY_ID}&phone=eq.${encodeURIComponent(phone)}&select=id,tags&limit=1`).catch(() => null);
+  const lead = leads?.[0];
+  if (!lead) return;
+  if (dados.tipo === 'etapa' && dados.valor) {
+    await rest(`leads?id=eq.${lead.id}`, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ funnel_stage_id: dados.valor, updated_at: new Date().toISOString() }) });
+    return;
+  }
+  const etiquetas = String(dados.valor || '').split(',').map((s) => s.trim()).filter(Boolean);
+  if (!etiquetas.length) return;
+  const atuais = Array.isArray(lead.tags) ? lead.tags : [];
+  const novas = dados.tipo === 'tag_remove' ? atuais.filter((t) => !etiquetas.includes(t)) : [...new Set([...atuais, ...etiquetas])];
+  await rest(`leads?id=eq.${lead.id}`, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ tags: novas, updated_at: new Date().toISOString() }) });
+}
+
+// Roda o bot a partir de `passoId` até precisar esperar ou acabar.
+async function executar(phone, bot, passoId, sessao, vars, { emLinha = true } = {}) {
+  let atual = passoId;
+  let estadoAgente = await lerEstado(phone).catch(() => null);
+  for (let n = 0; n < MAX_PASSOS_POR_RODADA; n++) {
+    const passo = (bot.passos || []).find((p) => p.id === atual);
+    if (!passo) { // fim do caminho
+      await encerrarSessao(sessao);
+      await contar(bot, 'concluidos');
+      return;
+    }
+    const d = passo.dados || {};
+    const s = passo.saidas || {};
+    let proximo = s.proximo ?? null;
+
+    switch (passo.tipo) {
+      case 'mensagem':
+        estadoAgente = await enviarMensagem(phone, d, vars, estadoAgente);
+        break;
+      case 'reacao':
+        if (vars.ultimaMensagemId) await evolution('sendReaction', { key: { remoteJid: `${phone}@s.whatsapp.net`, fromMe: false, id: vars.ultimaMensagemId }, reaction: d.emoji || '👍' }).catch((e) => console.warn(e.message));
+        break;
+      case 'pausa': {
+        const modo = d.modo || 'tempo';
+        if (modo === 'tempo') {
+          const seg = Math.max(0, Number(d.segundos) || 0);
+          if (emLinha && seg <= PAUSA_EM_LINHA_MAX_S) { await new Promise((ok) => setTimeout(ok, seg * 1000)); break; }
+          await gravarSessao(phone, sessao, { botId: bot.id, passo: passo.id, vars, esperando: { tipo: 'tempo', ate: new Date(Date.now() + seg * 1000).toISOString(), saida: s.proximo ?? null } });
+          return;
+        }
+        if (modo === 'resposta') {
+          const t = Number(d.timeoutSegundos) || 0;
+          await gravarSessao(phone, sessao, { botId: bot.id, passo: passo.id, vars, esperando: { tipo: 'resposta', ate: t ? new Date(Date.now() + t * 1000).toISOString() : null, saida: s.resposta ?? null, saidaTimeout: s.timeout ?? null } });
+          return;
+        }
+        // horário: segue pela faixa atual; fora de todas, espera (o cron confere a cada minuto)
+        const l = agoraLocal();
+        const i = (d.faixas || []).findIndex((f) => dentroDaFaixa(f, l));
+        if (i >= 0) { proximo = s[`f${i}`] ?? null; break; }
+        await gravarSessao(phone, sessao, { botId: bot.id, passo: passo.id, vars, esperando: { tipo: 'horario' } });
+        return;
+      }
+      case 'condicao_ia': {
+        const i = await escolherComIA(d.opcoes || [], vars.ultimaMensagem);
+        proximo = i >= 0 ? (s[`o${i}`] ?? null) : (s.senao ?? null);
+        break;
+      }
+      case 'condicao': {
+        const msg = normalizar(vars.ultimaMensagem);
+        const i = (d.regras || []).findIndex((r) => {
+          const v = normalizar(r.valor);
+          if (!v) return false;
+          if (r.operador === 'igual') return msg === v;
+          if (r.operador === 'começa com') return msg.startsWith(v);
+          if (r.operador === 'termina com') return msg.endsWith(v);
+          return msg.includes(v);
+        });
+        proximo = i >= 0 ? (s[`r${i}`] ?? null) : (s.senao ?? null);
+        break;
+      }
+      case 'validacao':
+        proximo = validar(d.formato, vars.ultimaMensagem) ? (s.ok ?? null) : (s.erro ?? null);
+        break;
+      case 'acao':
+        await aplicarAcao(phone, d).catch((e) => console.warn('[bots] ação:', e.message));
+        break;
+      case 'iniciar_bot': {
+        const outro = d.botId ? await lerBot(d.botId) : null;
+        await encerrarSessao(sessao);
+        await contar(bot, 'concluidos');
+        if (outro) await iniciar(phone, outro, vars);
+        return;
+      }
+      case 'fim':
+      default:
+        proximo = null;
+    }
+    atual = proximo;
+    if (sessao?.id) sessao = await gravarSessao(phone, sessao, { botId: bot.id, passo: atual, vars, esperando: null });
+  }
+  console.warn(`[bots] "${bot.nome}" passou de ${MAX_PASSOS_POR_RODADA} passos seguidos — parado (provável laço no desenho).`);
+  await encerrarSessao(sessao);
+}
+
+async function iniciar(phone, bot, vars) {
+  if (!bot.inicio) return false;
+  const existente = await lerSessao(phone);
+  await encerrarSessao(existente); // um bot por conversa: o novo substitui o anterior
+  const sessao = await gravarSessao(phone, null, { botId: bot.id, passo: bot.inicio, vars, esperando: null, iniciadaEm: new Date().toISOString() });
+  await contar(bot, 'lancados');
+  await executar(phone, bot, bot.inicio, sessao, vars);
+  return true;
+}
+
+// ---------- entradas ----------
+export async function processarMensagemBots({ phone, text, msg, senderName }) {
+  try {
+    if (!phone) return false;
+    const vars = { ultimaMensagem: text || '', ultimaMensagemId: msg?.key?.id || null, nome: senderName || '' };
+
+    // Marca a hora da mensagem (pra saber o que é "nova conversa").
+    const estado = await lerEstado(phone).catch(() => null);
+    const anterior = estado?.campos?.ultimaEntradaEm ? new Date(estado.campos.ultimaEntradaEm).getTime() : 0;
+    await gravarEstado(phone, estado, { ultimaEntradaEm: new Date().toISOString() }).catch(() => null);
+    const novaConversa = !anterior || Date.now() - anterior > NOVA_CONVERSA_HORAS * 3600000;
+
+    const sessao = await lerSessao(phone);
+    if (sessao) {
+      const bot = await lerBot(sessao.campos?.botId);
+      if (!bot || bot.ativo !== true) { await encerrarSessao(sessao); }
+      else {
+        const esp = sessao.campos?.esperando;
+        if (esp?.tipo === 'resposta') {
+          const v = { ...(sessao.campos.vars || {}), ...vars };
+          const s = await gravarSessao(phone, sessao, { ...sessao.campos, vars: v, esperando: null });
+          await executar(phone, bot, esp.saida, s, v);
+        }
+        return true; // há bot cuidando desta conversa
+      }
+    }
+
+    const bots = await botsAtivos();
+    const texto = normalizar(text);
+    const bot = bots.find((b) => (b.gatilhos || []).some((g) =>
+      (g.tipo === 'nova_conversa' && novaConversa)
+      || (g.tipo === 'palavra_chave' && String(g.valor || '').split(',').map(normalizar).filter(Boolean).some((p) => texto.includes(p)))));
+    if (!bot) return false;
+    return await iniciar(phone, bot, vars);
+  } catch (err) {
+    console.error('[bots] erro (não afeta o recebimento da mensagem):', err?.message || err);
+    return false;
+  }
+}
+
+export async function retomarBotsVencidos() {
+  try {
+    const agora = new Date().toISOString();
+    const linhas = await rest(`robozinho_knowledge?company_id=eq.${COMPANY_ID}&tipo=eq.bot_sessao&campos->>esperando=not.is.null&select=id,titulo,campos&order=updated_at.asc&limit=30`);
+    let feitos = 0;
+    for (const sessao of linhas || []) {
+      if (feitos >= 5) break; // o cron tem ~8 s
+      const esp = sessao.campos?.esperando;
+      if (!esp) continue;
+      const bot = await lerBot(sessao.campos.botId);
+      if (!bot || bot.ativo !== true) { await encerrarSessao(sessao); continue; }
+      const phone = sessao.titulo;
+      const vars = sessao.campos.vars || {};
+      if (esp.tipo === 'tempo' && esp.ate && esp.ate <= agora) {
+        const s = await gravarSessao(phone, sessao, { ...sessao.campos, esperando: null });
+        await executar(phone, bot, esp.saida, s, vars, { emLinha: false }); feitos++;
+      } else if (esp.tipo === 'resposta' && esp.ate && esp.ate <= agora) {
+        const s = await gravarSessao(phone, sessao, { ...sessao.campos, esperando: null });
+        await executar(phone, bot, esp.saidaTimeout, s, vars, { emLinha: false }); feitos++;
+      } else if (esp.tipo === 'horario') {
+        const passo = (bot.passos || []).find((p) => p.id === sessao.campos.passo);
+        const l = agoraLocal();
+        const i = (passo?.dados?.faixas || []).findIndex((f) => dentroDaFaixa(f, l));
+        if (!passo) { await encerrarSessao(sessao); continue; }
+        if (i >= 0) {
+          const s = await gravarSessao(phone, sessao, { ...sessao.campos, esperando: null });
+          await executar(phone, bot, passo.saidas?.[`f${i}`] ?? null, s, vars, { emLinha: false }); feitos++;
+        }
+      }
+    }
+  } catch (err) {
+    console.error('[bots] erro ao retomar:', err?.message || err);
+  }
+}
+
+export async function iniciarBotManual({ phone, botId, nome }) {
+  const bot = await lerBot(botId);
+  if (!bot) throw Object.assign(new Error('Bot não encontrado.'), { status: 404 });
+  if (bot.ativo !== true) throw Object.assign(new Error('Esse bot está desligado.'), { status: 409 });
+  if (!bot.inicio) throw Object.assign(new Error('Esse bot não tem passo inicial.'), { status: 409 });
+  await iniciar(String(phone).replace(/\D/g, ''), bot, { nome: nome || '', ultimaMensagem: '' });
+}
