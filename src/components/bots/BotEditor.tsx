@@ -14,7 +14,7 @@ import { supabase } from '../../supabase';
 import { Bot, Passo, TipoPasso, Gatilho, INFO_PASSO, saidasDoPasso, novoPasso, salvarBot, enviarMidiaBot, rotuloCondicao } from '../../lib/bots';
 import { Toggle, inputCls, labelCls } from '../robozinho/ui';
 import { useGravadorAudio, formatarDuracao } from '../../lib/gravadorAudio';
-import { organizarPassos, jsonDoBot, baixarJson, JanelaJson, PreviaBot, ListaDoBot } from './BotFerramentas';
+import { organizarPassos, jsonDoBot, baixarJson, JanelaJson, PreviaBot, ListaDoBot, PreviaMidia } from './BotFerramentas';
 
 const TIPOS_MENU: TipoPasso[] = ['mensagem', 'reacao', 'pausa', 'condicao_ia', 'condicao', 'validacao', 'acao', 'iniciar_bot', 'fim'];
 const INICIO_ID = '__inicio__';
@@ -34,6 +34,20 @@ const resumo = (p: Passo): string => {
   }
 };
 
+// "+" no fim de cada saída livre (como no Kommo): abre o menu de próximo passo já ligado a ela.
+const MaisContexto = React.createContext<(origem: { no: string; saida: string }, x: number, y: number) => void>(() => {});
+const BotaoMais = ({ no, saida, cor }: { no: string; saida: string; cor: string }) => {
+  const abrir = React.useContext(MaisContexto);
+  return (
+    <button type="button" title="Adicionar próximo passo" aria-label="Adicionar próximo passo"
+      onClick={e => { e.stopPropagation(); const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); abrir({ no, saida }, r.right + 8, r.top - 8); }}
+      className="nodrag nopan absolute -right-9 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full border bg-slate-900 flex items-center justify-center hover:scale-110 transition-transform z-10"
+      style={{ borderColor: cor, color: cor }}>
+      <Plus size={13} />
+    </button>
+  );
+};
+
 const NoPasso = ({ data, selected }: NodeProps) => {
   const p = (data as any).passo as Passo;
   const info = INFO_PASSO[p.tipo];
@@ -46,21 +60,24 @@ const NoPasso = ({ data, selected }: NodeProps) => {
         <span>{info.nome}</span>
         {invalido && <AlertTriangle size={12} className="text-amber-400" />}
       </div>
-      <div className="px-3 py-2 text-[11px] text-white/70 line-clamp-3 whitespace-pre-wrap">{resumo(p)}</div>
+      {p.tipo === 'mensagem' && p.dados.midia?.url && <PreviaMidia midia={p.dados.midia} compacta />}
+      <div className="px-3 py-2 text-[11px] text-white/70 line-clamp-3 whitespace-pre-wrap">{p.tipo === 'mensagem' && p.dados.midia?.url ? (p.dados.texto || '') || ' ' : resumo(p)}</div>
       {saidas.map((s) => (
         <div key={s.chave} className="relative px-3 py-1 border-t border-white/5 text-[10px] text-white/50 text-right pr-5">
           {s.rotulo || 'Próximo'}
           <Handle type="source" id={s.chave} position={Position.Right} style={{ background: info.cor, width: 14, height: 14 }} />
+          {!p.saidas?.[s.chave] && <BotaoMais no={p.id} saida={s.chave} cor={info.cor} />}
         </div>
       ))}
     </div>
   );
 };
 
-const NoInicio = () => (
-  <div className="rounded-lg border border-emerald-500/60 bg-emerald-500/10 text-emerald-300 text-[11px] font-black uppercase tracking-wider px-3 py-1.5 flex items-center gap-1.5">
+const NoInicio = ({ data }: NodeProps) => (
+  <div className="relative rounded-lg border border-emerald-500/60 bg-emerald-500/10 text-emerald-300 text-[11px] font-black uppercase tracking-wider px-3 py-1.5 flex items-center gap-1.5">
     <Play size={12} /> Iniciar robô
     <Handle type="source" id="proximo" position={Position.Right} style={{ background: '#34d399', width: 14, height: 14 }} />
+    {!(data as any)?.ligado && <BotaoMais no={INICIO_ID} saida="proximo" cor="#34d399" />}
   </div>
 );
 
@@ -143,7 +160,7 @@ const Formulario = ({ passo, onChange, bots, etapas }: { passo: Passo; onChange:
                 </Button>
               </div>
             )}
-            {d.midia?.tipo === 'audio' && <audio src={d.midia.url} controls className="w-full mt-2 h-9" />}
+            {d.midia?.url && <div className="mt-2 rounded-xl overflow-hidden border border-white/10"><PreviaMidia midia={d.midia} /></div>}
             <input ref={arquivo} type="file" className="hidden" accept="image/*,audio/*,video/*,application/pdf,.doc,.docx,.xls,.xlsx,.zip" onChange={subir} />
             {d.midia?.tipo === 'audio' && <p className="text-[10px] text-white/40 mt-1">O cliente recebe como áudio gravado (nota de voz), não como arquivo.</p>}
           </div>
@@ -394,7 +411,7 @@ const EditorInterno = ({ bot, bots, onVoltar }: { bot: Bot; bots: Bot[]; onVolta
     const xMin = passos.length ? Math.min(...passos.map(p => p.x)) : 0;
     const yInicio = passos.find(p => p.id === inicio)?.y ?? 0;
     return [
-      { id: INICIO_ID, type: 'inicio', position: { x: xMin - 220, y: yInicio }, data: {}, deletable: false },
+      { id: INICIO_ID, type: 'inicio', position: { x: xMin - 220, y: yInicio }, data: { ligado: !!inicio }, deletable: false },
       ...passos.map(p => ({ id: p.id, type: 'passo', position: { x: p.x, y: p.y }, data: { passo: p }, selected: p.id === selecionado })),
     ];
   }, [passos, inicio, selecionado]);
@@ -439,12 +456,15 @@ const EditorInterno = ({ bot, bots, onVoltar }: { bot: Bot; bots: Bot[]; onVolta
     if (!menu) return;
     const doPasso = menu.origem && passos.find(p => p.id === menu.origem!.no);
     const ultimo = passos[passos.length - 1];
-    const pos = (menu as any).aoLado && doPasso ? { x: doPasso.x + 320, y: doPasso.y }
+    const iSaida = doPasso ? Math.max(0, saidasDoPasso(doPasso).findIndex(x => x.chave === menu.origem!.saida)) : 0;
+    const pos = menu.origem?.no === INICIO_ID ? { x: (passos[0]?.x ?? 300), y: passos[0]?.y ?? 0 }
+      : (menu as any).aoLado && doPasso ? { x: doPasso.x + 340, y: doPasso.y + iSaida * 140 }
       : visao === 'lista' ? { x: (ultimo?.x ?? 0) + 320, y: ultimo?.y ?? 0 }
       : screenToFlowPosition({ x: menu.x, y: menu.y });
     const novo = novoPasso(tipo, Math.round(pos.x), Math.round(pos.y));
     setPassos(ps => [...ps, novo]);
     if (menu.origem) ligar(menu.origem, novo.id);
+    if (visao === 'fluxo') setTimeout(() => fitView({ nodes: [{ id: novo.id }, ...(menu.origem && menu.origem.no !== INICIO_ID ? [{ id: menu.origem.no }] : [])], maxZoom: 1, padding: 0.4, duration: 300 }), 80);
     else if (!inicio && passos.length === 0) setInicio(novo.id);
     setSelecionado(novo.id);
     setMenu(null);
@@ -483,9 +503,9 @@ const EditorInterno = ({ bot, bots, onVoltar }: { bot: Bot; bots: Bot[]; onVolta
   };
 
   const conteudo = (
-    <div className={cn('flex flex-col overflow-hidden bg-slate-950', telaCheia
-      ? 'fixed inset-0 z-[250] h-[100dvh] w-screen'
-      : 'h-[calc(100dvh-130px)] md:h-[calc(100vh-170px)] min-h-[480px] md:min-h-[560px] rounded-2xl border border-white/10')}>
+    // Igual ao Kommo: o editor abre por cima de tudo (sem o menu lateral e o topo do CRM).
+    // O botão "tela cheia" ainda tira as barras do navegador.
+    <div className="fixed inset-0 z-[250] h-[100dvh] w-screen flex flex-col overflow-hidden bg-slate-950">
       {/* barra do topo */}
       <div className="flex flex-wrap items-center gap-2 md:gap-3 px-3 md:px-4 py-2.5 md:py-3 border-b border-white/10 bg-slate-900/80">
         <button onClick={voltar} className="text-white/60 hover:text-white p-1" aria-label="Voltar"><ArrowLeft size={18} /></button>
@@ -542,6 +562,7 @@ const EditorInterno = ({ bot, bots, onVoltar }: { bot: Bot; bots: Bot[]; onVolta
               </div>
             </div>
           ) : (
+          <MaisContexto.Provider value={(origem, x, y) => setMenu({ x, y, origem, aoLado: true } as any)}>
           <ReactFlow
             nodes={nos}
             edges={setas}
@@ -567,7 +588,7 @@ const EditorInterno = ({ bot, bots, onVoltar }: { bot: Bot; bots: Bot[]; onVolta
             <Panel position={celular ? 'bottom-center' : 'top-right'}>
               <div className="flex items-center gap-1 p-1 rounded-xl bg-slate-900/95 border border-white/10 shadow-xl" onClick={e => e.stopPropagation()}>
                 {[
-                  { t: telaCheia ? 'Sair da tela cheia' : 'Tela cheia', i: telaCheia ? Minimize2 : Maximize2, f: () => setTelaCheia(v => !v) },
+                  { t: telaCheia ? 'Sair da tela cheia' : 'Tela cheia (navegador)', i: telaCheia ? Minimize2 : Maximize2, f: () => setTelaCheia(v => !v) },
                   { t: 'Aproximar', i: Plus, f: () => zoomIn({ duration: 200 }) },
                   { t: 'Afastar', i: Minus, f: () => zoomOut({ duration: 200 }) },
                   { t: 'Ajustar à tela', i: Eye, f: ajustarTela },
@@ -581,6 +602,7 @@ const EditorInterno = ({ bot, bots, onVoltar }: { bot: Bot; bots: Bot[]; onVolta
               </div>
             </Panel>
           </ReactFlow>
+          </MaisContexto.Provider>
           )}
 
           {menu && (
@@ -634,7 +656,7 @@ const EditorInterno = ({ bot, bots, onVoltar }: { bot: Bot; bots: Bot[]; onVolta
       {previaAberta && <PreviaBot passos={passos} inicio={inicio} nomeBot={nome} onFechar={() => setPreviaAberta(false)} />}
     </div>
   );
-  return telaCheia && typeof document !== 'undefined' ? createPortal(conteudo, document.body) : conteudo;
+  return typeof document !== 'undefined' ? createPortal(conteudo, document.body) : conteudo;
 };
 
 export const BotEditor = (props: { bot: Bot; bots: Bot[]; onVoltar: (salvou: boolean) => void }) => (

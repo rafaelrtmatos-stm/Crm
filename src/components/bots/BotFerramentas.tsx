@@ -1,9 +1,23 @@
 // Ferramentas do editor de bots (como no Kommo): organizar os blocos, ver/exportar o JSON,
 // pré-visualizar a conversa e a visão em LISTA (mais fácil de entender no celular).
 import React, { useMemo, useState } from 'react';
-import { X, Copy, Download, RotateCcw, Send, ArrowRight } from 'lucide-react';
+import { X, Copy, Download, RotateCcw, Send, ArrowRight, Mic, FileText } from 'lucide-react';
 import { cn } from '../SharedUI';
 import { Bot, Passo, INFO_PASSO, saidasDoPasso, rotuloCondicao } from '../../lib/bots';
+
+export // Prévia do anexo: foto, vídeo (dá para assistir) e áudio (dá para ouvir). "compacta" = dentro do bloco no fluxo.
+const PreviaMidia = ({ midia, compacta }: { midia: { tipo: string; url: string; nome?: string }; compacta?: boolean }) => {
+  // nodrag/nopan: tocar no player não arrasta o bloco nem o fundo.
+  if (midia.tipo === 'imagem') return <img src={midia.url} alt={midia.nome || 'Imagem'} className={cn('w-full object-cover bg-black/30', compacta ? 'max-h-32' : 'max-h-64')} loading="lazy" />;
+  if (midia.tipo === 'video') return <video src={midia.url} controls preload="metadata" className={cn('nodrag nopan w-full bg-black', compacta ? 'max-h-36' : 'max-h-72')} />;
+  if (midia.tipo === 'audio') return (
+    <div className={cn('nodrag nopan flex items-center gap-2 bg-emerald-950/40', compacta ? 'px-2 py-1.5' : 'p-2')}>
+      <Mic size={14} className="text-emerald-300 shrink-0" />
+      <audio src={midia.url} controls preload="metadata" className="w-full h-8" />
+    </div>
+  );
+  return <a href={midia.url} target="_blank" rel="noreferrer" className="nodrag flex items-center gap-2 px-3 py-2 text-[11px] text-primary-300 bg-white/5"><FileText size={14} /> <span className="truncate">{midia.nome || 'Arquivo'}</span></a>;
+};
 
 const LARGURA_COLUNA = 340;
 const ALTURA_BASE = 110;
@@ -92,7 +106,7 @@ export const JanelaJson = ({ dados, nome, onFechar }: { dados: any; nome: string
 };
 
 // ---------- Pré-visualizar ----------
-type Bolha = { de: 'bot' | 'cliente' | 'info'; texto: string };
+type Bolha = { de: 'bot' | 'cliente' | 'info'; texto: string; midia?: { tipo: string; url: string; nome?: string } };
 type Espera = { tipo: 'escolha'; opcoes: { rotulo: string; alvo: string | null }[]; titulo: string } | { tipo: 'resposta'; passo: Passo } | null;
 
 const saudacao = () => { const h = new Date().getHours(); return h < 5 ? 'Boa noite' : h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite'; };
@@ -112,7 +126,7 @@ export const PreviaBot = ({ passos, inicio, nomeBot, onFechar }: { passos: Passo
       const s = p.saidas || {};
       if (p.tipo === 'mensagem') {
         const t = String(d.texto || '').replace(/\{saudacao\}/g, saudacao()).replace(/\{nome\}/g, 'Cliente');
-        if (d.midia) novas.push({ de: 'bot', texto: `[${d.midia.tipo === 'audio' ? '🎤 áudio gravado' : d.midia.tipo}]` });
+        if (d.midia?.url) novas.push({ de: 'bot', texto: '', midia: d.midia });
         if (t) novas.push({ de: 'bot', texto: t });
         atual = s.proximo ?? null; continue;
       }
@@ -163,7 +177,8 @@ export const PreviaBot = ({ passos, inicio, nomeBot, onFechar }: { passos: Passo
         {bolhas.map((b, i) => (
           <div key={i} className={cn('flex', b.de === 'cliente' ? 'justify-end' : b.de === 'info' ? 'justify-center' : 'justify-start')}>
             <div className={cn('max-w-[85%] px-3 py-2 rounded-xl text-xs whitespace-pre-wrap',
-              b.de === 'cliente' ? 'bg-emerald-700 text-white' : b.de === 'bot' ? 'bg-slate-700 text-white' : 'bg-transparent text-white/40 text-[11px] italic')}>{b.texto}</div>
+              b.de === 'cliente' ? 'bg-emerald-700 text-white' : b.de === 'bot' ? 'bg-slate-700 text-white' : 'bg-transparent text-white/40 text-[11px] italic', b.midia && 'p-1 w-64 overflow-hidden')}>
+              {b.midia ? <div className="rounded-lg overflow-hidden"><PreviaMidia midia={b.midia} /></div> : b.texto}</div>
           </div>
         ))}
         {espera?.tipo === 'escolha' && (
@@ -214,7 +229,8 @@ export const ListaDoBot = ({ passos, inicio, selecionado, onSelecionar, onAdicio
                 <span className="w-5 h-5 rounded-md bg-black/30 flex items-center justify-center text-white/80">{numero.get(p.id)}</span>
                 {info.nome}{p.id === inicio && <span className="ml-auto text-emerald-300">Início</span>}
               </div>
-              <p className="px-3 py-2 text-xs text-white/80 whitespace-pre-wrap line-clamp-4">{resumoCurto(p)}</p>
+              {p.tipo === 'mensagem' && p.dados?.midia?.url && <PreviaMidia midia={p.dados.midia} compacta />}
+              <p className="px-3 py-2 text-xs text-white/80 whitespace-pre-wrap line-clamp-4">{p.tipo === 'mensagem' && p.dados?.midia?.url ? (p.dados.texto || '') : resumoCurto(p)}</p>
             </button>
             {saidasDoPasso(p).map(sd => {
               const alvo = p.saidas[sd.chave];
