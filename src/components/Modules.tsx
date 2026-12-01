@@ -5276,7 +5276,7 @@ export const ChatPanel = ({
         funnel_stage_id: novaStageId,
         company_id: 'rafa-arts',
         updated_at: new Date().toISOString(),
-        ...(isTargetConcluido ? { status: 'CONCLUIDO', archived: true } : { archived: false }),
+        ...(isTargetConcluido ? { status: 'CONCLUIDO', archived: true } : { status: 'ENTRADA', archived: false }), // saiu do Concluído: volta a aparecer nas conversas
       };
       if (effectiveFunnelId) {
         updatePayload.funnel_id = effectiveFunnelId;
@@ -11282,7 +11282,7 @@ export const CRMModule = ({ currentCompany, user }: { currentCompany: Company | 
           funnel_stage_id: overStageId,
           company_id: 'rafa-arts',
           updated_at: new Date().toISOString(),
-          ...(isTargetConcluido ? { status: 'CONCLUIDO', archived: true } : { archived: false }),
+          ...(isTargetConcluido ? { status: 'CONCLUIDO', archived: true } : { status: 'ENTRADA', archived: false }), // saiu do Concluído: volta a aparecer nas conversas
         }).eq('id', leadId);
         if (error) throw error;
       } catch (err) {

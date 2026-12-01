@@ -208,7 +208,13 @@ async function aplicarAcao(phone, dados) {
   const lead = leads?.[0];
   if (!lead) return;
   if (dados.tipo === 'etapa' && dados.valor) {
-    await rest(`leads?id=eq.${lead.id}`, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ funnel_stage_id: dados.valor, updated_at: new Date().toISOString() }) });
+    // Mesmo comportamento do funil: ir para Concluído arquiva; sair dele volta a aparecer nas conversas.
+    const etapa = (await rest(`funnel_stages?id=eq.${dados.valor}&select=name&limit=1`).catch(() => null))?.[0];
+    const concluido = String(etapa?.name || '').toLowerCase().includes('conclu');
+    await rest(`leads?id=eq.${lead.id}`, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({
+      funnel_stage_id: dados.valor, updated_at: new Date().toISOString(),
+      ...(concluido ? { status: 'CONCLUIDO', archived: true } : { status: 'ENTRADA', archived: false }),
+    }) });
     return;
   }
   const etiquetas = String(dados.valor || '').split(',').map((s) => s.trim()).filter(Boolean);
