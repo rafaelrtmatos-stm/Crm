@@ -13,6 +13,7 @@
 import { SUPABASE_URL, COMPANY_ID, supabaseHeaders, EVOLUTION_API_URL, EVOLUTION_API_KEY, INSTANCE_NAME } from './whatsapp-config.js';
 import { gerarTextoGroq } from './groq-chat.js';
 import { lerEstado, gravarEstado, agoraLocal } from './agente.js';
+import { carregarContexto, preencherVariaveis } from './variaveis.js';
 
 const MAX_PASSOS_POR_RODADA = 40;      // proteção contra laço infinito no desenho
 const PAUSA_EM_LINHA_MAX_S = 10;       // pausas curtas rodam na hora; maiores ficam pro cron
@@ -120,7 +121,9 @@ async function aplicarMensagemRapida(dados) {
 async function enviarMensagem(phone, dadosPasso, vars, estadoAgente) {
   const dados = await aplicarMensagemRapida(dadosPasso);
   const numero = `${phone}@s.whatsapp.net`;
-  const texto = preencher(dados.texto || '', vars);
+  // Variáveis {nome}, {data}, {valor}... (api/_lib/variaveis.js). Só busca dados do lead se o texto usar alguma.
+  const ctx = String(dados.texto || '').includes('{') ? await carregarContexto(phone, vars).catch(() => ({})) : {};
+  const texto = preencherVariaveis(dados.texto || '', vars, ctx);
   // Marca como texto do robô ANTES de enviar (o eco no webhook não pode parecer atendente pro Agente de IA).
   if (texto) {
     const recentes = [...(estadoAgente?.campos?.textosIa || []), { t: texto.trim().slice(0, 500), em: new Date().toISOString() }].slice(-8);
@@ -146,12 +149,7 @@ async function enviarMensagem(phone, dadosPasso, vars, estadoAgente) {
   return estadoAgente;
 }
 
-function preencher(texto, vars) {
-  const { hora } = agoraLocal();
-  const saudacao = hora < 5 ? 'Boa noite' : hora < 12 ? 'Bom dia' : hora < 18 ? 'Boa tarde' : 'Boa noite';
-  const nome = String(vars?.nome || '').split(' ')[0] || '';
-  return String(texto).replace(/\{saudacao\}/g, saudacao).replace(/\{nome\}/g, nome).replace(/,\s*!/g, '!');
-}
+
 
 // ---------- passos ----------
 function dentroDaFaixa(f, l) {
@@ -438,10 +436,10 @@ export async function retomarBotsVencidos() {
   }
 }
 
-export async function iniciarBotManual({ phone, botId, nome }) {
+export async function iniciarBotManual({ phone, botId, nome, atendenteId }) {
   const bot = await lerBot(botId);
   if (!bot) throw Object.assign(new Error('Bot não encontrado.'), { status: 404 });
   if (bot.ativo !== true) throw Object.assign(new Error('Esse bot está desligado.'), { status: 409 });
   if (!bot.inicio) throw Object.assign(new Error('Esse bot não tem passo inicial.'), { status: 409 });
-  await iniciar(String(phone).replace(/\D/g, ''), bot, { nome: nome || '', ultimaMensagem: '' });
+  await iniciar(String(phone).replace(/\D/g, ''), bot, { nome: nome || '', ultimaMensagem: '', atendenteId: atendenteId || null });
 }

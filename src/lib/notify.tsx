@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import React, { useState, useEffect } from 'react';
 import { AlertTriangle, BadgeDollarSign, CheckCircle2, MessageSquare, User, X } from 'lucide-react';
 import { fotoUsavel, marcarFotoQuebrada } from './foto';
@@ -233,7 +234,8 @@ export function NotifyHost() {
     };
   }, []);
 
-  return (
+  // Vai direto pro <body>: assim os avisos/confirmações ficam por cima até do editor de bots (que também está no body).
+  return createPortal(
     <>
       {toastList.length > 0 && (
         <div className="fixed top-4 right-4 z-[300] flex flex-col gap-2 max-w-[calc(100vw-2rem)] sm:max-w-sm">
@@ -380,7 +382,7 @@ export function NotifyHost() {
         </div>
       )}
     </>
-  );
+  , document.body);
 }
 
 const ehCelular = () => typeof window !== 'undefined' && window.matchMedia?.('(max-width: 639px)').matches;

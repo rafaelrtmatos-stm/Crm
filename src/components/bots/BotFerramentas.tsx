@@ -3,6 +3,7 @@
 import React, { useMemo, useState } from 'react';
 import { X, Copy, Download, RotateCcw, Send, ArrowRight, Mic, FileText } from 'lucide-react';
 import { cn } from '../SharedUI';
+import { variaveisComExemplo } from '../../lib/variaveis';
 import { Bot, Passo, INFO_PASSO, saidasDoPasso, rotuloCondicao } from '../../lib/bots';
 
 export // Prévia do anexo: foto, vídeo (dá para assistir) e áudio (dá para ouvir). "compacta" = dentro do bloco no fluxo.
@@ -126,7 +127,7 @@ export const PreviaBot = ({ passos, inicio, nomeBot, onFechar }: { passos: Passo
       const s = p.saidas || {};
       if (p.tipo === 'mensagem') {
         if (d.rapida) novas.push({ de: 'info', texto: `⚡ Mensagem rápida: ${d.rapida.titulo || ''}` });
-        const t = String(d.texto || '').replace(/\{saudacao\}/g, saudacao()).replace(/\{nome\}/g, 'Cliente');
+        const t = variaveisComExemplo(String(d.texto || ''));
         if (d.midia?.url) novas.push({ de: 'bot', texto: '', midia: d.midia });
         if (t) novas.push({ de: 'bot', texto: t });
         atual = s.proximo ?? null; continue;

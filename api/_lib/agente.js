@@ -97,7 +97,7 @@ export function quandoVolta(h, data = new Date()) {
   }
   return 'em breve';
 }
-function textoHorario(h) {
+export function textoHorario(h) {
   const nomes = { seg: 'Segunda', ter: 'Terça', qua: 'Quarta', qui: 'Quinta', sex: 'Sexta', sab: 'Sábado', dom: 'Domingo' };
   const linhas = ['seg', 'ter', 'qua', 'qui', 'sex', 'sab', 'dom']
     .filter((d) => (h.dias[d] || []).length)

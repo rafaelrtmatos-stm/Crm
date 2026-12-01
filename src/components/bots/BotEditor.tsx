@@ -15,6 +15,7 @@ import { Bot, Passo, TipoPasso, Gatilho, INFO_PASSO, saidasDoPasso, novoPasso, s
 import { Toggle, inputCls, labelCls } from '../robozinho/ui';
 import { useGravadorAudio, formatarDuracao } from '../../lib/gravadorAudio';
 import { carregarMensagensRapidas, QuickReply } from '../../lib/quickRepliesStorage';
+import { CampoComVariaveis } from './CampoComVariaveis';
 import { organizarPassos, jsonDoBot, baixarJson, JanelaJson, PreviaBot, ListaDoBot, PreviaMidia } from './BotFerramentas';
 
 const TIPOS_MENU: TipoPasso[] = ['mensagem', 'reacao', 'pausa', 'condicao_ia', 'condicao', 'validacao', 'acao', 'iniciar_bot', 'fim'];
@@ -167,8 +168,7 @@ const Formulario = ({ passo, onChange, bots, etapas }: { passo: Passo; onChange:
           <SeletorMensagemRapida valor={d.rapida} onChange={rapida => set({ rapida })} />
           <div>
             <label className={labelCls}>{d.rapida ? 'Texto extra (opcional, vai depois da mensagem rápida)' : 'Texto'}</label>
-            <textarea value={d.texto || ''} onChange={e => set({ texto: e.target.value })} rows={6} className={cn(inputCls, 'resize-y')} placeholder="Olá, {nome}! {saudacao}." />
-            <p className="text-[10px] text-white/40 mt-1">Variáveis: {'{nome}'} {'{saudacao}'}</p>
+            <CampoComVariaveis value={d.texto || ''} onChange={v => set({ texto: v })} rows={6} className={cn(inputCls, 'resize-y')} placeholder="Olá, {nome}! {saudacao}. Digite { para ver as variáveis." />
           </div>
           <div>
             <label className={labelCls}>Anexo (imagem, áudio, vídeo ou arquivo)</label>
@@ -556,6 +556,8 @@ const EditorInterno = ({ bot, bots, onVoltar }: { bot: Bot; bots: Bot[]; onVolta
           <span className="text-[10px] font-black uppercase tracking-widest text-white/50">{ativo ? 'Ativo' : 'Desligado'}</span>
           <Toggle ligado={ativo} onChange={v => mudar(() => setAtivo(v))} />
           <Button variant="secondary" icon={Plus} onClick={() => setMenu({ x: window.innerWidth / 2, y: window.innerHeight / 2 })}>Passo</Button>
+          {/* Cancelar: sai sem salvar nada, sem perguntar (o que não foi salvo é descartado). */}
+          <button type="button" onClick={() => onVoltar(false)} className="h-9 px-3 rounded-xl text-xs font-bold text-white/60 hover:text-white hover:bg-white/5 border border-white/10" title="Sair sem salvar">Cancelar</button>
           <Button icon={Save} onClick={salvar} disabled={salvando}>{salvando ? 'Salvando...' : 'Salvar'}</Button>
         </div>
       </div>
