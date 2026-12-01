@@ -159,12 +159,15 @@ export async function excluirBot(id: string): Promise<void> {
 }
 
 export async function enviarMidiaBot(arquivo: File): Promise<Midia> {
-  const ext = (arquivo.name.split('.').pop() || 'bin').toLowerCase();
+  let ext = (arquivo.name.split('.').pop() || 'bin').toLowerCase();
+  let contentType = arquivo.type || 'application/octet-stream';
+  // .jfif/.jpe/.pjpeg são JPEG: guarda como .jpg/image/jpeg, que é o que o WhatsApp do cliente entende.
+  if (['jfif', 'jpe', 'pjpeg'].includes(ext) || contentType === 'image/pjpeg') { ext = 'jpg'; contentType = 'image/jpeg'; }
   const caminho = `bots/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
-  const { error } = await supabase.storage.from('whatsapp-media').upload(caminho, arquivo, { contentType: arquivo.type || 'application/octet-stream', upsert: false });
+  const { error } = await supabase.storage.from('whatsapp-media').upload(caminho, arquivo, { contentType, upsert: false });
   if (error) throw error;
   const { data } = supabase.storage.from('whatsapp-media').getPublicUrl(caminho);
-  const tipo: Midia['tipo'] = arquivo.type.startsWith('image/') ? 'imagem' : arquivo.type.startsWith('audio/') ? 'audio' : arquivo.type.startsWith('video/') ? 'video' : 'arquivo';
+  const tipo: Midia['tipo'] = contentType.startsWith('image/') ? 'imagem' : arquivo.type.startsWith('audio/') ? 'audio' : arquivo.type.startsWith('video/') ? 'video' : 'arquivo';
   return { tipo, url: data.publicUrl, nome: arquivo.name };
 }
 

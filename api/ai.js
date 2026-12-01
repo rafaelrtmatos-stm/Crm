@@ -359,7 +359,7 @@ export default async function handler(req, res) {
     if (!(await exigir(req, res))) return;
     try {
       const { iniciarBotManual } = await import('./_lib/bots.js');
-      await iniciarBotManual({ phone: req.body?.phone, botId: req.body?.botId, nome: req.body?.nome });
+      await iniciarBotManual({ phone: req.body?.phone, botId: req.body?.botId, nome: req.body?.nome, atendenteId: req.headers['x-user-id'] || null });
       res.status(200).json({ ok: true });
     } catch (err) {
       res.status(err?.status || 500).json({ error: err?.status ? err.message : 'Não foi possível iniciar o bot.' });

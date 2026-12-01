@@ -9,9 +9,10 @@ const GROQ_CHAT_URL = 'https://api.groq.com/openai/v1/chat/completions';
 
 export const MODELOS_GROQ = [...new Set([
   process.env.GROQ_MODEL,
-  'llama-3.3-70b-versatile',
+  // llama-3.3-70b-versatile passou a responder 404 (model_not_found) nesta conta: fica por último.
   'openai/gpt-oss-120b',
   'openai/gpt-oss-20b',
+  'llama-3.3-70b-versatile',
 ].filter(Boolean))];
 
 export function chaveGroqTexto() {

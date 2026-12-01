@@ -13,6 +13,7 @@
 import { SUPABASE_URL, COMPANY_ID, supabaseHeaders, EVOLUTION_API_URL, EVOLUTION_API_KEY, INSTANCE_NAME } from './whatsapp-config.js';
 import { gerarTextoGroq } from './groq-chat.js';
 import { lerEstado, gravarEstado, agoraLocal } from './agente.js';
+import { carregarContexto, preencherVariaveis } from './variaveis.js';
 
 const MAX_PASSOS_POR_RODADA = 40;      // proteção contra laço infinito no desenho
 const PAUSA_EM_LINHA_MAX_S = 10;       // pausas curtas rodam na hora; maiores ficam pro cron
@@ -71,9 +72,58 @@ async function evolution(rota, corpo) {
 }
 const MIME = { imagem: 'image', video: 'video', arquivo: 'document' };
 
-async function enviarMensagem(phone, dados, vars, estadoAgente) {
+// O WhatsApp só mostra a foto se o tipo vier certo. Arquivos .jfif/.jpe (JPEG com outro nome) iam como
+// tipo desconhecido: aparecia no CRM, mas o celular do cliente não exibia. Aqui o tipo e o nome são
+// normalizados pela extensão (jfif → image/jpeg + .jpg).
+const MIME_POR_EXT = {
+  jpg: 'image/jpeg', jpeg: 'image/jpeg', jfif: 'image/jpeg', jpe: 'image/jpeg', pjpeg: 'image/jpeg',
+  png: 'image/png', webp: 'image/webp', gif: 'image/gif',
+  mp4: 'video/mp4', '3gp': 'video/3gpp', mov: 'video/quicktime',
+  pdf: 'application/pdf', doc: 'application/msword', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xls: 'application/vnd.ms-excel', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', zip: 'application/zip',
+};
+export function tipoDoArquivo(midia) {
+  const ext = String(midia?.url || '').split('?')[0].split('.').pop().toLowerCase();
+  let mimetype = MIME_POR_EXT[ext];
+  if (!mimetype) mimetype = midia?.tipo === 'imagem' ? 'image/jpeg' : midia?.tipo === 'video' ? 'video/mp4' : 'application/octet-stream';
+  const extFinal = mimetype === 'image/jpeg' ? 'jpg' : ext || 'bin';
+  const base = String(midia?.nome || 'arquivo').replace(/\.[^.]+$/, '') || 'arquivo';
+  return { mimetype, fileName: `${base}.${extFinal}` };
+}
+
+// Mensagens rápidas (Integrações → Mensagens rápidas): o passo guarda só o ID e, na hora de enviar,
+// usa o texto e a imagem ATUAIS dela — sem copiar arquivo. Mudou a mensagem rápida, o bot já usa a nova.
+async function lerMensagensRapidas() {
+  try {
+    const cfg = await rest(`configuracoes?company_id=eq.${COMPANY_ID}&select=quick_replies&limit=1`);
+    const a = cfg?.[0]?.quick_replies;
+    if (Array.isArray(a) && a.length) return a;
+  } catch { /* tenta a outra fonte */ }
+  try {
+    const rc = await rest(`robozinho_config?company_id=eq.${COMPANY_ID}&select=whatsapp_qr_integration&limit=1`);
+    const b = rc?.[0]?.whatsapp_qr_integration?.quick_replies;
+    if (Array.isArray(b)) return b;
+  } catch { /* sem mensagens rápidas */ }
+  return [];
+}
+async function aplicarMensagemRapida(dados) {
+  if (!dados?.rapida?.id) return dados;
+  const qr = (await lerMensagensRapidas()).find((q) => q.id === dados.rapida.id);
+  if (!qr) { console.warn(`[bots] mensagem rápida ${dados.rapida.id} não existe mais — passo enviado sem ela.`); return dados; }
+  const extra = String(dados.texto || '').trim();
+  return {
+    ...dados,
+    texto: [qr.text || '', extra].filter(Boolean).join('\n\n'),
+    midia: dados.midia?.url ? dados.midia : (qr.imageUrl ? { tipo: 'imagem', url: qr.imageUrl, nome: `${qr.title || 'imagem'}.jpg` } : null),
+  };
+}
+
+async function enviarMensagem(phone, dadosPasso, vars, estadoAgente) {
+  const dados = await aplicarMensagemRapida(dadosPasso);
   const numero = `${phone}@s.whatsapp.net`;
-  const texto = preencher(dados.texto || '', vars);
+  // Variáveis {nome}, {data}, {valor}... (api/_lib/variaveis.js). Só busca dados do lead se o texto usar alguma.
+  const ctx = String(dados.texto || '').includes('{') ? await carregarContexto(phone, vars).catch(() => ({})) : {};
+  const texto = preencherVariaveis(dados.texto || '', vars, ctx);
   // Marca como texto do robô ANTES de enviar (o eco no webhook não pode parecer atendente pro Agente de IA).
   if (texto) {
     const recentes = [...(estadoAgente?.campos?.textosIa || []), { t: texto.trim().slice(0, 500), em: new Date().toISOString() }].slice(-8);
@@ -90,7 +140,8 @@ async function enviarMensagem(phone, dados, vars, estadoAgente) {
       await evolution('sendWhatsAppAudio', { number: numero, audio: dados.midia.url, encoding: true, ...delay });
       if (texto) await evolution('sendText', { number: numero, text: texto });
     } else {
-      await evolution('sendMedia', { number: numero, mediatype: MIME[dados.midia.tipo] || 'document', caption: texto, media: dados.midia.url, fileName: dados.midia.nome || 'arquivo', ...delay });
+      const { mimetype, fileName } = tipoDoArquivo(dados.midia);
+      await evolution('sendMedia', { number: numero, mediatype: MIME[dados.midia.tipo] || 'document', mimetype, caption: texto, media: dados.midia.url, fileName, ...delay });
     }
   } else if (texto) {
     await evolution('sendText', { number: numero, text: texto, ...delay });
@@ -98,12 +149,7 @@ async function enviarMensagem(phone, dados, vars, estadoAgente) {
   return estadoAgente;
 }
 
-function preencher(texto, vars) {
-  const { hora } = agoraLocal();
-  const saudacao = hora < 5 ? 'Boa noite' : hora < 12 ? 'Bom dia' : hora < 18 ? 'Boa tarde' : 'Boa noite';
-  const nome = String(vars?.nome || '').split(' ')[0] || '';
-  return String(texto).replace(/\{saudacao\}/g, saudacao).replace(/\{nome\}/g, nome).replace(/,\s*!/g, '!');
-}
+
 
 // ---------- passos ----------
 function dentroDaFaixa(f, l) {
@@ -390,10 +436,10 @@ export async function retomarBotsVencidos() {
   }
 }
 
-export async function iniciarBotManual({ phone, botId, nome }) {
+export async function iniciarBotManual({ phone, botId, nome, atendenteId }) {
   const bot = await lerBot(botId);
   if (!bot) throw Object.assign(new Error('Bot não encontrado.'), { status: 404 });
   if (bot.ativo !== true) throw Object.assign(new Error('Esse bot está desligado.'), { status: 409 });
   if (!bot.inicio) throw Object.assign(new Error('Esse bot não tem passo inicial.'), { status: 409 });
-  await iniciar(String(phone).replace(/\D/g, ''), bot, { nome: nome || '', ultimaMensagem: '' });
+  await iniciar(String(phone).replace(/\D/g, ''), bot, { nome: nome || '', ultimaMensagem: '', atendenteId: atendenteId || null });
 }
