@@ -16,7 +16,8 @@ import { Toggle, inputCls, labelCls } from '../robozinho/ui';
 import { useGravadorAudio, formatarDuracao } from '../../lib/gravadorAudio';
 import { carregarMensagensRapidas, QuickReply } from '../../lib/quickRepliesStorage';
 import { CampoComVariaveis } from './CampoComVariaveis';
-import { organizarPassos, jsonDoBot, baixarJson, JanelaJson, PreviaBot, ListaDoBot, PreviaMidia } from './BotFerramentas';
+import { organizarPassos, jsonDoBot, baixarJson, JanelaJson, PreviaBot, ListaDoBot, PreviaMidia, ordemDoFluxo, alturaEstimada } from './BotFerramentas';
+import { FioBot, CORES_FIO, IconePasso, GRUPOS_MENU, type DadosFio } from './FioBot';
 
 const TIPOS_MENU: TipoPasso[] = ['mensagem', 'reacao', 'pausa', 'condicao_ia', 'condicao', 'validacao', 'acao', 'iniciar_bot', 'fim'];
 const INICIO_ID = '__inicio__';
@@ -50,16 +51,47 @@ const BotaoMais = ({ no, saida, cor }: { no: string; saida: string; cor: string 
   );
 };
 
+// "Ir para o passo nº": liga a saída a um card que já existe, pelo número que aparece no card.
+const IrParaPasso = ({ numeroPorId, origem, onIr }: { numeroPorId: Map<string, number>; origem: { no: string; saida: string }; onIr: (id: string) => void }) => {
+  const [valor, setValor] = useState('');
+  const [erro, setErro] = useState('');
+  const ir = () => {
+    const n = Number(valor);
+    const id = [...numeroPorId.entries()].find(([, num]) => num === n)?.[0];
+    if (!n || !id) { setErro(`Não existe o passo ${valor || '?'}.`); return; }
+    if (id === origem.no) { setErro('Esse é o próprio passo.'); return; }
+    onIr(id);
+  };
+  return (
+    <div className="border-t border-white/10 mt-1.5 pt-2 px-2 pb-1">
+      <p className="text-[10px] uppercase tracking-wider text-white/30 pb-1">Ligar a um passo que já existe</p>
+      <div className="flex items-center gap-1.5">
+        <span className="text-xs text-white/70 shrink-0">Ir para o passo</span>
+        <input value={valor} onChange={e => { setValor(e.target.value.replace(/\D/g, '')); setErro(''); }} onKeyDown={e => { if (e.key === 'Enter') ir(); }}
+          inputMode="numeric" placeholder="nº" className="w-14 h-7 rounded-lg bg-white/5 border border-white/15 text-center text-xs text-white outline-none focus:border-white/40" />
+        <button onClick={ir} className="h-7 px-2 rounded-lg bg-white/10 text-xs text-white font-bold">Ir</button>
+      </div>
+      {erro && <p className="text-[10px] text-amber-300 pt-1">{erro}</p>}
+    </div>
+  );
+};
+
 const NoPasso = ({ data, selected }: NodeProps) => {
   const p = (data as any).passo as Passo;
+  const numero = (data as any).numero as number | undefined;
+  const coresSaida = ((data as any).coresSaida || {}) as Record<string, string>;
   const info = INFO_PASSO[p.tipo];
   const saidas = saidasDoPasso(p);
   const invalido = (p.tipo === 'mensagem' && !p.dados.texto && !p.dados.midia && !p.dados.rapida) || !!p.dados.midiaPendente;
   return (
     <div className={cn('rounded-xl bg-slate-900 border w-[260px] shadow-lg break-words', selected ? 'border-white' : 'border-white/15')}>
-      <Handle type="target" position={Position.Left} style={{ background: info.cor, width: 14, height: 14 }} />
+      <Handle type="target" id="entrada" position={Position.Left} style={{ background: info.cor, width: 14, height: 14 }} />
       <div className="px-3 py-2 rounded-t-xl text-[11px] font-black uppercase tracking-wider flex items-center justify-between gap-2" style={{ background: `${info.cor}26`, color: info.cor }}>
-        <span>{info.nome}</span>
+        <span className="flex items-center gap-2 min-w-0">
+          {numero != null && <span className="min-w-[22px] h-[22px] px-1 rounded-md bg-black/40 text-white text-[11px] flex items-center justify-center tabular-nums">{numero}</span>}
+          <IconePasso tipo={p.tipo} cor={info.cor} tamanho={20} />
+          <span className="truncate">{info.nome}</span>
+        </span>
         {invalido && <AlertTriangle size={12} className="text-amber-400" />}
       </div>
       {p.tipo === 'mensagem' && p.dados.midia?.url && <PreviaMidia midia={p.dados.midia} compacta />}
@@ -67,7 +99,7 @@ const NoPasso = ({ data, selected }: NodeProps) => {
       {saidas.map((s) => (
         <div key={s.chave} className="relative px-3 py-1 border-t border-white/5 text-[10px] text-white/50 text-right pr-5">
           {s.rotulo || 'Próximo'}
-          <Handle type="source" id={s.chave} position={Position.Right} style={{ background: info.cor, width: 14, height: 14 }} />
+          <Handle type="source" id={s.chave} position={Position.Right} style={{ background: coresSaida[s.chave] || info.cor, width: 14, height: 14 }} />
           {!p.saidas?.[s.chave] && <BotaoMais no={p.id} saida={s.chave} cor={info.cor} />}
         </div>
       ))}
@@ -84,6 +116,7 @@ const NoInicio = ({ data }: NodeProps) => (
 );
 
 const tiposNo = { passo: NoPasso, inicio: NoInicio };
+const tiposFio = { fio: FioBot };
 
 // Escolher uma Mensagem rápida (Integrações → Mensagens rápidas). O bot usa o texto e a imagem dela na
 // hora de enviar — o arquivo não é copiado, e se a mensagem rápida mudar, o bot já manda a nova.
@@ -437,24 +470,80 @@ const EditorInterno = ({ bot, bots, onVoltar }: { bot: Bot; bots: Bot[]; onVolta
 
   const mudar = (f: () => void) => { f(); setAlterado(true); };
 
+  // Números curtos e automáticos, pela ordem do fluxo (1 = primeiro passo). Mudam quando o fluxo muda;
+  // as ligações são pelo card (id), então "ir para o passo 5" acompanha o card mesmo se ele virar o 6.
+  const numeroPorId = useMemo(() => new Map(ordemDoFluxo(passos, inicio).map((o, i) => [o.passo.id, i + 1])), [passos, inicio]);
+
+  // Fio clicado: 1º clique leva ao destino, 2º clique volta para a origem.
+  const [focoFio, setFocoFio] = useState<{ id: string; em: 'destino' | 'origem' } | null>(null);
+
+  // Cor de cada fio (por saída) — paleta de cores bem diferentes.
+  const coresFio = useMemo(() => {
+    // Cor de cada saída pela ordem dos cards (ordem em que foram criados) e das saídas dentro do card.
+    // Card novo entra no fim, então as cores dos fios que já existem não mudam.
+    const mapa = new Map<string, string>();
+    if (inicio) mapa.set(`${INICIO_ID}:proximo`, '#34d399');
+    let n = 0;
+    passos.forEach(p => saidasDoPasso(p).forEach(sd => mapa.set(`${p.id}:${sd.chave}`, CORES_FIO[n++ % CORES_FIO.length])));
+    return mapa;
+  }, [passos, inicio]);
+
   const nos: Node[] = useMemo(() => {
     const xMin = passos.length ? Math.min(...passos.map(p => p.x)) : 0;
     const yInicio = passos.find(p => p.id === inicio)?.y ?? 0;
     return [
       { id: INICIO_ID, type: 'inicio', position: { x: xMin - 220, y: yInicio }, data: { ligado: !!inicio }, deletable: false },
-      ...passos.map(p => ({ id: p.id, type: 'passo', position: { x: p.x, y: p.y }, data: { passo: p }, selected: p.id === selecionado })),
+      ...passos.map(p => ({
+        id: p.id, type: 'passo', position: { x: p.x, y: p.y }, selected: p.id === selecionado,
+        data: { passo: p, numero: numeroPorId.get(p.id), coresSaida: Object.fromEntries(saidasDoPasso(p).map(sd => [sd.chave, coresFio.get(`${p.id}:${sd.chave}`) || INFO_PASSO[p.tipo].cor])) },
+      })),
     ];
-  }, [passos, inicio, selecionado]);
+  }, [passos, inicio, selecionado, numeroPorId, coresFio]);
 
   const setas: Edge[] = useMemo(() => {
     const lista: Edge[] = [];
-    const seta = (cor: string) => ({ style: { stroke: cor, strokeWidth: 2 }, markerEnd: { type: MarkerType.ArrowClosed, color: cor, width: 16, height: 16 } });
-    if (inicio) lista.push({ id: `${INICIO_ID}-${inicio}`, source: INICIO_ID, sourceHandle: 'proximo', target: inicio, ...seta('#34d399') });
+    // Área ocupada pelos cards: os fios de volta passam por fora dela.
+    const xMin = passos.length ? Math.min(...passos.map(p => p.x)) : 0;
+    const limites = passos.length ? {
+      minX: Math.min(xMin - 220, ...passos.map(p => p.x)),
+      maxX: Math.max(...passos.map(p => p.x + 260)),
+      minY: Math.min(...passos.map(p => p.y)),
+      maxY: Math.max(...passos.map(p => p.y + alturaEstimada(p))),
+    } : undefined;
+    const porId = new Map<string, Passo>(passos.map(p => [p.id, p]));
+    let faixa = 0;
+    const fio = (id: string, source: string, sourceHandle: string, target: string, cor: string, fora: boolean): Edge => {
+      const destaque = focoFio?.id === id;
+      const dados: DadosFio = { cor, fora, limites, faixa: fora ? faixa++ : 0, destaque, apagado: !!focoFio && !destaque };
+      return {
+        id, source, sourceHandle, target, targetHandle: 'entrada', type: 'fio', data: dados as any,
+        reconnectable: source === INICIO_ID ? false : 'target',
+        markerEnd: { type: MarkerType.ArrowClosed, color: cor, width: 16, height: 16 },
+      };
+    };
+    if (inicio) lista.push(fio(`${INICIO_ID}-${inicio}`, INICIO_ID, 'proximo', inicio, '#34d399', false));
     passos.forEach(p => (Object.entries(p.saidas || {}) as [string, string | null][]).forEach(([k, alvo]) => {
-      if (alvo && saidasDoPasso(p).some(s => s.chave === k)) lista.push({ id: `${p.id}-${k}-${alvo}`, source: p.id, sourceHandle: k, target: alvo, ...seta(INFO_PASSO[p.tipo].cor) });
+      if (!alvo || !saidasDoPasso(p).some(sd => sd.chave === k)) return;
+      const destino = porId.get(alvo);
+      // Volta (destino à esquerda ou na mesma coluna): contorna por fora.
+      const fora = !!destino && destino.x < p.x + 140;
+      lista.push(fio(`${p.id}-${k}-${alvo}`, p.id, k, alvo, coresFio.get(`${p.id}:${k}`) || INFO_PASSO[p.tipo].cor, fora));
     }));
     return lista;
-  }, [passos, inicio]);
+  }, [passos, inicio, coresFio, focoFio]);
+
+  // Clique no fio: vai ao card de destino; clicando de novo no mesmo fio, volta para a origem.
+  const aoClicarFio = (_: any, e: Edge) => {
+    const irPara = (id: string) => fitView({ nodes: [{ id }], maxZoom: 1, padding: 0.8, duration: 450 });
+    if (focoFio?.id === e.id && focoFio.em === 'destino') { setFocoFio({ id: e.id, em: 'origem' }); irPara(e.source); }
+    else { setFocoFio({ id: e.id, em: 'destino' }); irPara(e.target); }
+  };
+
+  // Arrastar a ponta de um fio para outro card troca o destino.
+  const aoReligar = (antigo: Edge, nova: Connection) => {
+    if (!nova.target || nova.target === antigo.source || nova.target === INICIO_ID) return;
+    ligar({ no: antigo.source, saida: antigo.sourceHandle || 'proximo' }, nova.target);
+  };
 
   const ligar = (origem: { no: string; saida: string }, alvo: string | null) => {
     if (origem.no === INICIO_ID) setInicio(alvo);
@@ -488,7 +577,7 @@ const EditorInterno = ({ bot, bots, onVoltar }: { bot: Bot; bots: Bot[]; onVolta
     const ultimo = passos[passos.length - 1];
     const iSaida = doPasso ? Math.max(0, saidasDoPasso(doPasso).findIndex(x => x.chave === menu.origem!.saida)) : 0;
     const pos = menu.origem?.no === INICIO_ID ? { x: (passos[0]?.x ?? 300), y: passos[0]?.y ?? 0 }
-      : (menu as any).aoLado && doPasso ? { x: doPasso.x + 340, y: doPasso.y + iSaida * 140 }
+      : (menu as any).aoLado && doPasso ? { x: doPasso.x + 330, y: doPasso.y + iSaida * 60 }
       : visao === 'lista' ? { x: (ultimo?.x ?? 0) + 320, y: ultimo?.y ?? 0 }
       : screenToFlowPosition({ x: menu.x, y: menu.y });
     const novo = novoPasso(tipo, Math.round(pos.x), Math.round(pos.y));
@@ -604,6 +693,10 @@ const EditorInterno = ({ bot, bots, onVoltar }: { bot: Bot; bots: Bot[]; onVolta
             nodes={nos}
             edges={setas}
             nodeTypes={tiposNo}
+            edgeTypes={tiposFio}
+            edgesReconnectable
+            onReconnect={aoReligar}
+            onEdgeClick={aoClicarFio}
             onNodesChange={onNodesChange}
             onNodeDragStop={() => setAlterado(true)}
             onConnect={onConnect}
@@ -615,7 +708,7 @@ const EditorInterno = ({ bot, bots, onVoltar }: { bot: Bot; bots: Bot[]; onVolta
             }}
             onEdgesDelete={onEdgesDelete}
             onNodeClick={(_, n) => setSelecionado(n.id === INICIO_ID ? null : n.id)}
-            onPaneClick={() => setSelecionado(null)}
+            onPaneClick={() => { setSelecionado(null); setFocoFio(null); }}
             deleteKeyCode={['Delete', 'Backspace']}
             fitView
             minZoom={0.2}
@@ -642,16 +735,38 @@ const EditorInterno = ({ bot, bots, onVoltar }: { bot: Bot; bots: Bot[]; onVolta
           </MaisContexto.Provider>
           )}
 
-          {menu && (
-            <div className="fixed z-[60] w-56 rounded-xl bg-slate-900 border border-white/15 shadow-2xl p-1.5" style={{ left: Math.max(8, Math.min(menu.x, window.innerWidth - 240)), top: Math.max(8, Math.min(menu.y, window.innerHeight - 380)) }} onClick={e => e.stopPropagation()}>
-              <p className="text-[11px] text-white/50 px-2 py-1">Adicionar próximo passo</p>
-              {TIPOS_MENU.map(t => (
-                <button key={t} onClick={() => adicionar(t)} className="w-full text-left px-2 py-1.5 rounded-lg hover:bg-white/5 text-xs text-white flex items-center gap-2">
-                  <span className="w-2.5 h-2.5 rounded-full" style={{ background: INFO_PASSO[t].cor }} />{INFO_PASSO[t].nome}
-                </button>
-              ))}
-            </div>
-          )}
+          {menu && (() => {
+            const largura = 256;
+            const esquerda = Math.max(8, Math.min(menu.x + 44, window.innerWidth - largura - 8));
+            const topo = Math.max(8, Math.min(menu.y - 20, window.innerHeight - 470));
+            const corFio = menu.origem ? (coresFio.get(`${menu.origem.no}:${menu.origem.saida}`) || '#94a3b8') : null;
+            return (
+              <>
+                {/* "fio" tracejado saindo do ⊕ até o menu */}
+                {menu.origem && esquerda > menu.x && (
+                  <div className="fixed z-[59] pointer-events-none" style={{ left: menu.x - 4, top: menu.y + 8, width: esquerda - menu.x + 4, borderTop: `2px dashed ${corFio}` }} />
+                )}
+                <div className="fixed z-[60] rounded-xl bg-slate-900 border border-white/15 shadow-2xl p-1.5 max-h-[80dvh] overflow-y-auto" style={{ left: esquerda, top: topo, width: largura }} onClick={e => e.stopPropagation()}>
+                  <p className="text-[11px] text-white/50 px-2 py-1">Adicionar próximo passo</p>
+                  {GRUPOS_MENU.map(g => (
+                    <div key={g.titulo}>
+                      <p className="text-[10px] uppercase tracking-wider text-white/30 px-2 pt-2 pb-0.5">{g.titulo}</p>
+                      {g.tipos.map(({ tipo, dica }) => (
+                        <button key={tipo} onClick={() => adicionar(tipo)} className="w-full text-left px-2 py-1.5 rounded-lg hover:bg-white/5 flex items-center gap-2.5">
+                          <IconePasso tipo={tipo} cor={INFO_PASSO[tipo].cor} />
+                          <span className="min-w-0">
+                            <span className="block text-xs text-white">{INFO_PASSO[tipo].nome}</span>
+                            <span className="block text-[10px] text-white/40 truncate">{dica}</span>
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  ))}
+                  {menu.origem && passos.length > 0 && <IrParaPasso numeroPorId={numeroPorId} origem={menu.origem} onIr={id => { ligar(menu.origem!, id); setMenu(null); }} />}
+                </div>
+              </>
+            );
+          })()}
         </div>
 
         {passoSel && (
@@ -677,7 +792,7 @@ const EditorInterno = ({ bot, bots, onVoltar }: { bot: Bot; bots: Bot[]; onVolta
                     <div key={sd.chave} className="flex items-center gap-2 text-xs">
                       <span className="text-white/50 truncate flex-1">{sd.rotulo || 'Próximo'}</span>
                       {alvo ? (
-                        <button onClick={() => setSelecionado(alvo.id)} className="px-2 py-1 rounded-lg bg-white/5 border border-white/10 text-white/80 truncate max-w-[60%]">→ {INFO_PASSO[alvo.tipo].nome}</button>
+                        <button onClick={() => { setSelecionado(alvo.id); fitView({ nodes: [{ id: alvo.id }], maxZoom: 1, padding: 0.8, duration: 400 }); }} className="px-2 py-1 rounded-lg bg-white/5 border border-white/10 text-white/80 truncate max-w-[60%]">→ {numeroPorId.get(alvo.id)} · {INFO_PASSO[alvo.tipo].nome}</button>
                       ) : (
                         <button onClick={() => adicionarProximo(sd.chave)} className="px-2 py-1 rounded-lg border border-dashed border-white/20 text-primary-300 flex items-center gap-1"><Plus size={12} /> Adicionar</button>
                       )}
