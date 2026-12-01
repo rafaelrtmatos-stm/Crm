@@ -194,7 +194,8 @@ async function linkPagamentoAberto(phone) {
   return linhas?.[0]?.token ? `${URL_PUBLICA}/pagar/${linhas[0].token}` : null;
 }
 
-function montarPrompt({ agente, qr, extra, conversa, mensagem, nome, produtos, dadosCliente, compras, horario }) {
+function montarPrompt({ agente, qr, extra, conversa, mensagem, nome, produtos, dadosCliente, compras, horario, aberto }) {
+  const abertoAgora = typeof aberto === 'boolean' ? aberto : (horario ? estaAberto(horario, new Date()) : true);
   const { acoes } = agente;
   const blocos = (Array.isArray(qr.memory_blocks) ? qr.memory_blocks : []).slice(0, 20).map((b) => `- [${b.title}]: ${b.content}`).join('\n');
   const capacidades = [];
@@ -211,7 +212,7 @@ function montarPrompt({ agente, qr, extra, conversa, mensagem, nome, produtos, d
 Responda como uma pessoa da equipe: curto (1 a 3 frases), natural, em português do Brasil, uma pergunta por vez. Não diga que é robô a menos que perguntem.
 
 🕒 HORÁRIO DE ATENDIMENTO (fuso de Santarém):
-${horario ? `${textoHorario(horario)}\nAgora: ${estaAberto(horario, new Date()) ? 'ABERTO' : `FECHADO (voltamos ${quandoVolta(horario, new Date())}). Pode atender e adiantar o que der; se precisar da equipe, diga com naturalidade que ela responde quando abrir.`}` : '(não informado)'}
+${horario ? `${textoHorario(horario)}\nAgora: ${abertoAgora ? 'ABERTO' : `FECHADO (voltamos ${quandoVolta(horario, new Date())}). Pode atender e adiantar o que der; se precisar da equipe, diga com naturalidade que ela responde quando abrir.`}` : '(não informado)'}
 
 🏢 INFORMAÇÕES DA EMPRESA:
 ${qr.company_info || 'Rafa Arts — Comunicação Visual, Gráfica e Personalizados.'}
@@ -390,4 +391,30 @@ export async function enviarAcompanhamentos() {
   } catch (err) {
     console.error('[agente] erro no acompanhamento:', err?.message || err);
   }
+}
+
+// ---------- simulador (Integrações → Robozinho Rafa → Testar Robozinho) ----------
+// Mesmas instruções, conhecimento e produtos do Agente no WhatsApp, mas NADA é enviado nem gravado.
+// `conversa` = mensagens anteriores [{ de: 'cliente' | 'atendente', texto }]; `mensagem` = a nova do cliente.
+export async function simularAgente({ conversa = [], mensagem, nome = '', fechado = false }) {
+  const { qr } = await carregarConfigRobozinho();
+  const agente = lerAgente(qr);
+  const [extra, produtos] = await Promise.all([carregarConhecimentoExtra(), produtosTexto(agente.acoes.pedidosEstoque.ativo)]);
+  const historicoTexto = (Array.isArray(conversa) ? conversa : []).slice(-12).filter((m) => m?.texto)
+    .map((m) => `${m.de === 'cliente' ? 'Cliente' : 'Rafa Arts'}: ${String(m.texto).slice(0, 600)}`).join('\n');
+  let saida = null;
+  const resultado = await gerarTextoGroq({
+    prompt: montarPrompt({ agente, qr, extra, conversa: historicoTexto, mensagem: String(mensagem || '').slice(0, 1500), nome, produtos, dadosCliente: {}, compras: '', horario: agente.respostaAutomatica.horario, aberto: fechado ? false : undefined }),
+    temperature: 0.4, maxTokens: 600, json: true, timeoutMs: 20000, tag: 'agente-simulador',
+    validar: (t) => { try { saida = JSON.parse(t.replace(/```json|```/gi, '').trim()); return typeof saida === 'object' && saida !== null; } catch { return false; } },
+  });
+  if (!resultado || !saida) throw Object.assign(new Error('A IA não respondeu agora (limite da Groq ou fora do ar). Tente de novo em alguns segundos.'), { status: 503 });
+  return {
+    resposta: String(saida.resposta || '').trim().slice(0, 1500),
+    encaminharHumano: !!saida.encaminhar_humano,
+    dadosCliente: saida.dados_cliente && typeof saida.dados_cliente === 'object' ? saida.dados_cliente : {},
+    agendamento: saida.agendamento && typeof saida.agendamento === 'object' ? saida.agendamento : null,
+    linkPagamento: !!saida.enviar_link_pagamento,
+    modelo: resultado?.modelo || null,
+  };
 }

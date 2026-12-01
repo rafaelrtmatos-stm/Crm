@@ -29,6 +29,7 @@
 //   Reserva (com trava) as mensagens de crm_scheduled_messages já vencidas e envia cada uma via /api/whatsapp-send.
 //   resposta: { ok, enviadas, falhas, devolvidas }
 //
+// POST /api/ai?rota=agente-simular   (CRM, x-user-id) — simulador do Agente de IA (não envia nada), _lib/agente.js
 // POST /api/ai?rota=regras-etapa   (CRM, x-user-id) — roda as regras das etapas na hora, _lib/regras-etapa.js
 // POST /api/ai?rota=conversa-fechar   (CRM, x-user-id) — "Fechar conversa" no chat, _lib/conversa.js
 // POST /api/ai?rota=conhecimento-arquivo   (CRM, x-user-id) — lê PDF/link pro conhecimento do Robozinho
@@ -368,6 +369,20 @@ export default async function handler(req, res) {
       res.status(200).json({ ok: true });
     } catch (err) {
       res.status(err?.status || 500).json({ error: err?.status ? err.message : 'Não foi possível iniciar o bot.' });
+    }
+    return;
+  }
+  if (rota === 'agente-simular') {
+    // Simulador do Agente de IA (x-user-id): { conversa, mensagem, nome, fechado } — não envia nada.
+    const { exigirUsuarioAutorizado: exigir } = await import('./_lib/auth.js');
+    if (!(await exigir(req, res))) return;
+    try {
+      const { simularAgente } = await import('./_lib/agente.js');
+      const r = await simularAgente({ conversa: req.body?.conversa, mensagem: req.body?.mensagem, nome: req.body?.nome, fechado: req.body?.fechado === true });
+      res.status(200).json(r);
+    } catch (err) {
+      console.error('[agente-simular]', err?.message || err);
+      res.status(err?.status || 500).json({ error: err?.status ? err.message : 'Não foi possível simular agora.' });
     }
     return;
   }
