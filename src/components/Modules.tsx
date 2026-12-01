@@ -45,7 +45,7 @@ import {
   Columns3,
   Square,
   Clock, 
-  MessageSquare, MessageSquareOff,
+  MessageSquare, MessageSquareOff, Workflow, Monitor,
   Plus, 
   Search, 
   Filter, 
@@ -8907,7 +8907,11 @@ export const ChatPanel = ({
                     const senderLabel = (() => {
                       if (!isOutgoing) return m.senderName || 'Cliente';
                       const raw = (m.senderName || '').trim();
-                      if (!raw || raw.toLowerCase() === 'sistema' || raw.toLowerCase().includes('celular') || raw.toLowerCase().includes('whatsapp')) {
+                      // Quem enviou: Bot · IA (Agente) · Sistema (agendada/pagamento) · Celular · CRM (atendente/adm)
+                      if (/^bot\b/i.test(raw)) return { text: raw.replace(/^bot\s*:?\s*/i, 'Bot ').trim(), type: 'bot' };
+                      if (/^agente de ia$/i.test(raw)) return { text: 'IA', type: 'ia' };
+                      if (raw.toLowerCase() === 'sistema') return { text: 'Sistema', type: 'sistema' };
+                      if (!raw || raw.toLowerCase().includes('celular') || raw.toLowerCase().includes('whatsapp')) {
                         return { text: 'Pelo celular', type: 'celular' };
                       }
                       if (/adm|admin/i.test(raw)) {
@@ -9260,8 +9264,16 @@ export const ChatPanel = ({
                                  (senderLabel as any).type === 'adm' && "bg-amber-500/15 text-amber-300 border-amber-500/30",
                                  (senderLabel as any).type === 'atendente' && "bg-blue-500/15 text-blue-300 border-blue-500/30",
                                  (senderLabel as any).type === 'celular' && "bg-emerald-500/15 text-emerald-300 border-emerald-500/30",
-                               )}>
-                                 {(senderLabel as any).type === 'celular' ? <Smartphone size={9} /> : (senderLabel as any).type === 'adm' ? <ShieldCheck size={9} /> : <UserCheck size={9} />}
+                                 (senderLabel as any).type === 'bot' && "bg-sky-500/15 text-sky-300 border-sky-500/30",
+                                 (senderLabel as any).type === 'ia' && "bg-fuchsia-500/15 text-fuchsia-300 border-fuchsia-500/30",
+                                 (senderLabel as any).type === 'sistema' && "bg-slate-500/15 text-slate-300 border-slate-500/30",
+                               )}
+                                 title={{ celular: 'Enviada pelo WhatsApp do celular', bot: 'Enviada por um bot', ia: 'Enviada pelo Agente de IA', sistema: 'Enviada automaticamente pelo sistema (agendada / pagamento)', adm: 'Enviada pelo CRM', atendente: 'Enviada pelo CRM' }[(senderLabel as any).type as string]}>
+                                 {(senderLabel as any).type === 'celular' ? <Smartphone size={9} />
+                                   : (senderLabel as any).type === 'bot' ? <Workflow size={9} />
+                                   : (senderLabel as any).type === 'ia' ? <Sparkles size={9} />
+                                   : (senderLabel as any).type === 'sistema' ? <Clock size={9} />
+                                   : <Monitor size={9} />}
                                  {(senderLabel as any).text}
                                </span>
                              ) : (
