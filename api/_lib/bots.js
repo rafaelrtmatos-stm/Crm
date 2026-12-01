@@ -71,6 +71,25 @@ async function evolution(rota, corpo) {
 }
 const MIME = { imagem: 'image', video: 'video', arquivo: 'document' };
 
+// O WhatsApp só mostra a foto se o tipo vier certo. Arquivos .jfif/.jpe (JPEG com outro nome) iam como
+// tipo desconhecido: aparecia no CRM, mas o celular do cliente não exibia. Aqui o tipo e o nome são
+// normalizados pela extensão (jfif → image/jpeg + .jpg).
+const MIME_POR_EXT = {
+  jpg: 'image/jpeg', jpeg: 'image/jpeg', jfif: 'image/jpeg', jpe: 'image/jpeg', pjpeg: 'image/jpeg',
+  png: 'image/png', webp: 'image/webp', gif: 'image/gif',
+  mp4: 'video/mp4', '3gp': 'video/3gpp', mov: 'video/quicktime',
+  pdf: 'application/pdf', doc: 'application/msword', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xls: 'application/vnd.ms-excel', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', zip: 'application/zip',
+};
+export function tipoDoArquivo(midia) {
+  const ext = String(midia?.url || '').split('?')[0].split('.').pop().toLowerCase();
+  let mimetype = MIME_POR_EXT[ext];
+  if (!mimetype) mimetype = midia?.tipo === 'imagem' ? 'image/jpeg' : midia?.tipo === 'video' ? 'video/mp4' : 'application/octet-stream';
+  const extFinal = mimetype === 'image/jpeg' ? 'jpg' : ext || 'bin';
+  const base = String(midia?.nome || 'arquivo').replace(/\.[^.]+$/, '') || 'arquivo';
+  return { mimetype, fileName: `${base}.${extFinal}` };
+}
+
 async function enviarMensagem(phone, dados, vars, estadoAgente) {
   const numero = `${phone}@s.whatsapp.net`;
   const texto = preencher(dados.texto || '', vars);
@@ -90,7 +109,8 @@ async function enviarMensagem(phone, dados, vars, estadoAgente) {
       await evolution('sendWhatsAppAudio', { number: numero, audio: dados.midia.url, encoding: true, ...delay });
       if (texto) await evolution('sendText', { number: numero, text: texto });
     } else {
-      await evolution('sendMedia', { number: numero, mediatype: MIME[dados.midia.tipo] || 'document', caption: texto, media: dados.midia.url, fileName: dados.midia.nome || 'arquivo', ...delay });
+      const { mimetype, fileName } = tipoDoArquivo(dados.midia);
+      await evolution('sendMedia', { number: numero, mediatype: MIME[dados.midia.tipo] || 'document', mimetype, caption: texto, media: dados.midia.url, fileName, ...delay });
     }
   } else if (texto) {
     await evolution('sendText', { number: numero, text: texto, ...delay });
