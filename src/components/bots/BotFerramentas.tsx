@@ -125,6 +125,7 @@ export const PreviaBot = ({ passos, inicio, nomeBot, onFechar }: { passos: Passo
       const d = p.dados || {};
       const s = p.saidas || {};
       if (p.tipo === 'mensagem') {
+        if (d.rapida) novas.push({ de: 'info', texto: `⚡ Mensagem rápida: ${d.rapida.titulo || ''}` });
         const t = String(d.texto || '').replace(/\{saudacao\}/g, saudacao()).replace(/\{nome\}/g, 'Cliente');
         if (d.midia?.url) novas.push({ de: 'bot', texto: '', midia: d.midia });
         if (t) novas.push({ de: 'bot', texto: t });
@@ -210,7 +211,7 @@ export const ListaDoBot = ({ passos, inicio, selecionado, onSelecionar, onAdicio
   const numero = new Map(ordem.map((o, i) => [o.passo.id, i + 1]));
   const resumoCurto = (p: Passo) => {
     const d = p.dados || {};
-    if (p.tipo === 'mensagem') return d.texto || (d.midia ? `[${d.midia.tipo}]` : 'Mensagem vazia');
+    if (p.tipo === 'mensagem') return [d.rapida ? `⚡ ${d.rapida.titulo || 'Mensagem rápida'}` : '', d.texto || ''].filter(Boolean).join('\n') || (d.midia ? `[${d.midia.tipo}]` : 'Mensagem vazia');
     if (p.tipo === 'pausa') return d.modo === 'condicoes' ? (d.condicoes || []).map(rotuloCondicao).join(' · ') : d.modo === 'resposta' ? 'Até o cliente responder' : d.modo === 'horario' ? 'Pelo horário' : `${d.segundos || 0} s`;
     if (p.tipo === 'condicao_ia') return `${(d.opcoes || []).length} opção(ões) da IA`;
     if (p.tipo === 'acao') return `${d.tipo === 'etapa' ? 'Mudar etapa' : 'Etiqueta'}: ${d.valorNome || d.valor || '—'}`;

@@ -14,6 +14,7 @@ import { supabase } from '../../supabase';
 import { Bot, Passo, TipoPasso, Gatilho, INFO_PASSO, saidasDoPasso, novoPasso, salvarBot, enviarMidiaBot, rotuloCondicao, guardarMidiaPorId } from '../../lib/bots';
 import { Toggle, inputCls, labelCls } from '../robozinho/ui';
 import { useGravadorAudio, formatarDuracao } from '../../lib/gravadorAudio';
+import { carregarMensagensRapidas, QuickReply } from '../../lib/quickRepliesStorage';
 import { organizarPassos, jsonDoBot, baixarJson, JanelaJson, PreviaBot, ListaDoBot, PreviaMidia } from './BotFerramentas';
 
 const TIPOS_MENU: TipoPasso[] = ['mensagem', 'reacao', 'pausa', 'condicao_ia', 'condicao', 'validacao', 'acao', 'iniciar_bot', 'fim'];
@@ -22,7 +23,7 @@ const INICIO_ID = '__inicio__';
 const resumo = (p: Passo): string => {
   const d = p.dados || {};
   switch (p.tipo) {
-    case 'mensagem': return [d.midia ? `[${d.midia.tipo}]` : d.midiaPendente ? `[${d.midiaPendente} — reenviar]` : '', d.texto || ''].filter(Boolean).join(' ') || 'Mensagem vazia';
+    case 'mensagem': return [d.rapida ? `⚡ ${d.rapida.titulo || 'Mensagem rápida'}` : '', d.midia ? `[${d.midia.tipo}]` : d.midiaPendente ? `[${d.midiaPendente} — reenviar]` : '', d.texto || ''].filter(Boolean).join(' ') || 'Mensagem vazia';
     case 'reacao': return d.emoji || '👍';
     case 'pausa': return d.modo === 'condicoes' ? `O que vier primeiro: ${(d.condicoes || []).length} condição(ões)` : d.modo === 'resposta' ? 'Até o cliente responder' : d.modo === 'horario' ? 'Por horário' : `${Number(d.segundos) || 0} s`;
     case 'condicao_ia': return `${(d.opcoes || []).length} opção(ões)`;
@@ -52,7 +53,7 @@ const NoPasso = ({ data, selected }: NodeProps) => {
   const p = (data as any).passo as Passo;
   const info = INFO_PASSO[p.tipo];
   const saidas = saidasDoPasso(p);
-  const invalido = (p.tipo === 'mensagem' && !p.dados.texto && !p.dados.midia) || !!p.dados.midiaPendente;
+  const invalido = (p.tipo === 'mensagem' && !p.dados.texto && !p.dados.midia && !p.dados.rapida) || !!p.dados.midiaPendente;
   return (
     <div className={cn('rounded-xl bg-slate-900 border w-[260px] shadow-lg break-words', selected ? 'border-white' : 'border-white/15')}>
       <Handle type="target" position={Position.Left} style={{ background: info.cor, width: 14, height: 14 }} />
@@ -82,6 +83,32 @@ const NoInicio = ({ data }: NodeProps) => (
 );
 
 const tiposNo = { passo: NoPasso, inicio: NoInicio };
+
+// Escolher uma Mensagem rápida (Integrações → Mensagens rápidas). O bot usa o texto e a imagem dela na
+// hora de enviar — o arquivo não é copiado, e se a mensagem rápida mudar, o bot já manda a nova.
+const SeletorMensagemRapida = ({ valor, onChange }: { valor?: { id: string; titulo?: string } | null; onChange: (v: { id: string; titulo: string } | null) => void }) => {
+  const [lista, setLista] = useState<QuickReply[] | null>(null);
+  useEffect(() => { carregarMensagensRapidas().then(setLista).catch(() => setLista([])); }, []);
+  const atual = valor ? lista?.find(q => q.id === valor.id) : null;
+  return (
+    <div className="p-2.5 rounded-xl bg-amber-500/5 border border-amber-500/20 space-y-2">
+      <label className={cn(labelCls, 'flex items-center gap-1.5')}><Zap size={12} className="text-amber-300" /> Mensagem rápida</label>
+      <select value={valor?.id || ''} onChange={e => { const q = lista?.find(x => x.id === e.target.value); onChange(q ? { id: q.id, titulo: q.title } : null); }}
+        className={cn(inputCls, 'bg-slate-900')}>
+        <option value="">— Não usar (escrever abaixo) —</option>
+        {(lista || []).map(q => <option key={q.id} value={q.id}>{q.title}{q.shortcut ? ` (${q.shortcut})` : ''}{q.imageUrl ? ' 🖼' : ''}</option>)}
+      </select>
+      {valor && !lista && <p className="text-[11px] text-white/40">Carregando...</p>}
+      {valor && lista && !atual && <p className="text-[11px] text-amber-300 flex items-center gap-1"><AlertTriangle size={12} /> Essa mensagem rápida foi apagada. Escolha outra.</p>}
+      {atual && (
+        <div className="rounded-lg overflow-hidden border border-white/10 bg-slate-950">
+          {atual.imageUrl && <img src={atual.imageUrl} alt="" className="w-full max-h-48 object-cover" />}
+          <p className="px-2.5 py-2 text-xs text-white/80 whitespace-pre-wrap">{atual.text}</p>
+        </div>
+      )}
+    </div>
+  );
+};
 
 // ---------------- painel de edição ----------------
 const Formulario = ({ passo, onChange, bots, etapas }: { passo: Passo; onChange: (p: Passo) => void; bots: Bot[]; etapas: { id: string; nome: string }[] }) => {
@@ -137,8 +164,9 @@ const Formulario = ({ passo, onChange, bots, etapas }: { passo: Passo; onChange:
     case 'mensagem':
       return (
         <div className="space-y-3">
+          <SeletorMensagemRapida valor={d.rapida} onChange={rapida => set({ rapida })} />
           <div>
-            <label className={labelCls}>Texto</label>
+            <label className={labelCls}>{d.rapida ? 'Texto extra (opcional, vai depois da mensagem rápida)' : 'Texto'}</label>
             <textarea value={d.texto || ''} onChange={e => set({ texto: e.target.value })} rows={6} className={cn(inputCls, 'resize-y')} placeholder="Olá, {nome}! {saudacao}." />
             <p className="text-[10px] text-white/40 mt-1">Variáveis: {'{nome}'} {'{saudacao}'}</p>
           </div>

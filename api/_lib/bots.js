@@ -90,7 +90,35 @@ export function tipoDoArquivo(midia) {
   return { mimetype, fileName: `${base}.${extFinal}` };
 }
 
-async function enviarMensagem(phone, dados, vars, estadoAgente) {
+// Mensagens rápidas (Integrações → Mensagens rápidas): o passo guarda só o ID e, na hora de enviar,
+// usa o texto e a imagem ATUAIS dela — sem copiar arquivo. Mudou a mensagem rápida, o bot já usa a nova.
+async function lerMensagensRapidas() {
+  try {
+    const cfg = await rest(`configuracoes?company_id=eq.${COMPANY_ID}&select=quick_replies&limit=1`);
+    const a = cfg?.[0]?.quick_replies;
+    if (Array.isArray(a) && a.length) return a;
+  } catch { /* tenta a outra fonte */ }
+  try {
+    const rc = await rest(`robozinho_config?company_id=eq.${COMPANY_ID}&select=whatsapp_qr_integration&limit=1`);
+    const b = rc?.[0]?.whatsapp_qr_integration?.quick_replies;
+    if (Array.isArray(b)) return b;
+  } catch { /* sem mensagens rápidas */ }
+  return [];
+}
+async function aplicarMensagemRapida(dados) {
+  if (!dados?.rapida?.id) return dados;
+  const qr = (await lerMensagensRapidas()).find((q) => q.id === dados.rapida.id);
+  if (!qr) { console.warn(`[bots] mensagem rápida ${dados.rapida.id} não existe mais — passo enviado sem ela.`); return dados; }
+  const extra = String(dados.texto || '').trim();
+  return {
+    ...dados,
+    texto: [qr.text || '', extra].filter(Boolean).join('\n\n'),
+    midia: dados.midia?.url ? dados.midia : (qr.imageUrl ? { tipo: 'imagem', url: qr.imageUrl, nome: `${qr.title || 'imagem'}.jpg` } : null),
+  };
+}
+
+async function enviarMensagem(phone, dadosPasso, vars, estadoAgente) {
+  const dados = await aplicarMensagemRapida(dadosPasso);
   const numero = `${phone}@s.whatsapp.net`;
   const texto = preencher(dados.texto || '', vars);
   // Marca como texto do robô ANTES de enviar (o eco no webhook não pode parecer atendente pro Agente de IA).
