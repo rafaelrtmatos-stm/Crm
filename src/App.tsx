@@ -854,8 +854,8 @@ export default function App() {
   const [ligacaoAtiva, setLigacaoAtiva] = useState<LigacaoAtiva | null>(null);
   useEffect(() => {
     if (!ligacaoAtiva) return;
-    // Acabou: mostra o resultado por 10s. Tocando: some em 90s se o fim nunca chegar.
-    const t = setTimeout(() => setLigacaoAtiva(null), ligacaoAtiva.estado === 'tocando' ? 90000 : 10000);
+    // Some em 90s se o aviso de fim da ligação nunca chegar.
+    const t = setTimeout(() => setLigacaoAtiva(null), 90000);
     return () => clearTimeout(t);
   }, [ligacaoAtiva?.id, ligacaoAtiva?.estado]);
   const [pendingReceiptAttachment, setPendingReceiptAttachment] = useState<{ file: File; previewUrl: string; caption: string; phone?: string; leadId?: string; pixCobranca?: { saleId: string; companyId: string; valorCentavos: number; copiaECola: string; expiraEm: string; descontoCentavos?: number; descontoTipo?: 'percentual' | 'fixo'; descontoValor?: number } } | null>(null);
@@ -1517,7 +1517,8 @@ export default function App() {
         if (row?.content_type !== 'call') return;
         const t = String(row.text || '');
         const estado = /atendida/.test(t) ? 'atendida' : /recusada/.test(t) ? 'recusada' : /perdida/.test(t) ? 'perdida' : null;
-        if (estado) setLigacaoAtiva(l => l && l.id === String(row.id) ? { ...l, estado } : l);
+        // Acabou: o cartão some; fica a notificação no sino e o registro na conversa.
+        if (estado) setLigacaoAtiva(l => l && l.id === String(row.id) ? null : l);
       }
     ).subscribe((status: string, err?: any) => {
       // Sem isso, se o Realtime falhar (tabela fora da publicacao, filtro invalido, queda de

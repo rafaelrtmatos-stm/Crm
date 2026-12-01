@@ -45,6 +45,10 @@ export async function tratarLigacao(dados) {
         // "terminate" depois de atendida continua "atendida".
         if (status === 'terminate' && /atendida/.test(existente.text || '')) continue;
         await rest(`crm_messages?id=eq.${existente.id}`, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ text: TEXTO_FIM[status] }) });
+        // A notificação do sino (criada pelo gatilho do banco) também deixa de dizer "tocando".
+        await rest(`crm_notifications?company_id=eq.${COMPANY_ID}&phone=eq.${encodeURIComponent(phone)}&preview=like.*tocando*`, {
+          method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ preview: TEXTO_FIM[status] }),
+        }).catch(() => null);
       }
     } catch (err) {
       console.warn('[CRM WEBHOOK] ligação:', err?.message || err);

@@ -1,8 +1,8 @@
 // Cartão "está ligando" no canto superior esquerdo do sistema (abaixo do topo), em qualquer tela.
-// Aparece quando chega uma ligação no WhatsApp (api/_lib/ligacao.js) e some quando ela acaba
-// (mostra "Ligação perdida/atendida/recusada" por alguns segundos). O atendimento é no celular.
+// Só AVISA (o atendimento é no celular): "Abrir conversa" ou "Dispensar". Some quando a ligação acaba;
+// depois fica só a notificação no sino (com "Marcar como resolvido") e o registro na conversa.
 import React, { useEffect, useState } from 'react';
-import { Phone, PhoneMissed, PhoneOff, PhoneIncoming, Video, MessageCircle, X } from 'lucide-react';
+import { Phone, PhoneMissed, PhoneOff, PhoneIncoming, Video, MessageCircle } from 'lucide-react';
 import { cn } from '../SharedUI';
 
 export type LigacaoAtiva = {
@@ -61,7 +61,6 @@ export const LigacaoBanner = ({ ligacao, onAbrir, onFechar }: { ligacao: Ligacao
             <p className="text-sm font-bold text-white truncate">{ligacao.nome || fmtTel(ligacao.phone)}</p>
             <p className="text-[11px] text-white/50 truncate">{ligacao.nome ? fmtTel(ligacao.phone) : ''}{tocando ? `${ligacao.nome ? ' · ' : ''}atenda pelo celular` : ''}</p>
           </div>
-          <button type="button" onClick={onFechar} className="self-start text-white/40 hover:text-white p-0.5" aria-label="Fechar aviso"><X size={15} /></button>
         </div>
         <div className="flex gap-2 px-3 pb-3">
           <button type="button" onClick={() => onAbrir(ligacao)}
@@ -69,9 +68,7 @@ export const LigacaoBanner = ({ ligacao, onAbrir, onFechar }: { ligacao: Ligacao
               cor === 'emerald' ? 'bg-emerald-500 hover:bg-emerald-400 text-slate-950' : 'bg-white/10 hover:bg-white/15 text-white border border-white/15')}>
             <MessageCircle size={14} /> {tocando ? 'Abrir conversa' : 'Responder'}
           </button>
-          {tocando && (
-            <button type="button" onClick={onFechar} className="h-9 px-3 rounded-xl text-[11px] font-bold text-white/70 bg-white/5 border border-white/10 hover:bg-white/10">Silenciar</button>
-          )}
+          <button type="button" onClick={onFechar} className="h-9 px-3 rounded-xl text-[11px] font-bold text-white/70 bg-white/5 border border-white/10 hover:bg-white/10">Dispensar</button>
         </div>
         {tocando && <div className="h-1 bg-emerald-400/20 overflow-hidden"><div className="h-full w-1/3 bg-emerald-400 animate-[progress_1.6s_ease-in-out_infinite]" style={{ animation: 'ligacaoBarra 1.6s ease-in-out infinite' }} /></div>}
       </div>
