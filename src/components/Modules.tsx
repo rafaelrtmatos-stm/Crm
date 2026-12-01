@@ -5777,6 +5777,13 @@ export const ChatPanel = ({
     }
   };
 
+  // Saiu de um GRUPO para uma conversa normal: fecha o painel lateral do grupo (não vira "Perfil do contato" aberto).
+  const eraGrupo = useRef(isGroup);
+  useEffect(() => {
+    if (eraGrupo.current && !isGroup) setShowDesktopSidebar(false);
+    eraGrupo.current = isGroup;
+  }, [isGroup]);
+
   useEffect(() => {
     if (isGroup && (sidebarActiveTab === 'data' || sidebarActiveTab === 'notes' || sidebarActiveTab === 'tasks')) {
       setSidebarActiveTab('participants');
@@ -5810,6 +5817,8 @@ export const ChatPanel = ({
   // Participantes e descrição do grupo
   const [groupParticipants, setGroupParticipants] = useState<any[]>([]);
   const [groupDescription, setGroupDescription] = useState<string | null>(null);
+  // Trocou de conversa: limpa os dados do grupo anterior (não mostra integrantes/mídias de outro grupo).
+  useEffect(() => { setGroupParticipants([]); setGroupDescription(null); setGroupMedia([]); }, [conversation?.id, conversation?.phone]);
 
   useEffect(() => {
     if (!isGroup || !conversation?.phone) return;
