@@ -36,6 +36,7 @@ import { InstrucoesExtras } from './robozinho/InstrucoesExtras';
 import { AcoesTab } from './robozinho/AcoesTab';
 import { RespostaAutomaticaTab } from './robozinho/RespostaAutomaticaTab';
 import { useAgente } from './robozinho/useAgente';
+import { SimuladorAgente } from './robozinho/SimuladorAgente';
 import {
   RobozinhoConfig,
   KnowledgeProduct,
@@ -411,6 +412,8 @@ export const RobozinhoRafaModule = ({ currentCompany, user }: { currentCompany: 
         <>
           {subTab === 'testes' && (
             <div className="space-y-6 max-w-4xl">
+              {/* Conversa de teste com o Agente de IA (várias mensagens; editar resposta = ensinar) */}
+              <SimuladorAgente userId={user?.id} userName={user?.name} />
               {/* Card de Apresentação do Simulador */}
               <GlassCard className="p-5 border border-primary-500/30 bg-gradient-to-r from-primary-950/40 via-slate-900/60 to-slate-950/80">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -421,7 +424,7 @@ export const RobozinhoRafaModule = ({ currentCompany, user }: { currentCompany: 
                     <div>
                       <div className="flex items-center gap-2 mb-1">
                         <h3 className="text-sm font-black uppercase text-white tracking-wider">
-                          Simulador de Atendimento da Rafa Arts
+                          Teste rápido das Sugestões
                         </h3>
                         <Badge variant="primary" className="text-[9px] uppercase font-black tracking-widest px-2 py-0.5">
                           Ambiente Seguro de Testes

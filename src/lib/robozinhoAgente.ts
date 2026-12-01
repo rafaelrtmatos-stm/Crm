@@ -240,15 +240,20 @@ export async function listarConhecimento(tipos: TipoConhecimento[]): Promise<Ite
   return (data || []).map(mapItem);
 }
 
-export async function salvarConhecimento(item: { id?: string; tipo: TipoConhecimento; titulo: string; conteudo: string; campos?: Record<string, any> }, autor?: string): Promise<void> {
+/** Cria ou atualiza um item. Devolve o id. */
+export async function salvarConhecimento(item: { id?: string; tipo: TipoConhecimento; titulo: string; conteudo: string; campos?: Record<string, any> }, autor?: string): Promise<string | undefined> {
   const payload: any = {
     company_id: COMPANY_ID, tipo: item.tipo, titulo: item.titulo.trim() || null, conteudo: item.conteudo.trim(),
     campos: item.campos || {}, status: 'approved', updated_at: new Date().toISOString(),
   };
-  const { error } = item.id
-    ? await supabase.from('robozinho_knowledge').update(payload).eq('id', item.id)
-    : await supabase.from('robozinho_knowledge').insert({ ...payload, created_by_name: autor || 'Sistema' });
+  if (item.id) {
+    const { error } = await supabase.from('robozinho_knowledge').update(payload).eq('id', item.id);
+    if (error) throw error;
+    return item.id;
+  }
+  const { data, error } = await supabase.from('robozinho_knowledge').insert({ ...payload, created_by_name: autor || 'Sistema' }).select('id').single();
   if (error) throw error;
+  return (data as any)?.id;
 }
 
 export async function excluirConhecimento(id: string): Promise<void> {
