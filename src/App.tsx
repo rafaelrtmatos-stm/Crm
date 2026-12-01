@@ -120,6 +120,8 @@ import { AvisoSemMensagens } from './components/AvisoSemMensagens';
 import { FINANCEIRO_TABS, canSeeFinanceiroTab } from './lib/financeiroTabs';
 import { SEM_CRM_MESSAGES } from './lib/flags';
 import { useDispararRegrasEtapa } from './lib/regrasEtapa';
+import { LigacaoBanner, LigacaoAtiva } from './components/ligacao/LigacaoBanner';
+import { HistoricoLigacoes } from './components/ligacao/HistoricoLigacoes';
 import { normalizarTelefoneBR, variantesTelefoneBR, chaveDoContato, nomeEhPlaceholder } from './lib/phone';
 
 export { AppContext, useApp, type MainTab, type AppContextType };
@@ -352,7 +354,7 @@ const FinanceiroModule = ({ currentCompany, user }: { currentCompany: Company | 
 };
 
 const Navbar = () => {
-  const { user, companies, currentCompany, setCurrentCompany, setIsSidebarOpen, theme, toggleTheme, logout, logoLightUrl, logoDarkUrl, activeTab, notificacoesPendentes, abrirNotificacao, pagamentosRecebidos, abrirPagamentoRecebido, marcarPagamentosVisualizados } = useApp();
+  const { user, companies, currentCompany, setCurrentCompany, setIsSidebarOpen, theme, toggleTheme, logout, openWhatsAppChat, logoLightUrl, logoDarkUrl, activeTab, notificacoesPendentes, abrirNotificacao, pagamentosRecebidos, abrirPagamentoRecebido, marcarPagamentosVisualizados } = useApp();
   const [isProfileOpen, setIsProfileOpen] = useState(false);
   // Menu do perfil (Finalizar Sessão): fecha ao clicar/tocar fora ou apertar Esc. Antes o "fundo" que
   // fecharia o menu ficava ATRÁS da tela (z-index -1): o menu continuava aberto por cima de outras
@@ -481,6 +483,9 @@ const Navbar = () => {
       <div className="flex items-center gap-3">
         {/* Sino: notificacoes pendentes (contador + lista). Clicar num item abre a conversa na
             mensagem que gerou a notificacao -- NAO resolve; so o botao "Marcar como resolvido". */}
+        {/* Histórico de ligações recebidas no WhatsApp (agrupado por contato) */}
+        <HistoricoLigacoes onAbrirConversa={(phone, nome) => openWhatsAppChat(phone, nome)} />
+
         <NotificacoesPendentesBell
           itens={notificacoesPendentes}
           onAbrir={abrirNotificacao}
@@ -609,6 +614,14 @@ export default function App() {
   const [user, setUser] = useState<AppUser | null>(null);
   // Regras das etapas do funil: roda na hora quando um lead entra numa etapa com regra (src/lib/regrasEtapa.ts).
   useDispararRegrasEtapa(user?.id);
+  // 1x por sessão: garante que o WhatsApp avisa o CRM de TODOS os eventos usados (ex.: ligação recebida).
+  useEffect(() => {
+    if (!user?.id || sessionStorage.getItem('rpro_eventos_webhook_ok')) return;
+    fetch('/api/whatsapp-connect?garantirEventos=1', { headers: { 'x-user-id': user.id } })
+      .then(r => r.ok ? r.json() : null)
+      .then(d => { if (d?.ok) sessionStorage.setItem('rpro_eventos_webhook_ok', '1'); })
+      .catch(() => {});
+  }, [user?.id]);
 
   // Cache local do usuario logado — permite continuar logado (com os dados da ultima sincronizacao)
   // mesmo sem internet, depois de ja ter logado online pelo menos uma vez.
@@ -841,6 +854,14 @@ export default function App() {
   const notifAudioRef = React.useRef<HTMLAudioElement | null>(null);
   const [prefilledCustomer, setPrefilledCustomer] = useState<{ id?: string, name: string, phone: string, leadId?: string, leadData?: any } | null>(null);
   const [pendingWhatsAppShare, setPendingWhatsAppShare] = useState<{ leadId: string; prefillMessage: string } | null>(null);
+  // Ligação no WhatsApp tocando agora (cartão no canto superior esquerdo — components/ligacao/LigacaoBanner.tsx)
+  const [ligacaoAtiva, setLigacaoAtiva] = useState<LigacaoAtiva | null>(null);
+  useEffect(() => {
+    if (!ligacaoAtiva) return;
+    // Some em 90s se o aviso de fim da ligação nunca chegar.
+    const t = setTimeout(() => setLigacaoAtiva(null), 90000);
+    return () => clearTimeout(t);
+  }, [ligacaoAtiva?.id]);
   const [pendingReceiptAttachment, setPendingReceiptAttachment] = useState<{ file: File; previewUrl: string; caption: string; phone?: string; leadId?: string; pixCobranca?: { saleId: string; companyId: string; valorCentavos: number; copiaECola: string; expiraEm: string; descontoCentavos?: number; descontoTipo?: 'percentual' | 'fixo'; descontoValor?: number } } | null>(null);
 
   // Ponto único pra abrir uma conversa no WhatsApp Interno (aba Mensagens/Funil de Atendimento)
@@ -1491,6 +1512,15 @@ export default function App() {
         // aba do CRM ou com a aba do navegador em segundo plano/minimizada.
         notifyIncomingMessage(row);
       }
+    ).on(
+      'postgres_changes',
+      { event: 'UPDATE', schema: 'public', table: 'crm_messages', filter: `company_id=eq.rafa-arts` },
+      (payload: any) => {
+        // Parou de tocar (api/_lib/ligacao.js marca delivery_status='call_ended'): o cartão some;
+        // fica a notificação no sino, o registro na conversa e o histórico de ligações.
+        const row = payload.new;
+        if (row?.content_type === 'call' && row.delivery_status === 'call_ended') setLigacaoAtiva(l => l && l.id === String(row.id) ? null : l);
+      }
     ).subscribe((status: string, err?: any) => {
       // Sem isso, se o Realtime falhar (tabela fora da publicacao, filtro invalido, queda de
       // rede) nada aparece em lugar nenhum e a notificacao simplesmente "nao chega".
@@ -1775,6 +1805,10 @@ export default function App() {
       const audio = notifAudioRef.current || (notifAudioRef.current = new Audio('/sounds/mensagem-cliente.mp3'));
       audio.currentTime = 0;
       audio.play().catch((e) => console.warn('Som de mensagem bloqueado pelo navegador (precisa de 1 clique na pagina antes):', e));
+      // Ligação no WhatsApp: toca 3 vezes, como um telefone chamando.
+      if (row.content_type === 'call') {
+        [1600, 3200].forEach(ms => setTimeout(() => { try { audio.currentTime = 0; audio.play().catch(() => {}); } catch { /* */ } }, ms));
+      }
     } catch (e) { if (prefsNotif.som) console.warn('Falha ao tocar som de mensagem:', e); }
 
     try {
@@ -1810,6 +1844,20 @@ export default function App() {
 
       // Foto ATUAL buscada direto na Evolution (a guardada no banco expira); se nao vier, usa a do banco.
       const fotoAtual = await buscarFotoAtual(row.phone, usuarioAtual?.id, fotoFallback);
+
+      // Ligação no WhatsApp: cartão no canto superior esquerdo (no lugar do aviso comum). Em segundo plano
+      // também gera a notificação do navegador, logo abaixo.
+      if (row.content_type === 'call') {
+        const inicioDoDia = new Date(); inicioDoDia.setHours(0, 0, 0, 0);
+        const { count: vezesHoje } = await supabase.from('crm_messages').select('id', { count: 'exact', head: true })
+          .eq('company_id', 'rafa-arts').eq('content_type', 'call').eq('phone', row.phone).gte('created_at', inicioDoDia.toISOString());
+        setLigacaoAtiva({
+          id: String(row.id), phone: String(row.phone || ''), nome: remetente === 'Novo contato' ? '' : remetente,
+          foto: fotoAtual || null, video: /vídeo/i.test(row.text || ''),
+          inicio: Date.parse(row.created_at) || Date.now(), vezesHoje: vezesHoje || 1,
+        });
+        if (!emSegundoPlano) return;
+      }
 
       // Aba em foco: a notificacao nativa do navegador nao aparece (so quando esta em segundo
       // plano), entao mostra um aviso visual no canto inferior do proprio CRM. Clicar abre a conversa.
@@ -3325,6 +3373,8 @@ export default function App() {
 
     <AssistantChatWidget currentCompany={currentCompany} user={user} />
 
+    <LigacaoBanner ligacao={ligacaoAtiva} onFechar={() => setLigacaoAtiva(null)}
+      onAbrir={(l) => { setLigacaoAtiva(null); openNotificationLead(l.phone, l.id); }} />
     <NotifyHost />
     </AppContext.Provider>
   );

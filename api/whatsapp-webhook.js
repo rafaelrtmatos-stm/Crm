@@ -757,6 +757,14 @@ export default async function handler(req, res) {
       return;
     }
 
+    // Alguém ligando no WhatsApp: aviso "está ligando" no CRM (api/_lib/ligacao.js)
+    if (evento === 'call') {
+      const { tratarLigacao } = await import('./_lib/ligacao.js');
+      await tratarLigacao(body.data);
+      res.status(200).json({ ok: true });
+      return;
+    }
+
     if (evento === 'messages.upsert' || evento === 'send.message') {
       // Formato padrao da Evolution API: body.data pode ser um objeto unico ou uma lista,
       // dependendo da versao — trata os dois casos
