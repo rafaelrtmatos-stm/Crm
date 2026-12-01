@@ -135,9 +135,12 @@ export const PreviaBot = ({ passos, inicio, nomeBot, onFechar }: { passos: Passo
         atual = s.proximo ?? null; continue;
       }
       if (p.tipo === 'reacao') { novas.push({ de: 'info', texto: `Reage com ${d.emoji || '👍'}` }); atual = s.proximo ?? null; continue; }
-      if (p.tipo === 'acao') { novas.push({ de: 'info', texto: `Ação: ${d.tipo === 'etapa' ? 'mudar etapa' : d.tipo === 'tag_remove' ? 'remover etiqueta' : 'etiqueta'} ${d.valorNome || d.valor || ''}` }); atual = s.proximo ?? null; continue; }
-      if (p.tipo === 'iniciar_bot') { novas.push({ de: 'info', texto: `Passa para o bot "${d.botNome || 'escolha o bot'}".` }); atual = null; continue; }
-      if (p.tipo === 'fim') { atual = null; continue; }
+      if (p.tipo === 'acao') { novas.push({ de: 'info', texto: d.tipo === 'fechar_conversa' ? 'Ação: fechar conversa (a próxima mensagem do cliente é conversa nova).' : `Ação: ${d.tipo === 'etapa' ? 'mudar etapa' : d.tipo === 'tag_remove' ? 'remover etiqueta' : 'etiqueta'} ${d.valorNome || d.valor || ''}` }); atual = s.proximo ?? null; continue; }
+      if (p.tipo === 'iniciar_bot') {
+        novas.push({ de: 'info', texto: s.proximo ? `Roda o bot "${d.botNome || 'escolha o bot'}" e, quando ele terminar, continua aqui.` : `Passa para o bot "${d.botNome || 'escolha o bot'}".` });
+        atual = s.proximo ?? null; continue;
+      }
+      if (p.tipo === 'fim') { if (d.depois === 'bot') novas.push({ de: 'info', texto: `Finaliza e inicia o bot "${d.botNome || 'escolha o bot'}".` }); atual = null; continue; }
       if (p.tipo === 'pausa') {
         const temResposta = d.modo === 'resposta' || (d.modo === 'condicoes' && (d.condicoes || []).some((c: any) => c.tipo === 'resposta'));
         const opcoes = saidasDoPasso(p).map(x => ({ rotulo: x.rotulo || 'Continuar', alvo: s[x.chave] ?? null }));
@@ -217,7 +220,8 @@ export const ListaDoBot = ({ passos, inicio, selecionado, onSelecionar, onAdicio
     if (p.tipo === 'mensagem') return [d.rapida ? `⚡ ${d.rapida.titulo || 'Mensagem rápida'}` : '', d.texto || ''].filter(Boolean).join('\n') || (d.midia ? `[${d.midia.tipo}]` : 'Mensagem vazia');
     if (p.tipo === 'pausa') return d.modo === 'condicoes' ? (d.condicoes || []).map(rotuloCondicao).join(' · ') : d.modo === 'resposta' ? 'Até o cliente responder' : d.modo === 'horario' ? 'Pelo horário' : `${d.segundos || 0} s`;
     if (p.tipo === 'condicao_ia') return `${(d.opcoes || []).length} opção(ões) da IA`;
-    if (p.tipo === 'acao') return `${d.tipo === 'etapa' ? 'Mudar etapa' : 'Etiqueta'}: ${d.valorNome || d.valor || '—'}`;
+    if (p.tipo === 'acao') return d.tipo === 'fechar_conversa' ? 'Fechar conversa' : `${d.tipo === 'etapa' ? 'Mudar etapa' : 'Etiqueta'}: ${d.valorNome || d.valor || '—'}`;
+    if (p.tipo === 'fim') return d.depois === 'bot' ? `Para e inicia: ${d.botNome || 'escolha o bot'}` : 'Só parar';
     if (p.tipo === 'iniciar_bot') return d.botNome || 'Escolha o bot';
     return INFO_PASSO[p.tipo].descricao;
   };
