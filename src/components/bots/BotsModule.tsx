@@ -91,10 +91,10 @@ export const BotsModule = ({ onAbrirAgente }: { onAbrirAgente: () => void }) => 
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h3 className="text-sm font-black uppercase text-white tracking-widest">Bots</h3>
-          <p className="text-[11px] text-white/40">Crie fluxos automáticos para o WhatsApp. Comece do zero, use um modelo ou importe do Kommo.</p>
+          <p className="text-[11px] text-white/40">Crie fluxos automáticos para o WhatsApp. Comece do zero, use um modelo ou importe um bot de um arquivo.</p>
         </div>
         <div className="flex gap-2">
-          <Button variant="secondary" icon={Upload} onClick={() => importar.current?.click()}>Importar</Button>
+          <Button variant="secondary" icon={Upload} onClick={() => importar.current?.click()}>Importar bot</Button>
           <Button icon={Plus} onClick={() => setCriar('tipo')}>Criar bot</Button>
           <input ref={importar} type="file" accept=".json,application/json" className="hidden" onChange={lerArquivo} />
         </div>
