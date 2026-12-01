@@ -537,7 +537,10 @@ const Navbar = () => {
                   initial={{ opacity: 0, y: 10, scale: 0.95 }}
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   exit={{ opacity: 0, y: 10, scale: 0.95 }}
-                  className="absolute right-0 mt-2 w-56 bg-[#1a2333]/90 backdrop-blur-3xl rounded-2xl shadow-2xl border border-white/10 p-2 z-50"
+                  className="absolute right-0 mt-2 bg-[#1a2333]/95 backdrop-blur-3xl rounded-2xl shadow-2xl border border-white/10 p-2 z-[60]"
+                  // Largura fixa por estilo: o CSS global "* { max-width: 100% }" limitava o menu à largura da
+                  // foto (32px) e ele virava uma "pílula" estreita com o texto vazando por cima de outros botões.
+                  style={{ width: 224, maxWidth: 'none' }}
                 >
                   <button 
                     onClick={sairDoSistema}
