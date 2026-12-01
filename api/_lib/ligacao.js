@@ -1,7 +1,8 @@
 // Ligação no WhatsApp (evento CALL da Evolution) → aviso no CRM.
-// O CRM não atende a ligação (isso só no celular); ele AVISA: grava uma mensagem "📞 ... está ligando"
-// na conversa — o CRM aberto toca o som, mostra o aviso e sobe a conversa na lista (mesmo caminho de
-// uma mensagem recebida). Quando a ligação acaba, o texto vira "atendida" / "recusada" / "perdida".
+// O CRM não atende a ligação (isso só no celular); ele AVISA: grava "📞 Ligação recebida" na conversa —
+// o CRM aberto toca o som, mostra o cartão no canto superior esquerdo, cria a notificação do sino e sobe a
+// conversa na lista. Quando para de tocar, marca delivery_status='call_ended' (o cartão some).
+// Histórico: components/ligacao/HistoricoLigacoes.tsx (crm_messages com content_type='call').
 import { SUPABASE_URL, COMPANY_ID, supabaseHeaders } from './whatsapp-config.js';
 import { normalizarTelefoneBR } from './phone.js';
 
@@ -11,8 +12,9 @@ async function rest(caminho, init = {}) {
   return r.status === 204 ? null : r.json().catch(() => null);
 }
 
-export const TEXTO_TOCANDO = (video) => `📞 Ligação de ${video ? 'vídeo' : 'voz'} no WhatsApp — tocando (atenda pelo celular)`;
-const TEXTO_FIM = { accept: '📞 Ligação atendida', reject: '📞 Ligação recusada', timeout: '📞 Ligação perdida', terminate: '📞 Ligação perdida' };
+// Na conversa e no sino fica só "Ligação recebida" (o horário vem da própria mensagem).
+export const TEXTO_LIGACAO = (video) => `📞 Ligação ${video ? 'de vídeo ' : ''}recebida`;
+const FIM = new Set(['accept', 'reject', 'timeout', 'terminate']);
 
 /** body.data do evento CALL (objeto ou lista). Nunca lança erro. */
 export async function tratarLigacao(dados) {
@@ -27,7 +29,7 @@ export async function tratarLigacao(dados) {
       if (!phone || !c?.id) continue;
       const idMsg = `call-${c.id}`;
       const status = String(c.status || '').toLowerCase();
-      const existentes = await rest(`crm_messages?whatsapp_message_id=eq.${encodeURIComponent(idMsg)}&select=id,text&limit=1`);
+      const existentes = await rest(`crm_messages?whatsapp_message_id=eq.${encodeURIComponent(idMsg)}&select=id,delivery_status&limit=1`);
       const existente = existentes?.[0];
       if (status === 'offer' || status === 'ringing') {
         if (existente) continue; // offer e ringing chegam os dois
@@ -36,19 +38,14 @@ export async function tratarLigacao(dados) {
           method: 'POST', headers: { Prefer: 'return=minimal' },
           body: JSON.stringify({
             company_id: COMPANY_ID, phone, direction: 'incoming', channel: 'WhatsApp', content_type: 'call',
-            text: TEXTO_TOCANDO(!!c.isVideo), whatsapp_message_id: idMsg, sender_name: '',
+            text: TEXTO_LIGACAO(!!c.isVideo), whatsapp_message_id: idMsg, sender_name: '',
             created_at: Number.isFinite(quando.getTime()) ? quando.toISOString() : new Date().toISOString(),
           }),
         });
         console.log(`[CRM WEBHOOK] ligação recebida phone=***${phone.slice(-4)}`);
-      } else if (existente && TEXTO_FIM[status]) {
-        // "terminate" depois de atendida continua "atendida".
-        if (status === 'terminate' && /atendida/.test(existente.text || '')) continue;
-        await rest(`crm_messages?id=eq.${existente.id}`, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ text: TEXTO_FIM[status] }) });
-        // A notificação do sino (criada pelo gatilho do banco) também deixa de dizer "tocando".
-        await rest(`crm_notifications?company_id=eq.${COMPANY_ID}&phone=eq.${encodeURIComponent(phone)}&preview=like.*tocando*`, {
-          method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ preview: TEXTO_FIM[status] }),
-        }).catch(() => null);
+      } else if (existente && FIM.has(status) && existente.delivery_status !== 'call_ended') {
+        // Só avisa o CRM que parou de tocar (o cartão some). O texto continua "Ligação recebida".
+        await rest(`crm_messages?id=eq.${existente.id}`, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ delivery_status: 'call_ended' }) });
       }
     } catch (err) {
       console.warn('[CRM WEBHOOK] ligação:', err?.message || err);

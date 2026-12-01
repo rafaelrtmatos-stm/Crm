@@ -121,6 +121,7 @@ import { FINANCEIRO_TABS, canSeeFinanceiroTab } from './lib/financeiroTabs';
 import { SEM_CRM_MESSAGES } from './lib/flags';
 import { useDispararRegrasEtapa } from './lib/regrasEtapa';
 import { LigacaoBanner, LigacaoAtiva } from './components/ligacao/LigacaoBanner';
+import { HistoricoLigacoes } from './components/ligacao/HistoricoLigacoes';
 import { normalizarTelefoneBR, variantesTelefoneBR, chaveDoContato, nomeEhPlaceholder } from './lib/phone';
 
 export { AppContext, useApp, type MainTab, type AppContextType };
@@ -353,7 +354,7 @@ const FinanceiroModule = ({ currentCompany, user }: { currentCompany: Company | 
 };
 
 const Navbar = () => {
-  const { user, companies, currentCompany, setCurrentCompany, setIsSidebarOpen, theme, toggleTheme, logout, logoLightUrl, logoDarkUrl, activeTab, notificacoesPendentes, abrirNotificacao, pagamentosRecebidos, abrirPagamentoRecebido, marcarPagamentosVisualizados } = useApp();
+  const { user, companies, currentCompany, setCurrentCompany, setIsSidebarOpen, theme, toggleTheme, logout, openWhatsAppChat, logoLightUrl, logoDarkUrl, activeTab, notificacoesPendentes, abrirNotificacao, pagamentosRecebidos, abrirPagamentoRecebido, marcarPagamentosVisualizados } = useApp();
   const [isProfileOpen, setIsProfileOpen] = useState(false);
   // Menu do perfil (Finalizar Sessão): fecha ao clicar/tocar fora ou apertar Esc. Antes o "fundo" que
   // fecharia o menu ficava ATRÁS da tela (z-index -1): o menu continuava aberto por cima de outras
@@ -482,6 +483,9 @@ const Navbar = () => {
       <div className="flex items-center gap-3">
         {/* Sino: notificacoes pendentes (contador + lista). Clicar num item abre a conversa na
             mensagem que gerou a notificacao -- NAO resolve; so o botao "Marcar como resolvido". */}
+        {/* Histórico de ligações recebidas no WhatsApp (agrupado por contato) */}
+        <HistoricoLigacoes onAbrirConversa={(phone, nome) => openWhatsAppChat(phone, nome)} />
+
         <NotificacoesPendentesBell
           itens={notificacoesPendentes}
           onAbrir={abrirNotificacao}
@@ -857,7 +861,7 @@ export default function App() {
     // Some em 90s se o aviso de fim da ligação nunca chegar.
     const t = setTimeout(() => setLigacaoAtiva(null), 90000);
     return () => clearTimeout(t);
-  }, [ligacaoAtiva?.id, ligacaoAtiva?.estado]);
+  }, [ligacaoAtiva?.id]);
   const [pendingReceiptAttachment, setPendingReceiptAttachment] = useState<{ file: File; previewUrl: string; caption: string; phone?: string; leadId?: string; pixCobranca?: { saleId: string; companyId: string; valorCentavos: number; copiaECola: string; expiraEm: string; descontoCentavos?: number; descontoTipo?: 'percentual' | 'fixo'; descontoValor?: number } } | null>(null);
 
   // Ponto único pra abrir uma conversa no WhatsApp Interno (aba Mensagens/Funil de Atendimento)
@@ -1512,13 +1516,10 @@ export default function App() {
       'postgres_changes',
       { event: 'UPDATE', schema: 'public', table: 'crm_messages', filter: `company_id=eq.rafa-arts` },
       (payload: any) => {
-        // Ligação terminou (api/_lib/ligacao.js troca o texto): o cartão mostra atendida/recusada/perdida.
+        // Parou de tocar (api/_lib/ligacao.js marca delivery_status='call_ended'): o cartão some;
+        // fica a notificação no sino, o registro na conversa e o histórico de ligações.
         const row = payload.new;
-        if (row?.content_type !== 'call') return;
-        const t = String(row.text || '');
-        const estado = /atendida/.test(t) ? 'atendida' : /recusada/.test(t) ? 'recusada' : /perdida/.test(t) ? 'perdida' : null;
-        // Acabou: o cartão some; fica a notificação no sino e o registro na conversa.
-        if (estado) setLigacaoAtiva(l => l && l.id === String(row.id) ? null : l);
+        if (row?.content_type === 'call' && row.delivery_status === 'call_ended') setLigacaoAtiva(l => l && l.id === String(row.id) ? null : l);
       }
     ).subscribe((status: string, err?: any) => {
       // Sem isso, se o Realtime falhar (tabela fora da publicacao, filtro invalido, queda de
@@ -1847,10 +1848,13 @@ export default function App() {
       // Ligação no WhatsApp: cartão no canto superior esquerdo (no lugar do aviso comum). Em segundo plano
       // também gera a notificação do navegador, logo abaixo.
       if (row.content_type === 'call') {
+        const inicioDoDia = new Date(); inicioDoDia.setHours(0, 0, 0, 0);
+        const { count: vezesHoje } = await supabase.from('crm_messages').select('id', { count: 'exact', head: true })
+          .eq('company_id', 'rafa-arts').eq('content_type', 'call').eq('phone', row.phone).gte('created_at', inicioDoDia.toISOString());
         setLigacaoAtiva({
           id: String(row.id), phone: String(row.phone || ''), nome: remetente === 'Novo contato' ? '' : remetente,
           foto: fotoAtual || null, video: /vídeo/i.test(row.text || ''),
-          inicio: Date.parse(row.created_at) || Date.now(), estado: 'tocando',
+          inicio: Date.parse(row.created_at) || Date.now(), vezesHoje: vezesHoje || 1,
         });
         if (!emSegundoPlano) return;
       }
