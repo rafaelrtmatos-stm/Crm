@@ -194,7 +194,7 @@ async function linkPagamentoAberto(phone) {
   return linhas?.[0]?.token ? `${URL_PUBLICA}/pagar/${linhas[0].token}` : null;
 }
 
-function montarPrompt({ agente, qr, extra, conversa, mensagem, nome, produtos, dadosCliente, compras }) {
+function montarPrompt({ agente, qr, extra, conversa, mensagem, nome, produtos, dadosCliente, compras, horario }) {
   const { acoes } = agente;
   const blocos = (Array.isArray(qr.memory_blocks) ? qr.memory_blocks : []).slice(0, 20).map((b) => `- [${b.title}]: ${b.content}`).join('\n');
   const capacidades = [];
@@ -209,6 +209,9 @@ function montarPrompt({ agente, qr, extra, conversa, mensagem, nome, produtos, d
 
   return `Você é o atendente virtual da Rafa Arts Graphics (gráfica, adesivos, comunicação visual e envelopamento), respondendo pelo WhatsApp.
 Responda como uma pessoa da equipe: curto (1 a 3 frases), natural, em português do Brasil, uma pergunta por vez. Não diga que é robô a menos que perguntem.
+
+🕒 HORÁRIO DE ATENDIMENTO (fuso de Santarém):
+${horario ? `${textoHorario(horario)}\nAgora: ${estaAberto(horario, new Date()) ? 'ABERTO' : `FECHADO (voltamos ${quandoVolta(horario, new Date())}). Pode atender e adiantar o que der; se precisar da equipe, diga com naturalidade que ela responde quando abrir.`}` : '(não informado)'}
 
 🏢 INFORMAÇÕES DA EMPRESA:
 ${qr.company_info || 'Rafa Arts — Comunicação Visual, Gráfica e Personalizados.'}
@@ -278,7 +281,9 @@ export async function responderComoAgente({ phone, text, msg, senderName }) {
     if (humanoDepois) return; // atendente respondeu enquanto esperava
 
     const agora = new Date();
-    if (!estaAberto(ra.horario, agora)) {
+    // Agente escolhido NA CONVERSA: a própria IA conversa, a qualquer hora, como uma pessoa — sem os textos
+    // prontos de "estamos fechados" e de boas-vindas (ela recebe o horário no prompt e fala disso se preciso).
+    if (!escolhidoNaConversa && !estaAberto(ra.horario, agora)) {
       const ultimoAviso = estado?.campos?.ultimoAvisoFechadoEm;
       if (ultimoAviso && !abriuDesde(ra.horario, ultimoAviso, agora)) return; // já avisou neste período fechado
       estado = await enviarERegistrar(phone, estado, preencher(ra.mensagens.foraDoHorario, ra.horario, agora));
@@ -286,7 +291,7 @@ export async function responderComoAgente({ phone, text, msg, senderName }) {
       return;
     }
 
-    if (!estado?.campos?.boasVindasEm) {
+    if (!escolhidoNaConversa && !estado?.campos?.boasVindasEm) {
       estado = await enviarERegistrar(phone, estado, preencher(ra.mensagens.boasVindas, ra.horario, agora));
       estado = await gravarEstado(phone, estado, { boasVindasEm: agora.toISOString() });
     }
@@ -299,7 +304,7 @@ export async function responderComoAgente({ phone, text, msg, senderName }) {
     ]);
     let saida = null;
     const resultado = await gerarTextoGroq({
-      prompt: montarPrompt({ agente, qr, extra, conversa, mensagem: text, nome: senderName, produtos, dadosCliente: estado?.campos?.dadosCliente, compras }),
+      prompt: montarPrompt({ agente, qr, extra, conversa, mensagem: text, nome: senderName, produtos, dadosCliente: estado?.campos?.dadosCliente, compras, horario: ra.horario }),
       temperature: 0.4, maxTokens: 600, json: true, timeoutMs: 15000, tag: 'agente',
       validar: (t) => { try { saida = JSON.parse(t.replace(/```json|```/gi, '').trim()); return typeof saida === 'object' && saida !== null; } catch { return false; } },
     });
