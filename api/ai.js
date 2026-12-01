@@ -29,6 +29,8 @@
 //   Reserva (com trava) as mensagens de crm_scheduled_messages já vencidas e envia cada uma via /api/whatsapp-send.
 //   resposta: { ok, enviadas, falhas, devolvidas }
 //
+// POST /api/ai?rota=regras-etapa   (CRM, x-user-id) — roda as regras das etapas na hora, _lib/regras-etapa.js
+// POST /api/ai?rota=conversa-fechar   (CRM, x-user-id) — "Fechar conversa" no chat, _lib/conversa.js
 // POST /api/ai?rota=conhecimento-arquivo   (CRM, x-user-id) — lê PDF/link pro conhecimento do Robozinho
 // POST /api/ai/suggest-reply  (chega aqui como ?rota=suggest-reply)
 //   headers: x-user-id: <id do usuário logado>
@@ -345,6 +347,9 @@ export default async function handler(req, res) {
     // Agente de IA: acompanhamento depois de 23h (só faz algo se estiver ligado). Antes do envio das agendadas.
     const { enviarAcompanhamentos } = await import('./_lib/agente.js');
     await enviarAcompanhamentos();
+    // Regras das etapas do funil (lead movido/criado numa etapa com regra) — _lib/regras-etapa.js
+    const { processarRegrasEtapa } = await import('./_lib/regras-etapa.js');
+    await processarRegrasEtapa({ limite: 8, tempoMs: 4000 });
     // Bots: retoma pausas longas, "sem resposta" e espera por horário.
     const { retomarBotsVencidos } = await import('./_lib/bots.js');
     await retomarBotsVencidos();
@@ -363,6 +368,29 @@ export default async function handler(req, res) {
       res.status(200).json({ ok: true });
     } catch (err) {
       res.status(err?.status || 500).json({ error: err?.status ? err.message : 'Não foi possível iniciar o bot.' });
+    }
+    return;
+  }
+  if (rota === 'regras-etapa') {
+    // O CRM avisa logo depois de mover/criar um lead: roda a fila das regras das etapas na hora (x-user-id).
+    const { exigirUsuarioAutorizado: exigir } = await import('./_lib/auth.js');
+    if (!(await exigir(req, res))) return;
+    const { processarRegrasEtapa } = await import('./_lib/regras-etapa.js');
+    const feitos = await processarRegrasEtapa({ limite: 10, tempoMs: 7000 });
+    res.status(200).json({ ok: true, feitos });
+    return;
+  }
+  if (rota === 'conversa-fechar') {
+    // Botão "Fechar conversa" no chat (x-user-id): { phone } — lógica em _lib/conversa.js
+    const { exigirUsuarioAutorizado: exigir } = await import('./_lib/auth.js');
+    if (!(await exigir(req, res))) return;
+    try {
+      const { fecharConversa } = await import('./_lib/conversa.js');
+      await fecharConversa(req.body?.phone);
+      res.status(200).json({ ok: true });
+    } catch (err) {
+      console.error('[conversa-fechar]', err?.message || err);
+      res.status(500).json({ error: 'Não foi possível fechar a conversa.' });
     }
     return;
   }

@@ -281,6 +281,7 @@ export interface FunnelStage extends BaseEntity {
     messageTemplateId?: string;
     assignToUserId?: string;
     requiredFields?: string[]; // list of property names missing in Lead
+    regras?: import('./lib/regrasEtapa').RegraEtapa[]; // regras da etapa (api/_lib/regras-etapa.js)
   };
 }
 

@@ -42,9 +42,9 @@ export const INFO_PASSO: Record<TipoPasso, { nome: string; cor: string; descrica
   condicao_ia: { nome: 'Condição de IA', cor: '#22d3ee', descricao: 'A IA entende a resposta e escolhe o caminho' },
   condicao: { nome: 'Condição', cor: '#c084fc', descricao: 'Caminho pelo texto da mensagem' },
   validacao: { nome: 'Validação', cor: '#4ade80', descricao: 'Confere se é telefone, e-mail, número...' },
-  acao: { nome: 'Ação', cor: '#34d399', descricao: 'Etiqueta ou etapa do funil' },
-  iniciar_bot: { nome: 'Iniciar outro bot', cor: '#2dd4bf', descricao: 'Passa a conversa pra outro bot' },
-  fim: { nome: 'Finalizar', cor: '#94a3b8', descricao: 'Encerra o bot' },
+  acao: { nome: 'Ação', cor: '#34d399', descricao: 'Etiqueta, etapa do funil ou fechar conversa' },
+  iniciar_bot: { nome: 'Iniciar outro bot', cor: '#2dd4bf', descricao: 'Roda outro bot; com "Próximo" ligado, continua aqui depois' },
+  fim: { nome: 'Finalizar', cor: '#94a3b8', descricao: 'Só para, ou para e inicia outro bot' },
 };
 
 // Saídas de cada passo, na ordem em que aparecem no bloco.
@@ -83,6 +83,8 @@ export function saidasDoPasso(p: Passo): { chave: string; rotulo: string }[] {
     case 'validacao':
       return [{ chave: 'ok', rotulo: 'Válido' }, { chave: 'erro', rotulo: 'Inválido' }];
     case 'iniciar_bot':
+      // Opcional: ligada, este bot continua por ela quando o outro bot terminar.
+      return [{ chave: 'proximo', rotulo: 'Quando o outro bot terminar' }];
     case 'fim':
       return [];
     default:
@@ -100,7 +102,7 @@ export function novoPasso(tipo: TipoPasso, x: number, y: number): Passo {
     validacao: { formato: 'telefone' },
     acao: { tipo: 'tag_add', valor: '' },
     iniciar_bot: { botId: '' },
-    fim: {},
+    fim: { depois: 'parar' },
   };
   return { id: `p${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, tipo, x, y, dados: dadosPadrao[tipo], saidas: {} };
 }

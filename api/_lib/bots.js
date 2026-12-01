@@ -14,6 +14,7 @@ import { SUPABASE_URL, COMPANY_ID, supabaseHeaders, EVOLUTION_API_URL, EVOLUTION
 import { gerarTextoGroq } from './groq-chat.js';
 import { lerEstado, gravarEstado, agoraLocal } from './agente.js';
 import { carregarContexto, preencherVariaveis } from './variaveis.js';
+import { fecharConversa } from './conversa.js';
 
 const MAX_PASSOS_POR_RODADA = 40;      // proteção contra laço infinito no desenho
 const PAUSA_EM_LINHA_MAX_S = 10;       // pausas curtas rodam na hora; maiores ficam pro cron
@@ -49,7 +50,10 @@ async function lerSessao(phone) {
   const linhas = await rest(`robozinho_knowledge?company_id=eq.${COMPANY_ID}&tipo=eq.bot_sessao&titulo=eq.${encodeURIComponent(phone)}&select=id,campos&order=updated_at.desc&limit=1`);
   return linhas?.[0] || null;
 }
-async function gravarSessao(phone, sessao, campos) {
+async function gravarSessao(phone, sessao, camposNovos) {
+  // Pilha de retorno ("Iniciar outro bot" → Próximo), início e "viaBot" passam de uma gravação pra outra.
+  const ant = sessao?.campos || {};
+  const campos = { pilha: ant.pilha, iniciadaEm: ant.iniciadaEm, viaBot: ant.viaBot, ...camposNovos };
   const agora = new Date().toISOString();
   if (sessao?.id) {
     await rest(`robozinho_knowledge?id=eq.${sessao.id}`, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ campos, updated_at: agora }) });
@@ -61,6 +65,9 @@ async function gravarSessao(phone, sessao, campos) {
 async function encerrarSessao(sessao) {
   if (sessao?.id) await rest(`robozinho_knowledge?id=eq.${sessao.id}`, { method: 'DELETE' }).catch(() => null);
 }
+// Bot só roda se estiver ATIVO. Exceção: bot chamado por outro bot ("Iniciar outro bot" / "Finalizar e
+// iniciar outro bot") — quem foi ligado é o bot de origem, então o chamado roda mesmo desligado.
+const podeRodar = (bot, sessao) => !!bot && (bot.ativo === true || sessao?.campos?.viaBot === true);
 
 // ---------- envio (Evolution) ----------
 async function evolution(rota, corpo) {
@@ -187,6 +194,7 @@ async function escolherComIA(opcoes, mensagem) {
 }
 
 async function aplicarAcao(phone, dados) {
+  if (dados.tipo === 'fechar_conversa') { await fecharConversa(phone, { pararBots: false }); return; }
   const leads = await rest(`leads?company_id=eq.${COMPANY_ID}&phone=eq.${encodeURIComponent(phone)}&select=id,tags&limit=1`).catch(() => null);
   const lead = leads?.[0];
   if (!lead) return;
@@ -207,9 +215,8 @@ async function executar(phone, bot, passoId, sessao, vars, { emLinha = true } = 
   let estadoAgente = await lerEstado(phone).catch(() => null);
   for (let n = 0; n < MAX_PASSOS_POR_RODADA; n++) {
     const passo = (bot.passos || []).find((p) => p.id === atual);
-    if (!passo) { // fim do caminho
-      await encerrarSessao(sessao);
-      await contar(bot, 'concluidos');
+    if (!passo) { // fim do caminho (ou "Finalizar"): volta pro bot de origem, se houver
+      await terminar(phone, bot, sessao, vars);
       return;
     }
     const d = passo.dados || {};
@@ -300,13 +307,22 @@ async function executar(phone, bot, passoId, sessao, vars, { emLinha = true } = 
         await aplicarAcao(phone, d).catch((e) => console.warn('[bots] ação:', e.message));
         break;
       case 'iniciar_bot': {
+        // Com a saída "Próximo" ligada: quando o outro bot terminar, ESTE bot continua por ela.
+        // Sem ela: passa a conversa de vez (como antes).
         const outro = d.botId ? await lerBot(d.botId) : null;
-        await encerrarSessao(sessao);
-        await contar(bot, 'concluidos');
-        if (outro) await iniciar(phone, outro, vars);
+        if (!outro?.inicio) { console.warn(`[bots] "${bot.nome}": bot para iniciar não existe ou não tem passo inicial.`); break; }
+        await chamarOutroBot(phone, bot, outro, sessao, vars, s.proximo ?? null);
         return;
       }
-      case 'fim':
+      case 'fim': {
+        // "Finalizar": só parar, ou parar e iniciar outro bot.
+        if (d.depois === 'bot' && d.botId) {
+          const outro = await lerBot(d.botId);
+          if (outro?.inicio) { await chamarOutroBot(phone, bot, outro, sessao, vars, null); return; }
+        }
+        proximo = null;
+        break;
+      }
       default:
         proximo = null;
     }
@@ -314,6 +330,37 @@ async function executar(phone, bot, passoId, sessao, vars, { emLinha = true } = 
     if (sessao?.id) sessao = await gravarSessao(phone, sessao, { botId: bot.id, passo: atual, vars, esperando: null });
   }
   console.warn(`[bots] "${bot.nome}" passou de ${MAX_PASSOS_POR_RODADA} passos seguidos — parado (provável laço no desenho).`);
+  await encerrarSessao(sessao);
+}
+
+// Passa a conversa para `outro`. Se `voltarPara` (passo deste bot) vier, guarda na pilha pra continuar
+// por ele quando o outro bot terminar.
+async function chamarOutroBot(phone, bot, outro, sessao, vars, voltarPara) {
+  const pilha = Array.isArray(sessao?.campos?.pilha) ? [...sessao.campos.pilha] : [];
+  if (voltarPara) {
+    if (pilha.length >= 5) console.warn('[bots] muitos bots encadeados — não vai voltar ao bot de origem.');
+    else pilha.push({ botId: bot.id, passo: voltarPara, viaBot: sessao?.campos?.viaBot === true });
+  } else {
+    await contar(bot, 'concluidos');
+  }
+  const nova = await gravarSessao(phone, sessao, { botId: outro.id, passo: outro.inicio, vars, esperando: null, pilha, viaBot: true, iniciadaEm: new Date().toISOString() });
+  await contar(outro, 'lancados');
+  await executar(phone, outro, outro.inicio, nova, vars);
+}
+
+// O bot terminou. Se foi chamado por outro bot com "Próximo", continua o de origem; senão encerra.
+async function terminar(phone, bot, sessao, vars) {
+  await contar(bot, 'concluidos');
+  const pilha = Array.isArray(sessao?.campos?.pilha) ? [...sessao.campos.pilha] : [];
+  while (pilha.length) {
+    const topo = pilha.pop();
+    const pai = await lerBot(topo.botId);
+    if (pai && (pai.ativo === true || topo.viaBot) && (pai.passos || []).some((p) => p.id === topo.passo)) {
+      const s = await gravarSessao(phone, sessao, { botId: pai.id, passo: topo.passo, vars, esperando: null, pilha, viaBot: topo.viaBot === true });
+      await executar(phone, pai, topo.passo, s, vars);
+      return;
+    }
+  }
   await encerrarSessao(sessao);
 }
 
@@ -327,11 +374,11 @@ async function esperarRespostaNaCondicao(phone, bot, passo, sessao, vars) {
   await gravarSessao(phone, sessao, { botId: bot.id, passo: passo.id, vars, esperando: { tipo: 'condicao', passo: passo.id } });
 }
 
-async function iniciar(phone, bot, vars) {
+async function iniciar(phone, bot, vars, { viaBot = false } = {}) {
   if (!bot.inicio) return false;
   const existente = await lerSessao(phone);
   await encerrarSessao(existente); // um bot por conversa: o novo substitui o anterior
-  const sessao = await gravarSessao(phone, null, { botId: bot.id, passo: bot.inicio, vars, esperando: null, iniciadaEm: new Date().toISOString() });
+  const sessao = await gravarSessao(phone, null, { botId: bot.id, passo: bot.inicio, vars, esperando: null, iniciadaEm: new Date().toISOString(), pilha: [], viaBot });
   await contar(bot, 'lancados');
   await executar(phone, bot, bot.inicio, sessao, vars);
   return true;
@@ -346,13 +393,16 @@ export async function processarMensagemBots({ phone, text, msg, senderName }) {
     // Marca a hora da mensagem (pra saber o que é "nova conversa").
     const estado = await lerEstado(phone).catch(() => null);
     const anterior = estado?.campos?.ultimaEntradaEm ? new Date(estado.campos.ultimaEntradaEm).getTime() : 0;
-    await gravarEstado(phone, estado, { ultimaEntradaEm: new Date().toISOString() }).catch(() => null);
-    const novaConversa = !anterior || Date.now() - anterior > NOVA_CONVERSA_HORAS * 3600000;
+    // "Fechar conversa": a primeira mensagem depois de fechada também é conversa nova. A marca sai aqui.
+    const fechadaEm = estado?.campos?.conversaFechadaEm ? new Date(estado.campos.conversaFechadaEm).getTime() : 0;
+    const estavaFechada = fechadaEm > 0 && fechadaEm >= anterior;
+    await gravarEstado(phone, estado, { ultimaEntradaEm: new Date().toISOString(), ...(fechadaEm ? { conversaFechadaEm: null } : {}) }).catch(() => null);
+    const novaConversa = estavaFechada || !anterior || Date.now() - anterior > NOVA_CONVERSA_HORAS * 3600000;
 
     const sessao = await lerSessao(phone);
     if (sessao) {
       const bot = await lerBot(sessao.campos?.botId);
-      if (!bot || bot.ativo !== true) { await encerrarSessao(sessao); }
+      if (!podeRodar(bot, sessao)) { await encerrarSessao(sessao); }
       else {
         const esp = sessao.campos?.esperando;
         if (esp?.tipo === 'condicao') {
@@ -399,7 +449,7 @@ export async function retomarBotsVencidos() {
       const esp = sessao.campos?.esperando;
       if (!esp) continue;
       const bot = await lerBot(sessao.campos.botId);
-      if (!bot || bot.ativo !== true) { await encerrarSessao(sessao); continue; }
+      if (!podeRodar(bot, sessao)) { await encerrarSessao(sessao); continue; }
       const phone = sessao.titulo;
       const vars = sessao.campos.vars || {};
       if (esp.tipo === 'tempo' && esp.ate && esp.ate <= agora) {
@@ -442,4 +492,16 @@ export async function iniciarBotManual({ phone, botId, nome, atendenteId }) {
   if (bot.ativo !== true) throw Object.assign(new Error('Esse bot está desligado.'), { status: 409 });
   if (!bot.inicio) throw Object.assign(new Error('Esse bot não tem passo inicial.'), { status: 409 });
   await iniciar(String(phone).replace(/\D/g, ''), bot, { nome: nome || '', ultimaMensagem: '', atendenteId: atendenteId || null });
+}
+
+// ---------- usados pelas regras das etapas (api/_lib/regras-etapa.js) ----------
+// A regra foi criada pelo usuário na etapa: isso conta como "ligar" o bot (roda mesmo desligado).
+export async function iniciarBotPorRegra(phone, botId, nome) {
+  const bot = await lerBot(botId);
+  if (!bot?.inicio) throw new Error('bot não existe ou não tem passo inicial');
+  await iniciar(String(phone).replace(/\D/g, ''), bot, { nome: nome || '', ultimaMensagem: '' }, { viaBot: true });
+}
+export async function enviarMensagemPorRegra(phone, dados, vars = {}) {
+  const estado = await lerEstado(phone).catch(() => null);
+  await enviarMensagem(phone, dados, vars, estado);
 }

@@ -106,6 +106,10 @@ export function importarKommo(json: any): Omit<Bot, 'id' | 'lancados' | 'conclui
       case 'action': {
         if (pr.name === 'set_tag' && Array.isArray(pr.params?.value)) {
           passos.push({ id: meuId, tipo: 'acao', x: pos.x, y: pos.y, dados: { tipo: 'tag_add', valor: pr.params.value.join(', ') }, saidas: { proximo: gotoFinal } });
+        } else if (pr.name === 'unset_tag' && Array.isArray(pr.params?.value)) {
+          passos.push({ id: meuId, tipo: 'acao', x: pos.x, y: pos.y, dados: { tipo: 'tag_remove', valor: pr.params.value.join(', ') }, saidas: { proximo: gotoFinal } });
+        } else if (/close.?talk|talk.?close/i.test(String(pr.name || ''))) {
+          passos.push({ id: meuId, tipo: 'acao', x: pos.x, y: pos.y, dados: { tipo: 'fechar_conversa' }, saidas: { proximo: gotoFinal } });
         } else {
           avisos.push(`Ação "${pr.name}" do Kommo não existe no CRM e foi pulada.`);
           alias[meuId] = gotoFinal;

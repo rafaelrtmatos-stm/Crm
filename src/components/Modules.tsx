@@ -1,4 +1,6 @@
 import { ModoConversaSelector } from './robozinho/ModoConversaSelector';
+import { lerConversaFechada, fecharConversa } from '../lib/conversa';
+import { RegrasEtapaModal } from './funil/RegrasEtapaModal';
 import { useGravadorAudio, formatarDuracao } from '../lib/gravadorAudio';
 import { excluirConversaComBackup } from '../lib/arquivoConversas';
 import { ConversasArquivadasModal } from './ConversasArquivadasModal';
@@ -41,7 +43,7 @@ import {
   Columns3,
   Square,
   Clock, 
-  MessageSquare, 
+  MessageSquare, MessageSquareOff,
   Plus, 
   Search, 
   Filter, 
@@ -5726,28 +5728,60 @@ export const ChatPanel = ({
       setIsGroup(true);
       return;
     }
-    if (!digits) {
-      setIsGroup(false);
-      return;
-    }
+    // Conversa normal: volta para o modo individual na hora (antes ficava preso no modo grupo
+    // ao trocar de um grupo para uma conversa normal, porque só existia o "liga", nunca o "desliga").
+    setIsGroup(false);
+    if (!digits) return;
+    let atual = true;
     supabase
       .from('whatsapp_groups')
       .select('id, group_jid')
       .eq('company_id', 'rafa-arts')
       .then(({ data }) => {
-        if (data && data.length > 0) {
-          const match = data.some((g: any) => {
-            const gd = (g.group_jid || '').replace('@g.us', '').replace(/\D/g, '');
-            return gd && (gd === digits || digits.includes(gd) || gd.includes(digits));
-          });
-          if (match) setIsGroup(true);
-        }
+        if (!atual || !data?.length) return;
+        // Comparação exata: "contém" fazia um telefone curto casar com o ID de algum grupo.
+        const match = data.some((g: any) => (g.group_jid || '').replace('@g.us', '').replace(/\D/g, '') === digits);
+        if (match) setIsGroup(true);
       });
+    return () => { atual = false; };
   }, [conversation?.phone, conversation?.id]);
+
+  // "Fechar conversa" (src/lib/conversa.ts): o lead fica na etapa; a próxima mensagem do cliente é conversa nova.
+  const [conversaFechadaEm, setConversaFechadaEm] = useState<string | null>(null);
+  const [fechandoConversa, setFechandoConversa] = useState(false);
+  useEffect(() => {
+    let vivo = true;
+    if (isGroup || !conversation?.phone) { setConversaFechadaEm(null); return; }
+    lerConversaFechada(conversation.phone).then(d => { if (vivo) setConversaFechadaEm(d); }).catch(() => {});
+    return () => { vivo = false; };
+  }, [conversation?.phone, isGroup, messages.length]);
+  const handleFecharConversa = async () => {
+    if (!conversation?.phone || fechandoConversa) return;
+    setShowQuickActions(false);
+    if (!(await showConfirm('Fechar esta conversa? O lead continua na mesma etapa. Se houver bot rodando, ele para. A próxima mensagem do cliente conta como conversa nova.'))) return;
+    setFechandoConversa(true);
+    try {
+      await fecharConversa(conversation.phone, user?.id);
+      setConversaFechadaEm(new Date().toISOString());
+      onLeadPatched?.(conversation.id, { waitingSince: undefined, unread: false });
+      limparNotificacaoPendente();
+    } catch (err: any) {
+      showAlert(err?.message || 'Não foi possível fechar a conversa.');
+    } finally {
+      setFechandoConversa(false);
+    }
+  };
 
   useEffect(() => {
     if (isGroup && (sidebarActiveTab === 'data' || sidebarActiveTab === 'notes' || sidebarActiveTab === 'tasks')) {
       setSidebarActiveTab('participants');
+    }
+    // Saiu de um grupo para uma conversa normal: tira a aba de grupo (integrantes/mídias do grupo).
+    if (!isGroup && (sidebarActiveTab === 'participants' || sidebarActiveTab === 'media')) {
+      setSidebarActiveTab('sales');
+    }
+    if (!isGroup && ((activeTab as string) === 'participants' || (activeTab as string) === 'media')) {
+      setActiveTab('chat');
     }
   }, [isGroup]);
 
@@ -8495,6 +8529,30 @@ export const ChatPanel = ({
                     );
                   })()}
 
+                  {/* Fechar conversa (como no Kommo): não muda a etapa; a próxima mensagem do cliente é conversa nova */}
+                  {!isGroup && conversation?.phone && (
+                    <div className="border-b border-white/10 pb-1 mb-1">
+                      <button
+                        type="button"
+                        onClick={handleFecharConversa}
+                        disabled={fechandoConversa || !!conversaFechadaEm}
+                        className={cn(
+                          "w-full text-left px-3 py-2 rounded-xl text-[11px] font-bold flex items-center justify-between gap-2.5 transition-all cursor-pointer border",
+                          conversaFechadaEm
+                            ? "bg-white/5 text-white/40 border-white/10 cursor-default"
+                            : "bg-slate-500/15 hover:bg-slate-500/25 text-slate-200 border-slate-400/30 active:scale-95"
+                        )}
+                        title="Encerra a conversa sem mudar a etapa do lead"
+                      >
+                        <div className="flex items-center gap-2">
+                          <MessageSquareOff size={15} className="shrink-0" />
+                          <span>{fechandoConversa ? 'Fechando...' : conversaFechadaEm ? 'Conversa fechada' : 'Fechar conversa'}</span>
+                        </div>
+                        {conversaFechadaEm && <span className="text-[9px] font-black uppercase bg-white/10 px-1.5 py-0.5 rounded">Fechada</span>}
+                      </button>
+                    </div>
+                  )}
+
                   {activeTab !== 'chat' && (
                     <button
                       type="button"
@@ -9244,6 +9302,12 @@ export const ChatPanel = ({
               <div className="p-2 sm:p-2.5 bg-slate-950/90 border-t border-white/10 space-y-1.5 flex-shrink-0 backdrop-blur-xl">
                 {/* BARRA DE AÇÕES DE IA (Sugerir resposta & Melhorar texto) */}
                 <div className="flex items-center gap-1.5 pb-0.5 overflow-x-auto no-scrollbar flex-nowrap">
+                  {conversaFechadaEm && !isGroup && (
+                    <span className="shrink-0 text-[9.5px] font-black uppercase tracking-wider px-2 py-1 rounded-lg border bg-white/5 border-white/10 text-white/50 flex items-center gap-1"
+                      title={`Conversa fechada em ${new Date(conversaFechadaEm).toLocaleString('pt-BR')}. A próxima mensagem do cliente abre uma conversa nova.`}>
+                      <MessageSquareOff size={11} /> Fechada
+                    </span>
+                  )}
                   {/* Menu do modo: tocar em "Sugestões" abre as categorias (Follow-up, Orçamento, Agradecimento, Geral) */}
                   <div className="relative shrink-0 flex items-center" ref={suggestBtnRef as any}>
                     <ModoConversaSelector phone={conversation?.phone} nome={conversation?.name} userId={user?.id} onModoChange={setModoConversa}
@@ -10972,6 +11036,8 @@ export const CRMModule = ({ currentCompany, user }: { currentCompany: Company | 
   };
 
   const [isConfiguringFunnel, setIsConfiguringFunnel] = useState(false);
+  // Regras da etapa (gatilhos como no Kommo) — components/funil/RegrasEtapaModal.tsx
+  const [regrasDaEtapa, setRegrasDaEtapa] = useState<FunnelStage | null>(null);
   const [editingFunnel, setEditingFunnel] = useState<Funnel | null>(null);
   // Modo de seleção múltipla no Kanban -- liga/desliga os checkboxes nos cards pra
   // permitir excluir vários leads de uma vez (em vez de um por um). Limpa a seleção
@@ -12760,6 +12826,8 @@ export const CRMModule = ({ currentCompany, user }: { currentCompany: Company | 
         )}
       </AnimatePresence>
 
+      <RegrasEtapaModal etapa={regrasDaEtapa} onFechar={() => setRegrasDaEtapa(null)}
+        onSalvo={regras => { const id = regrasDaEtapa?.id; setStages(ss => ss.map(x => x.id === id ? { ...x, automations: { ...(x.automations || {}), regras } } : x)); }} />
       <Modal 
         isOpen={isConfiguringFunnel} 
         onClose={() => setIsConfiguringFunnel(false)} 
@@ -12869,7 +12937,7 @@ export const CRMModule = ({ currentCompany, user }: { currentCompany: Company | 
                          <p className="text-[9px] text-white/20 font-black uppercase tracking-widest mt-1">
                            Ordem: {idx + 1} • {stage.isInitial ? 'Inicial' : stage.isFinal ? 'Venda' : 'Negociação'}
                            {stage.isActive === false && <span className="text-rose-400"> • Inativa</span>}
-                           {stage.automations?.createTask && <span className="text-amber-400"> • Automação ativa</span>}
+                           {(() => { const n = (stage.automations?.regras || []).filter(r => r.ativa !== false).length; return n ? <span className="text-amber-400"> • {n} regra{n > 1 ? 's' : ''}</span> : null; })()}
                          </p>
                       </div>
                       <div className="flex gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
@@ -12885,9 +12953,9 @@ export const CRMModule = ({ currentCompany, user }: { currentCompany: Company | 
                            variant="ghost"
                            size="sm"
                            icon={Zap}
-                           className={cn("p-1 h-8 w-8", stage.automations?.createTask ? "text-amber-400" : "text-white/30")}
-                           title={stage.automations?.createTask ? "Automação ativa — clique para desativar" : "Ativar automação (criar tarefa ao entrar na etapa)"}
-                           onClick={() => handleToggleStageAutomation(stage)}
+                           className={cn("p-1 h-8 w-8", (stage.automations?.regras || []).some(r => r.ativa !== false) ? "text-amber-400" : "text-white/30")}
+                           title="Regras da etapa (iniciar bot, fechar conversa, tarefa, etiqueta...)"
+                           onClick={() => setRegrasDaEtapa(stage)}
                          />
                          <Button
                            variant="ghost"

@@ -14,7 +14,7 @@ import { supabase } from '../../supabase';
 import { Bot, Passo, TipoPasso, Gatilho, INFO_PASSO, saidasDoPasso, novoPasso, salvarBot, enviarMidiaBot, rotuloCondicao, guardarMidiaPorId } from '../../lib/bots';
 import { Toggle, inputCls, labelCls } from '../robozinho/ui';
 import { useGravadorAudio, formatarDuracao } from '../../lib/gravadorAudio';
-import { carregarMensagensRapidas, QuickReply } from '../../lib/quickRepliesStorage';
+import { SeletorMensagemRapida } from './SeletorMensagemRapida';
 import { CampoComVariaveis } from './CampoComVariaveis';
 import { organizarPassos, jsonDoBot, baixarJson, JanelaJson, PreviaBot, ListaDoBot, PreviaMidia, ordemDoFluxo, alturaEstimada } from './BotFerramentas';
 import { FioBot, CORES_FIO, IconePasso, GRUPOS_MENU, type DadosFio } from './FioBot';
@@ -31,8 +31,9 @@ const resumo = (p: Passo): string => {
     case 'condicao_ia': return `${(d.opcoes || []).length} opção(ões)`;
     case 'condicao': return `${(d.regras || []).length} regra(s)`;
     case 'validacao': return `Formato: ${d.formato}`;
-    case 'acao': return `${d.tipo === 'tag_add' ? 'Adicionar etiqueta' : d.tipo === 'tag_remove' ? 'Remover etiqueta' : 'Mudar etapa'}: ${d.valorNome || d.valor || '—'}`;
+    case 'acao': return d.tipo === 'fechar_conversa' ? 'Fechar conversa' : `${d.tipo === 'tag_add' ? 'Adicionar etiqueta' : d.tipo === 'tag_remove' ? 'Remover etiqueta' : 'Mudar etapa'}: ${d.valorNome || d.valor || '—'}`;
     case 'iniciar_bot': return d.botNome || 'Escolha o bot';
+    case 'fim': return d.depois === 'bot' ? `Para e inicia: ${d.botNome || 'escolha o bot'}` : 'Só parar';
     default: return '';
   }
 };
@@ -117,32 +118,6 @@ const NoInicio = ({ data }: NodeProps) => (
 
 const tiposNo = { passo: NoPasso, inicio: NoInicio };
 const tiposFio = { fio: FioBot };
-
-// Escolher uma Mensagem rápida (Integrações → Mensagens rápidas). O bot usa o texto e a imagem dela na
-// hora de enviar — o arquivo não é copiado, e se a mensagem rápida mudar, o bot já manda a nova.
-const SeletorMensagemRapida = ({ valor, onChange }: { valor?: { id: string; titulo?: string } | null; onChange: (v: { id: string; titulo: string } | null) => void }) => {
-  const [lista, setLista] = useState<QuickReply[] | null>(null);
-  useEffect(() => { carregarMensagensRapidas().then(setLista).catch(() => setLista([])); }, []);
-  const atual = valor ? lista?.find(q => q.id === valor.id) : null;
-  return (
-    <div className="p-2.5 rounded-xl bg-amber-500/5 border border-amber-500/20 space-y-2">
-      <label className={cn(labelCls, 'flex items-center gap-1.5')}><Zap size={12} className="text-amber-300" /> Mensagem rápida</label>
-      <select value={valor?.id || ''} onChange={e => { const q = lista?.find(x => x.id === e.target.value); onChange(q ? { id: q.id, titulo: q.title } : null); }}
-        className={cn(inputCls, 'bg-slate-900')}>
-        <option value="">— Não usar (escrever abaixo) —</option>
-        {(lista || []).map(q => <option key={q.id} value={q.id}>{q.title}{q.shortcut ? ` (${q.shortcut})` : ''}{q.imageUrl ? ' 🖼' : ''}</option>)}
-      </select>
-      {valor && !lista && <p className="text-[11px] text-white/40">Carregando...</p>}
-      {valor && lista && !atual && <p className="text-[11px] text-amber-300 flex items-center gap-1"><AlertTriangle size={12} /> Essa mensagem rápida foi apagada. Escolha outra.</p>}
-      {atual && (
-        <div className="rounded-lg overflow-hidden border border-white/10 bg-slate-950">
-          {atual.imageUrl && <img src={atual.imageUrl} alt="" className="w-full max-h-48 object-cover" />}
-          <p className="px-2.5 py-2 text-xs text-white/80 whitespace-pre-wrap">{atual.text}</p>
-        </div>
-      )}
-    </div>
-  );
-};
 
 // ---------------- painel de edição ----------------
 const Formulario = ({ passo, onChange, bots, etapas }: { passo: Passo; onChange: (p: Passo) => void; bots: Bot[]; etapas: { id: string; nome: string }[] }) => {
@@ -393,10 +368,12 @@ const Formulario = ({ passo, onChange, bots, etapas }: { passo: Passo; onChange:
           <div>
             <label className={labelCls}>Ação</label>
             <select value={d.tipo} onChange={e => set({ tipo: e.target.value, valor: '', valorNome: '' })} className={cn(inputCls, 'bg-slate-900')}>
-              <option value="tag_add">Adicionar etiqueta</option><option value="tag_remove">Remover etiqueta</option><option value="etapa">Mudar etapa do funil</option>
+              <option value="tag_add">Adicionar etiqueta</option><option value="tag_remove">Remover etiqueta</option><option value="etapa">Mudar etapa do funil</option><option value="fechar_conversa">Fechar conversa</option>
             </select>
           </div>
-          {d.tipo === 'etapa' ? (
+          {d.tipo === 'fechar_conversa' ? (
+            <p className="text-[11px] text-white/50 leading-relaxed">Fecha a conversa sem mudar a etapa do lead. A próxima mensagem do cliente conta como conversa nova. Este bot continua pelo "Próximo", se estiver ligado.</p>
+          ) : d.tipo === 'etapa' ? (
             <select value={d.valor} onChange={e => set({ valor: e.target.value, valorNome: etapas.find(x => x.id === e.target.value)?.nome || '' })} className={cn(inputCls, 'bg-slate-900')}>
               <option value="">Escolha a etapa</option>
               {etapas.map(x => <option key={x.id} value={x.id}>{x.nome}</option>)}
@@ -412,8 +389,32 @@ const Formulario = ({ passo, onChange, bots, etapas }: { passo: Passo; onChange:
           <label className={labelCls}>Bot</label>
           <select value={d.botId} onChange={e => set({ botId: e.target.value, botNome: bots.find(b => b.id === e.target.value)?.nome || '' })} className={cn(inputCls, 'bg-slate-900')}>
             <option value="">Escolha</option>
-            {bots.map(b => <option key={b.id} value={b.id}>{b.nome}</option>)}
+            {bots.map(b => <option key={b.id} value={b.id}>{b.nome}{b.ativo ? '' : ' (desligado)'}</option>)}
           </select>
+          <p className="text-[11px] text-white/50 leading-relaxed mt-2">Ligue a saída <b className="text-white/70">"Quando o outro bot terminar"</b> para este bot continuar depois. Sem ela, a conversa passa de vez para o outro bot. O bot chamado roda mesmo se estiver desligado.</p>
+        </div>
+      );
+    case 'fim':
+      return (
+        <div className="space-y-3">
+          <div>
+            <label className={labelCls}>Ao finalizar</label>
+            <div className="grid grid-cols-2 gap-1.5">
+              {([['parar', 'Só parar'], ['bot', 'Parar e iniciar outro bot']] as const).map(([v, t]) => (
+                <button key={v} type="button" onClick={() => set({ depois: v })}
+                  className={cn('h-9 px-2 rounded-xl border text-[11px] font-bold', (d.depois || 'parar') === v ? 'bg-white/10 border-white/40 text-white' : 'bg-white/5 border-white/10 text-white/60 hover:text-white')}>{t}</button>
+              ))}
+            </div>
+          </div>
+          {d.depois === 'bot' ? (
+            <div>
+              <label className={labelCls}>Bot</label>
+              <select value={d.botId || ''} onChange={e => set({ botId: e.target.value, botNome: bots.find(b => b.id === e.target.value)?.nome || '' })} className={cn(inputCls, 'bg-slate-900')}>
+                <option value="">Escolha</option>
+                {bots.map(b => <option key={b.id} value={b.id}>{b.nome}{b.ativo ? '' : ' (desligado)'}</option>)}
+              </select>
+            </div>
+          ) : <p className="text-xs text-white/50">Encerra o bot nessa conversa.</p>}
         </div>
       );
     default:
@@ -600,14 +601,22 @@ const EditorInterno = ({ bot, bots, onVoltar }: { bot: Bot; bots: Bot[]; onVolta
     setMenu({ x: window.innerWidth / 2 - 112, y: Math.max(80, window.innerHeight / 2 - 190), origem: { no: passoSel.id, saida }, aoLado: true } as any);
   };
 
+  // Salvar NÃO fecha o editor: grava e continua aqui. O id volta do banco para que o 2º "Salvar"
+  // de um bot novo atualize o mesmo bot (e não crie uma cópia).
+  const [botId, setBotId] = useState<string | undefined>(bot.id || undefined);
+  const salvouAlguma = useRef(false);
+  const [salvoAgora, setSalvoAgora] = useState(false);
   const salvar = async () => {
     if (!nome.trim()) { showAlert('Dê um nome ao bot.'); return; }
     if (ativo && !inicio) { showAlert('Ligue o "Iniciar robô" a um passo antes de ativar.'); return; }
     setSalvando(true);
     try {
-      await salvarBot({ id: bot.id || undefined, nome, ativo, gatilhos, inicio, passos, lancados: bot.lancados, concluidos: bot.concluidos });
+      const id = await salvarBot({ id: botId, nome, ativo, gatilhos, inicio, passos, lancados: bot.lancados, concluidos: bot.concluidos });
+      setBotId(id);
+      salvouAlguma.current = true;
       setAlterado(false);
-      onVoltar(true);
+      setSalvoAgora(true);
+      setTimeout(() => setSalvoAgora(false), 2000);
     } catch (err) {
       console.error(err);
       showAlert('Não foi possível salvar o bot.');
@@ -618,7 +627,7 @@ const EditorInterno = ({ bot, bots, onVoltar }: { bot: Bot; bots: Bot[]; onVolta
 
   const voltar = async () => {
     if (alterado && !(await showConfirm('Sair sem salvar as alterações?'))) return;
-    onVoltar(false);
+    onVoltar(salvouAlguma.current);
   };
 
   const conteudo = (
@@ -646,8 +655,8 @@ const EditorInterno = ({ bot, bots, onVoltar }: { bot: Bot; bots: Bot[]; onVolta
           <Toggle ligado={ativo} onChange={v => mudar(() => setAtivo(v))} />
           <Button variant="secondary" icon={Plus} onClick={() => setMenu({ x: window.innerWidth / 2, y: window.innerHeight / 2 })}>Passo</Button>
           {/* Cancelar: sai sem salvar nada, sem perguntar (o que não foi salvo é descartado). */}
-          <button type="button" onClick={() => onVoltar(false)} className="h-9 px-3 rounded-xl text-xs font-bold text-white/60 hover:text-white hover:bg-white/5 border border-white/10" title="Sair sem salvar">Cancelar</button>
-          <Button icon={Save} onClick={salvar} disabled={salvando}>{salvando ? 'Salvando...' : 'Salvar'}</Button>
+          <button type="button" onClick={() => onVoltar(salvouAlguma.current)} className="h-9 px-3 rounded-xl text-xs font-bold text-white/60 hover:text-white hover:bg-white/5 border border-white/10" title="Sair sem salvar">Cancelar</button>
+          <Button icon={Save} onClick={salvar} disabled={salvando}>{salvando ? 'Salvando...' : salvoAgora ? 'Salvo ✓' : 'Salvar'}</Button>
         </div>
       </div>
 
@@ -781,7 +790,7 @@ const EditorInterno = ({ bot, bots, onVoltar }: { bot: Bot; bots: Bot[]; onVolta
               </div>
             </div>
             <p className="text-[11px] text-white/40">{INFO_PASSO[passoSel.tipo].descricao}</p>
-            <Formulario passo={passoSel} bots={bots.filter(b => b.id !== bot.id)} etapas={etapas}
+            <Formulario passo={passoSel} bots={bots.filter(b => b.id !== botId)} etapas={etapas}
               onChange={novo => mudar(() => setPassos(ps => ps.map(p => p.id === novo.id ? novo : p)))} />
             {saidasDoPasso(passoSel).length > 0 && (
               <div className="space-y-1.5 pt-2 border-t border-white/10">

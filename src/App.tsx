@@ -119,6 +119,7 @@ import { PontoApp } from './components/ponto/PontoApp';
 import { AvisoSemMensagens } from './components/AvisoSemMensagens';
 import { FINANCEIRO_TABS, canSeeFinanceiroTab } from './lib/financeiroTabs';
 import { SEM_CRM_MESSAGES } from './lib/flags';
+import { useDispararRegrasEtapa } from './lib/regrasEtapa';
 import { normalizarTelefoneBR, variantesTelefoneBR, chaveDoContato, nomeEhPlaceholder } from './lib/phone';
 
 export { AppContext, useApp, type MainTab, type AppContextType };
@@ -587,6 +588,8 @@ export default function App() {
     return () => { supabase.removeChannel(channel); };
   }, []);
   const [user, setUser] = useState<AppUser | null>(null);
+  // Regras das etapas do funil: roda na hora quando um lead entra numa etapa com regra (src/lib/regrasEtapa.ts).
+  useDispararRegrasEtapa(user?.id);
 
   // Cache local do usuario logado — permite continuar logado (com os dados da ultima sincronizacao)
   // mesmo sem internet, depois de ja ter logado online pelo menos uma vez.
