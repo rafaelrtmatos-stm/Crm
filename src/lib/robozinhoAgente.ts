@@ -1,3 +1,4 @@
+import { normalizarTelefoneBR } from './phone';
 // Configuração do "agente" do Robozinho Rafa: instruções, ações e resposta automática.
 //
 // Fica salva dentro de robozinho_config.whatsapp_qr_integration.agente (mesmo JSON que já guarda os
@@ -266,8 +267,12 @@ export function assinarConhecimento(onChange: () => void): () => void {
 
 export const telefoneChave = (phone: string) => String(phone || '').replace(/\D/g, '');
 
+// O servidor guarda o estado pelo número no formato do WhatsApp (55 + DDD + 9 + número).
+// Lead salvo sem o 55 (ou sem o 9) gravava o modo numa chave que o servidor nunca lia.
+const chaveDoEstado = (phone: string) => { const d = telefoneChave(phone); return d.length >= 10 && d.length <= 13 ? normalizarTelefoneBR(d) : d; };
+
 export async function lerModoConversa(phone: string): Promise<ModoConversa | null> {
-  const chave = telefoneChave(phone);
+  const chave = chaveDoEstado(phone);
   if (!chave) return null;
   const { data } = await supabase.from('robozinho_knowledge').select('campos')
     .eq('company_id', COMPANY_ID).eq('tipo', 'agente_estado').eq('titulo', chave)
@@ -277,7 +282,7 @@ export async function lerModoConversa(phone: string): Promise<ModoConversa | nul
 }
 
 export async function salvarModoConversa(phone: string, modo: ModoConversa): Promise<void> {
-  const chave = telefoneChave(phone);
+  const chave = chaveDoEstado(phone);
   if (!chave) return;
   const { data } = await supabase.from('robozinho_knowledge').select('id, campos')
     .eq('company_id', COMPANY_ID).eq('tipo', 'agente_estado').eq('titulo', chave)
@@ -285,7 +290,8 @@ export async function salvarModoConversa(phone: string, modo: ModoConversa): Pro
   const atual = data?.[0];
   const agora = new Date().toISOString();
   const { error } = atual
-    ? await supabase.from('robozinho_knowledge').update({ campos: { ...(atual.campos || {}), modo }, updated_at: agora }).eq('id', atual.id)
+    // Escolheu "Agente de IA" agora: ele assume já (tira a pausa de "atendente respondeu há pouco").
+    ? await supabase.from('robozinho_knowledge').update({ campos: { ...(atual.campos || {}), modo, ...(modo === 'agente' ? { ultimoHumanoEm: null } : {}) }, updated_at: agora }).eq('id', atual.id)
     : await supabase.from('robozinho_knowledge').insert({ company_id: COMPANY_ID, tipo: 'agente_estado', titulo: chave, conteudo: '', campos: { modo }, status: 'approved', updated_at: agora, created_by_name: 'Robozinho (modo da conversa)' });
   if (error) throw error;
 }

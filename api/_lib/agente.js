@@ -1,13 +1,13 @@
 // Robozinho Rafa — AGENTE DE IA (resposta automática no WhatsApp).
 //
 // Chamado pelo webhook (api/whatsapp-webhook.js), sempre em segundo plano (waitUntil), para cada
-// mensagem NOVA recebida de cliente individual. Só envia alguma coisa se TODAS forem verdade:
-//   1. "Robozinho Rafa ativo" ligado (robozinho_config.is_active)
-//   2. "Resposta do agente" ligada (agente.respostaAutomatica.ativa) — nasce DESLIGADA
-//   3. a conversa está no modo "Agente de IA" (escolhido no chat, ou modo padrão da aba)
-//   4. o número não está em "Nunca responder a"
-//   5. o tipo de contato está liberado (meus contatos / veio de anúncio / todos os outros)
-//   6. nenhum atendente respondeu essa conversa nas últimas X horas
+// mensagem NOVA recebida de cliente individual. Responde em dois casos:
+//   A. Agente de IA escolhido NESTA conversa (menu do chat) — responde mesmo com as chaves gerais
+//      desligadas: escolher o agente para um contato já é a autorização.
+//   B. Pelas chaves gerais: "Robozinho Rafa ativo" + "Resposta do agente" ligados, modo padrão "Agente
+//      de IA" e o tipo de contato liberado (meus contatos / veio de anúncio / todos os outros).
+// Nos dois casos: o número não pode estar em "Nunca responder a" e nenhum atendente pode ter
+// respondido essa conversa nas últimas X horas.
 // As SUGESTÕES do chat não passam por aqui (são outra coisa, sempre no clique do atendente).
 //
 // Estado de cada conversa: robozinho_knowledge tipo 'agente_estado' (titulo = telefone, campos = estado).
@@ -249,23 +249,24 @@ export async function responderComoAgente({ phone, text, msg, senderName }) {
   try {
     if (!phone || !text) return;
     const { ativo, qr } = await carregarConfigRobozinho();
-    if (!ativo) return;
     const agente = lerAgente(qr);
     const ra = agente.respostaAutomatica;
-    if (!ra.ativa) return;
     if (ra.nuncaResponder.includes(phone)) return;
 
     let estado = await lerEstado(phone);
-    const modo = estado?.campos?.modo || ra.modoPadrao;
-    if (modo !== 'agente') return;
+    const escolhidoNaConversa = estado?.campos?.modo === 'agente';
+    const peloGeral = ativo && ra.ativa && (estado?.campos?.modo || ra.modoPadrao) === 'agente';
+    if (!escolhidoNaConversa && !peloGeral) return;
 
     const ultimoHumano = estado?.campos?.ultimoHumanoEm ? new Date(estado.campos.ultimoHumanoEm).getTime() : 0;
     if (ultimoHumano && Date.now() - ultimoHumano < ra.pausaAposAtendenteHoras * 3600000) return;
 
-    const anuncio = veioDeAnuncio(msg);
-    const contato = anuncio ? false : await ehContato(phone);
-    const liberado = anuncio ? ra.publico.anuncios : contato ? ra.publico.contatos : ra.publico.outros;
-    if (!liberado) return;
+    if (!escolhidoNaConversa) { // escolhido no contato: não depende do tipo de contato
+      const anuncio = veioDeAnuncio(msg);
+      const contato = anuncio ? false : await ehContato(phone);
+      const liberado = anuncio ? ra.publico.anuncios : contato ? ra.publico.contatos : ra.publico.outros;
+      if (!liberado) return;
+    }
 
     // Agrupa mensagens seguidas: marca esta como a mais recente, espera e só segue se nenhuma outra chegou.
     const marca = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -360,7 +361,8 @@ export async function enviarAcompanhamentos() {
   try {
     const { ativo, qr } = await carregarConfigRobozinho();
     const agente = lerAgente(qr);
-    if (!ativo || !agente.respostaAutomatica.ativa || !agente.instrucoes.acompanhamento23h) return;
+    if (!agente.instrucoes.acompanhamento23h) return;
+    const geralLigado = ativo && agente.respostaAutomatica.ativa;
     const limiteInicio = new Date(Date.now() - 24 * 3600000).toISOString();
     const limiteFim = new Date(Date.now() - 23 * 3600000).toISOString();
     const linhas = await rest(`robozinho_knowledge?company_id=eq.${COMPANY_ID}&tipo=eq.agente_estado&campos->>ultimaRespostaIaEm=gte.${encodeURIComponent(limiteInicio)}&campos->>ultimaRespostaIaEm=lte.${encodeURIComponent(limiteFim)}&select=id,titulo,campos&limit=5`); // poucos por minuto: o cron tem ~8 s
@@ -368,7 +370,8 @@ export async function enviarAcompanhamentos() {
       const c = linha.campos || {};
       if (c.acompanhamentoEm && c.acompanhamentoEm >= c.ultimaRespostaIaEm) continue;
       if (c.ultimaMensagemClienteEm && c.ultimaMensagemClienteEm > c.ultimaRespostaIaEm) continue; // cliente respondeu
-      if ((c.modo || agente.respostaAutomatica.modoPadrao) !== 'agente') continue;
+      // Agente escolhido nesta conversa, ou pelas chaves gerais (mesma regra da resposta).
+      if (c.modo !== 'agente' && !(geralLigado && (c.modo || agente.respostaAutomatica.modoPadrao) === 'agente')) continue;
       if (c.ultimoHumanoEm && Date.now() - new Date(c.ultimoHumanoEm).getTime() < agente.respostaAutomatica.pausaAposAtendenteHoras * 3600000) continue;
       const conversa = await historico(linha.titulo);
       const r = await gerarTextoGroq({
