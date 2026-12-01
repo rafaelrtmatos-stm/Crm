@@ -96,7 +96,7 @@ export const RespostaAutomaticaTab = ({ robozinhoAtivo, onRobozinhoAtivo, widget
             <div>
               <p className="text-sm font-black text-white uppercase tracking-wider">Resposta do agente</p>
               <p className="text-[11px] text-white/50">
-                {ra.ativa ? 'Ligada: a IA responde sozinha as conversas em modo Agente de IA.' : 'Desligada: a IA não envia nada sozinha. As sugestões do chat continuam funcionando.'}
+                {ra.ativa ? 'Ligada: a IA responde sozinha as conversas em modo Agente de IA (inclusive pelo modo padrão).' : 'Desligada: a IA só responde nas conversas em que você escolheu "Agente de IA" no chat. As sugestões continuam funcionando.'}
               </p>
             </div>
           </div>
@@ -220,7 +220,7 @@ export const RespostaAutomaticaTab = ({ robozinhoAtivo, onRobozinhoAtivo, widget
       <div className="space-y-3">
         <TituloSecao icon={Power} titulo="Robozinho" />
         <GlassCard className="p-5 space-y-4">
-          <LinhaToggle borda={false} titulo="Robozinho Rafa ativo" descricao="Chave geral da resposta automática. As sugestões de resposta e os bots no chat continuam funcionando mesmo desligado."
+          <LinhaToggle borda={false} titulo="Robozinho Rafa ativo" descricao="Chave geral da resposta automática. Mesmo desligada, a conversa em que você escolheu Agente de IA no chat continua respondendo; sugestões e bots também funcionam."
             ligado={robozinhoAtivo} onChange={onRobozinhoAtivo} />
           <LinhaToggle titulo="Bolinha de chat flutuante" descricao="Mostra ou esconde a bolinha do Robozinho no canto da tela (assistente interno)."
             ligado={widgetAtivo} onChange={onWidgetAtivo} />

@@ -55,9 +55,6 @@ export const ModoConversaSelector = ({ phone, nome, userId, iaAtiva = true, onMo
     onModoChange?.(novo);
     try {
       await salvarModoConversa(phone, novo);
-      if (novo === 'agente' && !respostaAutoLigada) {
-        showAlert('Modo Agente de IA salvo para esta conversa. Ele só começa a responder quando a Resposta automática for ligada em Integrações → Robozinho Rafa → Resposta automática.');
-      }
     } catch (err) {
       console.error(err);
       setModo(anterior);
@@ -102,7 +99,6 @@ export const ModoConversaSelector = ({ phone, nome, userId, iaAtiva = true, onMo
   };
 
   const Icone = ICONE[modo];
-  const pausado = modo === 'agente' && !respostaAutoLigada;
 
   return (
     <>
@@ -117,7 +113,7 @@ export const ModoConversaSelector = ({ phone, nome, userId, iaAtiva = true, onMo
         )}
       >
         {ocupado || pensando ? <Loader2 size={11} className="animate-spin" /> : botRodando ? <Workflow size={11} className="text-sky-300" /> : <Icone size={11} />}
-        <span>{pensando ? 'Pensando...' : botRodando ? 'Bot' : `${MODOS_CONVERSA.find(m => m.id === modo)?.titulo}${pausado ? ' (pausado)' : ''}`}</span>
+        <span>{pensando ? 'Pensando...' : botRodando ? 'Bot' : MODOS_CONVERSA.find(m => m.id === modo)?.titulo}</span>
         <ChevronDown size={10} />
       </button>
       {aberto && pos && createPortal(
@@ -133,7 +129,7 @@ export const ModoConversaSelector = ({ phone, nome, userId, iaAtiva = true, onMo
                   <I size={16} className="text-white/80 mt-0.5 shrink-0" />
                   <span>
                     <span className="block text-sm text-white">{m.titulo}</span>
-                    <span className="block text-[11px] text-white/50">{m.descricao}{m.id === 'agente' && !respostaAutoLigada ? ' (resposta automática desligada)' : ''}</span>
+                    <span className="block text-[11px] text-white/50">{m.descricao}</span>
                   </span>
                 </button>
               );
