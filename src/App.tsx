@@ -120,6 +120,7 @@ import { AvisoSemMensagens } from './components/AvisoSemMensagens';
 import { FINANCEIRO_TABS, canSeeFinanceiroTab } from './lib/financeiroTabs';
 import { SEM_CRM_MESSAGES } from './lib/flags';
 import { useDispararRegrasEtapa } from './lib/regrasEtapa';
+import { LigacaoBanner, LigacaoAtiva } from './components/ligacao/LigacaoBanner';
 import { normalizarTelefoneBR, variantesTelefoneBR, chaveDoContato, nomeEhPlaceholder } from './lib/phone';
 
 export { AppContext, useApp, type MainTab, type AppContextType };
@@ -849,6 +850,14 @@ export default function App() {
   const notifAudioRef = React.useRef<HTMLAudioElement | null>(null);
   const [prefilledCustomer, setPrefilledCustomer] = useState<{ id?: string, name: string, phone: string, leadId?: string, leadData?: any } | null>(null);
   const [pendingWhatsAppShare, setPendingWhatsAppShare] = useState<{ leadId: string; prefillMessage: string } | null>(null);
+  // Ligação no WhatsApp tocando agora (cartão no canto superior esquerdo — components/ligacao/LigacaoBanner.tsx)
+  const [ligacaoAtiva, setLigacaoAtiva] = useState<LigacaoAtiva | null>(null);
+  useEffect(() => {
+    if (!ligacaoAtiva) return;
+    // Acabou: mostra o resultado por 10s. Tocando: some em 90s se o fim nunca chegar.
+    const t = setTimeout(() => setLigacaoAtiva(null), ligacaoAtiva.estado === 'tocando' ? 90000 : 10000);
+    return () => clearTimeout(t);
+  }, [ligacaoAtiva?.id, ligacaoAtiva?.estado]);
   const [pendingReceiptAttachment, setPendingReceiptAttachment] = useState<{ file: File; previewUrl: string; caption: string; phone?: string; leadId?: string; pixCobranca?: { saleId: string; companyId: string; valorCentavos: number; copiaECola: string; expiraEm: string; descontoCentavos?: number; descontoTipo?: 'percentual' | 'fixo'; descontoValor?: number } } | null>(null);
 
   // Ponto único pra abrir uma conversa no WhatsApp Interno (aba Mensagens/Funil de Atendimento)
@@ -1499,6 +1508,17 @@ export default function App() {
         // aba do CRM ou com a aba do navegador em segundo plano/minimizada.
         notifyIncomingMessage(row);
       }
+    ).on(
+      'postgres_changes',
+      { event: 'UPDATE', schema: 'public', table: 'crm_messages', filter: `company_id=eq.rafa-arts` },
+      (payload: any) => {
+        // Ligação terminou (api/_lib/ligacao.js troca o texto): o cartão mostra atendida/recusada/perdida.
+        const row = payload.new;
+        if (row?.content_type !== 'call') return;
+        const t = String(row.text || '');
+        const estado = /atendida/.test(t) ? 'atendida' : /recusada/.test(t) ? 'recusada' : /perdida/.test(t) ? 'perdida' : null;
+        if (estado) setLigacaoAtiva(l => l && l.id === String(row.id) ? { ...l, estado } : l);
+      }
     ).subscribe((status: string, err?: any) => {
       // Sem isso, se o Realtime falhar (tabela fora da publicacao, filtro invalido, queda de
       // rede) nada aparece em lugar nenhum e a notificacao simplesmente "nao chega".
@@ -1822,6 +1842,17 @@ export default function App() {
 
       // Foto ATUAL buscada direto na Evolution (a guardada no banco expira); se nao vier, usa a do banco.
       const fotoAtual = await buscarFotoAtual(row.phone, usuarioAtual?.id, fotoFallback);
+
+      // Ligação no WhatsApp: cartão no canto superior esquerdo (no lugar do aviso comum). Em segundo plano
+      // também gera a notificação do navegador, logo abaixo.
+      if (row.content_type === 'call') {
+        setLigacaoAtiva({
+          id: String(row.id), phone: String(row.phone || ''), nome: remetente === 'Novo contato' ? '' : remetente,
+          foto: fotoAtual || null, video: /vídeo/i.test(row.text || ''),
+          inicio: Date.parse(row.created_at) || Date.now(), estado: 'tocando',
+        });
+        if (!emSegundoPlano) return;
+      }
 
       // Aba em foco: a notificacao nativa do navegador nao aparece (so quando esta em segundo
       // plano), entao mostra um aviso visual no canto inferior do proprio CRM. Clicar abre a conversa.
@@ -3337,6 +3368,8 @@ export default function App() {
 
     <AssistantChatWidget currentCompany={currentCompany} user={user} />
 
+    <LigacaoBanner ligacao={ligacaoAtiva} onFechar={() => setLigacaoAtiva(null)}
+      onAbrir={(l) => { setLigacaoAtiva(null); openNotificationLead(l.phone, l.id); }} />
     <NotifyHost />
     </AppContext.Provider>
   );
