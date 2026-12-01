@@ -609,6 +609,14 @@ export default function App() {
   const [user, setUser] = useState<AppUser | null>(null);
   // Regras das etapas do funil: roda na hora quando um lead entra numa etapa com regra (src/lib/regrasEtapa.ts).
   useDispararRegrasEtapa(user?.id);
+  // 1x por sessão: garante que o WhatsApp avisa o CRM de TODOS os eventos usados (ex.: ligação recebida).
+  useEffect(() => {
+    if (!user?.id || sessionStorage.getItem('rpro_eventos_webhook_ok')) return;
+    fetch('/api/whatsapp-connect?garantirEventos=1', { headers: { 'x-user-id': user.id } })
+      .then(r => r.ok ? r.json() : null)
+      .then(d => { if (d?.ok) sessionStorage.setItem('rpro_eventos_webhook_ok', '1'); })
+      .catch(() => {});
+  }, [user?.id]);
 
   // Cache local do usuario logado — permite continuar logado (com os dados da ultima sincronizacao)
   // mesmo sem internet, depois de ja ter logado online pelo menos uma vez.
@@ -1775,6 +1783,10 @@ export default function App() {
       const audio = notifAudioRef.current || (notifAudioRef.current = new Audio('/sounds/mensagem-cliente.mp3'));
       audio.currentTime = 0;
       audio.play().catch((e) => console.warn('Som de mensagem bloqueado pelo navegador (precisa de 1 clique na pagina antes):', e));
+      // Ligação no WhatsApp: toca 3 vezes, como um telefone chamando.
+      if (row.content_type === 'call') {
+        [1600, 3200].forEach(ms => setTimeout(() => { try { audio.currentTime = 0; audio.play().catch(() => {}); } catch { /* */ } }, ms));
+      }
     } catch (e) { if (prefsNotif.som) console.warn('Falha ao tocar som de mensagem:', e); }
 
     try {

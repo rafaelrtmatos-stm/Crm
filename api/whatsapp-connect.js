@@ -13,6 +13,9 @@
 import { EVOLUTION_API_URL, EVOLUTION_API_KEY, EVOLUTION_WEBHOOK_SECRET, INSTANCE_NAME, SUPABASE_URL, SUPABASE_ANON_KEY, evolutionHeaders } from './_lib/whatsapp-config.js';
 import { exigirUsuarioAutorizado } from './_lib/auth.js';
 
+// Eventos que a Evolution manda pro CRM. CALL = alguém ligando no WhatsApp (aviso "está ligando" no CRM).
+const EVENTOS_WEBHOOK = ['CONNECTION_UPDATE', 'MESSAGES_UPSERT', 'MESSAGES_UPDATE', 'MESSAGES_DELETE', 'SEND_MESSAGE', 'GROUPS_UPSERT', 'GROUP_UPDATE', 'PRESENCE_UPDATE', 'CALL'];
+
 export default async function handler(req, res) {
   if (!EVOLUTION_API_URL || !EVOLUTION_API_KEY) {
     res.status(500).json({ error: 'Evolution API não configurada — falta EVOLUTION_API_URL/EVOLUTION_API_KEY nas variáveis de ambiente da Vercel.' });
@@ -94,6 +97,30 @@ export default async function handler(req, res) {
       return;
     }
 
+    // --- Garante que o webhook da Evolution manda TODOS os eventos que o CRM usa (ex.: CALL, que entrou
+    // depois). Não troca a URL nem o modo do webhook: só acrescenta o que falta. Chamado pelo CRM 1x por
+    // sessão (App.tsx). Se a consulta falhar, não mexe em nada. ---
+    if (req.query.garantirEventos) {
+      const r = await fetch(`${EVOLUTION_API_URL}/webhook/find/${INSTANCE_NAME}`, { headers }).catch(() => null);
+      const atual = r && r.ok ? await r.json().catch(() => null) : null;
+      const cfg = atual?.webhook || atual;
+      const eventos = Array.isArray(cfg?.events) ? cfg.events.map((e) => String(e).toUpperCase()) : null;
+      if (!cfg?.url || !eventos) { res.status(200).json({ ok: false, motivo: 'webhook não encontrado — nada alterado' }); return; }
+      const faltando = EVENTOS_WEBHOOK.filter((e) => !eventos.includes(e));
+      if (!faltando.length) { res.status(200).json({ ok: true, faltando: [] }); return; }
+      const set = await fetch(`${EVOLUTION_API_URL}/webhook/set/${INSTANCE_NAME}`, {
+        method: 'POST', headers,
+        body: JSON.stringify({ webhook: {
+          enabled: cfg.enabled !== false, url: cfg.url,
+          headers: { 'x-webhook-secret': EVOLUTION_WEBHOOK_SECRET || '' },
+          byEvents: !!(cfg.webhookByEvents ?? cfg.byEvents), base64: !!(cfg.webhookBase64 ?? cfg.base64),
+          events: [...new Set([...eventos, ...faltando])],
+        } }),
+      }).catch((err) => { console.error('[whatsapp-connect] garantirEventos:', err?.message || err); return null; });
+      res.status(200).json({ ok: !!set?.ok, faltando });
+      return;
+    }
+
     // --- Diagnostico: mostra a configuracao ATUAL do webhook salva na Evolution API, pra
     // conferir se esta apontando pro lugar certo (usar em /api/whatsapp-connect?webhookInfo=1) ---
     if (req.query.webhookInfo) {
@@ -109,7 +136,7 @@ export default async function handler(req, res) {
     const webhookConfig = {
       url: `${siteUrl}/api/whatsapp-webhook`,
       headers: { 'x-webhook-secret': EVOLUTION_WEBHOOK_SECRET || '' },
-      events: ['CONNECTION_UPDATE', 'MESSAGES_UPSERT', 'MESSAGES_UPDATE', 'MESSAGES_DELETE', 'SEND_MESSAGE', 'GROUPS_UPSERT', 'GROUP_UPDATE', 'PRESENCE_UPDATE'],
+      events: EVENTOS_WEBHOOK,
     };
     await fetch(`${EVOLUTION_API_URL}/instance/create`, {
       method: 'POST',
