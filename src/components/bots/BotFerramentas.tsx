@@ -20,8 +20,10 @@ const PreviaMidia = ({ midia, compacta }: { midia: { tipo: string; url: string; 
   return <a href={midia.url} target="_blank" rel="noreferrer" className="nodrag flex items-center gap-2 px-3 py-2 text-[11px] text-primary-300 bg-white/5"><FileText size={14} /> <span className="truncate">{midia.nome || 'Arquivo'}</span></a>;
 };
 
-const LARGURA_COLUNA = 340;
+const LARGURA_COLUNA = 400; // com corredor largo entre colunas, para os fios passarem
 const ALTURA_BASE = 110;
+/** Altura aproximada do card no fluxo (para organizar e para o fio de volta passar por fora). */
+export const alturaEstimada = (p: Passo) => ALTURA_BASE + saidasDoPasso(p).length * ALTURA_SAIDA + (p.tipo === 'mensagem' && p.dados?.midia?.url ? 140 : 0);
 const ALTURA_SAIDA = 26;
 
 /** Ordem do fluxo (a partir do início), sem repetir; passos soltos vão no fim. */
@@ -52,7 +54,7 @@ export function organizarPassos(passos: Passo[], inicio: string | null): Passo[]
   for (const { passo, nivel } of ordem) {
     const y = yPorColuna.get(nivel) || 0;
     pos.set(passo.id, { x: 260 + nivel * LARGURA_COLUNA, y });
-    yPorColuna.set(nivel, y + ALTURA_BASE + saidasDoPasso(passo).length * ALTURA_SAIDA + 30);
+    yPorColuna.set(nivel, y + alturaEstimada(passo) + 50);
   }
   // centraliza cada coluna em volta do y=0
   const alturas = new Map<number, number>();
