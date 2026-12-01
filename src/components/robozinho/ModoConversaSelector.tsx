@@ -5,7 +5,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, PenLine, Wand2, Sparkles, ChevronDown, Workflow, Pause, Play, Loader2 } from 'lucide-react';
 import { supabase } from '../../supabase';
-import { variantesTelefoneBR } from '../../lib/phone';
+import { useBotsRodando, BotRodando } from '../../lib/botsRodando';
 import { Bot, listarBots } from '../../lib/bots';
 import { showConfirm } from '../../lib/notify';
 import { cn } from '../SharedUI';
@@ -16,27 +16,10 @@ const ICONE: Record<ModoConversa, any> = { manual: PenLine, sugestoes: Wand2, ag
 
 export const ModoConversaSelector = ({ phone, nome, userId, iaAtiva = true, onModoChange, onSugestoes, pensando }: { phone?: string; nome?: string; userId?: string; iaAtiva?: boolean; onModoChange?: (m: ModoConversa) => void; onSugestoes?: () => void; pensando?: boolean }) => {
   const [bots, setBots] = useState<Bot[] | null>(null);
-  const [botRodando, setBotRodando] = useState<{ sessaoIds: string[]; nome: string } | null>(null);
+  // Vários bots podem rodar juntos (src/lib/botsRodando.ts); a lista se atualiza sozinha.
+  const { lista: rodando, ler: lerBotRodando, parar } = useBotsRodando(phone);
+  const botRodando = rodando.length ? { nome: rodando.length === 1 ? rodando[0].nome : `${rodando.length} bots` } : null;
   const [ocupado, setOcupado] = useState(false);
-  const digitos = (phone || '').replace(/\D/g, '');
-
-  const lerBotRodando = async (lista?: Bot[]) => {
-    if (!digitos) { setBotRodando(null); return; }
-    // O número pode estar gravado com ou sem 55/9: procura em todas as variantes.
-    const variantes = [...new Set([digitos, ...variantesTelefoneBR(phone || '')].map(v => String(v).replace(/\D/g, '')).filter(Boolean))];
-    const { data } = await supabase.from('robozinho_knowledge').select('id,campos').eq('company_id', 'rafa-arts')
-      .eq('tipo', 'bot_sessao').in('titulo', variantes).order('updated_at', { ascending: false });
-    const s: any = data?.[0];
-    if (!s) { setBotRodando(null); return; }
-    let nomeBot = (lista || bots || []).find(x => x.id === s.campos?.botId)?.nome;
-    if (!nomeBot && s.campos?.botId) {
-      const { data: b } = await supabase.from('robozinho_knowledge').select('titulo').eq('id', s.campos.botId).maybeSingle();
-      nomeBot = b?.titulo;
-    }
-    setBotRodando({ sessaoIds: (data || []).map((x: any) => x.id), nome: nomeBot || 'Bot' });
-  };
-
-  useEffect(() => { lerBotRodando(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [digitos]);
   const [modo, setModo] = useState<ModoConversa>('sugestoes');
   const [respostaAutoLigada, setRespostaAutoLigada] = useState(false);
   const [aberto, setAberto] = useState(false);
@@ -90,7 +73,7 @@ export const ModoConversaSelector = ({ phone, nome, userId, iaAtiva = true, onMo
     setAberto(vaiAbrir);
     setListaBots(false);
     if (vaiAbrir) {
-      try { const lista = (await listarBots()).filter(b => b.ativo); setBots(lista); await lerBotRodando(lista); } catch { setBots([]); }
+      try { const lista = (await listarBots()).filter(b => b.ativo); setBots(lista); await lerBotRodando(); } catch { setBots([]); }
     }
   };
 
@@ -111,14 +94,11 @@ export const ModoConversaSelector = ({ phone, nome, userId, iaAtiva = true, onMo
     } finally { setOcupado(false); }
   };
 
-  const pausarBot = async () => {
+  const pausarBot = async (b: BotRodando) => {
     setAberto(false);
-    if (!botRodando || !(await showConfirm(`Parar o bot "${botRodando.nome}" nesta conversa? Ele para de enviar e de esperar respostas.`))) return;
+    if (!(await showConfirm(`Parar o bot "${b.nome}" nesta conversa? Ele para de enviar e de esperar respostas.`))) return;
     setOcupado(true);
-    const { error } = await supabase.from('robozinho_knowledge').delete().in('id', botRodando.sessaoIds);
-    setOcupado(false);
-    if (error) { showAlert('Não foi possível parar o bot.'); return; }
-    setBotRodando(null);
+    try { await parar(b); } catch { showAlert('Não foi possível parar o bot.'); } finally { setOcupado(false); }
   };
 
   const Icone = ICONE[modo];
@@ -165,22 +145,22 @@ export const ModoConversaSelector = ({ phone, nome, userId, iaAtiva = true, onMo
               <Workflow size={16} className="text-white/80 mt-0.5 shrink-0" />
               <span className="flex-1">
                 <span className="block text-sm text-white">Bot</span>
-                <span className="block text-[11px] text-white/50">{botRodando ? `"${botRodando.nome}" está conduzindo a conversa` : 'Um bot conduz a conversa por você'}</span>
+                <span className="block text-[11px] text-white/50">{botRodando ? (rodando.length > 1 ? `${rodando.length} bots rodando nesta conversa` : `"${botRodando.nome}" está conduzindo a conversa`) : 'Um bot conduz a conversa por você'}</span>
               </span>
               <ChevronDown size={14} className={cn('text-white/40 mt-1 transition-transform', listaBots && 'rotate-180')} />
             </button>
             {listaBots && (
               <div className="ml-6 pl-2 border-l border-white/10 space-y-0.5">
-                {botRodando && (
-                  <button type="button" onClick={pausarBot} className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-white/5 text-left text-sm text-white">
-                    <Pause size={14} className="text-amber-300 shrink-0" /> Parar bot "{botRodando.nome}"
+                {rodando.map(b => (
+                  <button key={b.botId} type="button" onClick={() => pausarBot(b)} className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-white/5 text-left text-sm text-white">
+                    <Pause size={14} className="text-amber-300 shrink-0" /> Parar "{b.nome}"
                   </button>
-                )}
+                ))}
                 {bots === null ? <p className="text-xs text-white/40 px-2 py-1.5">Carregando bots...</p>
                   : bots.length === 0 ? <p className="text-xs text-white/40 px-2 py-1.5">Nenhum bot ativo. Crie em Integrações → Bots.</p>
                   : bots.map(b => (
-                    <button key={b.id} type="button" onClick={() => iniciarBot(b)} className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-white/5 text-left text-sm text-white">
-                      <Play size={14} className="text-sky-300 shrink-0" /> Iniciar "{b.nome}"
+                    <button key={b.id} type="button" onClick={() => iniciarBot(b)} disabled={rodando.some(r => r.botId === b.id)} className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-white/5 text-left text-sm text-white">
+                      <Play size={14} className="text-sky-300 shrink-0" /> Iniciar "{b.nome}"{rodando.some(r => r.botId === b.id) ? ' (rodando)' : ''}
                     </button>
                   ))}
               </div>

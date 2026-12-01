@@ -46,9 +46,10 @@ async function contar(bot, campo) {
 }
 
 // ---------- sessão ----------
-async function lerSessao(phone) {
-  const linhas = await rest(`robozinho_knowledge?company_id=eq.${COMPANY_ID}&tipo=eq.bot_sessao&titulo=eq.${encodeURIComponent(phone)}&select=id,campos&order=updated_at.desc&limit=1`);
-  return linhas?.[0] || null;
+// Vários bots podem rodar ao mesmo tempo na mesma conversa: uma sessão por bot.
+async function lerSessoes(phone) {
+  const linhas = await rest(`robozinho_knowledge?company_id=eq.${COMPANY_ID}&tipo=eq.bot_sessao&titulo=eq.${encodeURIComponent(phone)}&select=id,campos&order=created_at.asc&limit=10`);
+  return linhas || [];
 }
 async function gravarSessao(phone, sessao, camposNovos) {
   // Pilha de retorno ("Iniciar outro bot" → Próximo), início e "viaBot" passam de uma gravação pra outra.
@@ -343,6 +344,8 @@ async function chamarOutroBot(phone, bot, outro, sessao, vars, voltarPara) {
   } else {
     await contar(bot, 'concluidos');
   }
+  // Se o outro bot já estava rodando à parte nesta conversa, aquela cópia sai (fica só esta).
+  for (const x of await lerSessoes(phone)) if (x.id !== sessao?.id && x.campos?.botId === outro.id) await encerrarSessao(x);
   const nova = await gravarSessao(phone, sessao, { botId: outro.id, passo: outro.inicio, vars, esperando: null, pilha, viaBot: true, iniciadaEm: new Date().toISOString() });
   await contar(outro, 'lancados');
   await executar(phone, outro, outro.inicio, nova, vars);
@@ -376,8 +379,8 @@ async function esperarRespostaNaCondicao(phone, bot, passo, sessao, vars) {
 
 async function iniciar(phone, bot, vars, { viaBot = false } = {}) {
   if (!bot.inicio) return false;
-  const existente = await lerSessao(phone);
-  await encerrarSessao(existente); // um bot por conversa: o novo substitui o anterior
+  // Vários bots podem rodar juntos; só o MESMO bot é reiniciado (não roda 2 cópias dele na conversa).
+  for (const s of await lerSessoes(phone)) if (s.campos?.botId === bot.id) await encerrarSessao(s);
   const sessao = await gravarSessao(phone, null, { botId: bot.id, passo: bot.inicio, vars, esperando: null, iniciadaEm: new Date().toISOString(), pilha: [], viaBot });
   await contar(bot, 'lancados');
   await executar(phone, bot, bot.inicio, sessao, vars);
@@ -399,11 +402,16 @@ export async function processarMensagemBots({ phone, text, msg, senderName }) {
     await gravarEstado(phone, estado, { ultimaEntradaEm: new Date().toISOString(), ...(fechadaEm ? { conversaFechadaEm: null } : {}) }).catch(() => null);
     const novaConversa = estavaFechada || !anterior || Date.now() - anterior > NOVA_CONVERSA_HORAS * 3600000;
 
-    const sessao = await lerSessao(phone);
-    if (sessao) {
+    // Cada bot rodando na conversa recebe a mensagem (cada um segue o próprio desenho).
+    const sessoes = await lerSessoes(phone);
+    const rodando = new Set();
+    let cuidou = false;
+    for (const sessao of sessoes) {
       const bot = await lerBot(sessao.campos?.botId);
-      if (!podeRodar(bot, sessao)) { await encerrarSessao(sessao); }
-      else {
+      if (!podeRodar(bot, sessao)) { await encerrarSessao(sessao); continue; }
+      rodando.add(bot.id);
+      cuidou = true; // há bot cuidando desta conversa
+      try {
         const esp = sessao.campos?.esperando;
         if (esp?.tipo === 'condicao') {
           // A condição estava esperando a resposta: avalia agora com a mensagem nova.
@@ -422,17 +430,21 @@ export async function processarMensagemBots({ phone, text, msg, senderName }) {
           // Pausa sem condição de resposta: guarda a última mensagem (pra condições seguintes) e continua esperando.
           await gravarSessao(phone, sessao, { ...sessao.campos, vars: { ...(sessao.campos.vars || {}), ...vars } });
         }
-        return true; // há bot cuidando desta conversa
+      } catch (err) {
+        console.error(`[bots] "${bot.nome}":`, err?.message || err); // um bot com erro não trava os outros
       }
     }
 
     const bots = await botsAtivos();
     const texto = normalizar(text);
-    const bot = bots.find((b) => (b.gatilhos || []).some((g) =>
+    // Gatilhos: só bots ATIVOS, e que ainda não estão rodando nesta conversa.
+    const disparar = bots.filter((b) => !rodando.has(b.id) && (b.gatilhos || []).some((g) =>
       (g.tipo === 'nova_conversa' && novaConversa)
       || (g.tipo === 'palavra_chave' && String(g.valor || '').split(',').map(normalizar).filter(Boolean).some((p) => texto.includes(p)))));
-    if (!bot) return false;
-    return await iniciar(phone, bot, vars);
+    for (const bot of disparar) {
+      if (await iniciar(phone, bot, vars).catch((err) => { console.error(`[bots] "${bot.nome}":`, err?.message || err); return false; })) cuidou = true;
+    }
+    return cuidou;
   } catch (err) {
     console.error('[bots] erro (não afeta o recebimento da mensagem):', err?.message || err);
     return false;

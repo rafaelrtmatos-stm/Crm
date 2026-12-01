@@ -1,6 +1,8 @@
 import { ModoConversaSelector } from './robozinho/ModoConversaSelector';
 import { lerConversaFechada, fecharConversa } from '../lib/conversa';
 import { RegrasEtapaModal } from './funil/RegrasEtapaModal';
+import { useBotsRodando } from '../lib/botsRodando';
+import { BotsRodandoChip } from './bots/BotsRodandoChip';
 import { useGravadorAudio, formatarDuracao } from '../lib/gravadorAudio';
 import { excluirConversaComBackup } from '../lib/arquivoConversas';
 import { ConversasArquivadasModal } from './ConversasArquivadasModal';
@@ -5748,6 +5750,8 @@ export const ChatPanel = ({
 
   // "Fechar conversa" (src/lib/conversa.ts): o lead fica na etapa; a próxima mensagem do cliente é conversa nova.
   const [conversaFechadaEm, setConversaFechadaEm] = useState<string | null>(null);
+  // Bots rodando nesta conversa (pode ser mais de um) — aviso no canto inferior direito do chat.
+  const { lista: botsRodando, parar: pararBotsRodando, ler: lerBotsRodando } = useBotsRodando(isGroup ? null : conversation?.phone);
   const [fechandoConversa, setFechandoConversa] = useState(false);
   useEffect(() => {
     let vivo = true;
@@ -5758,11 +5762,12 @@ export const ChatPanel = ({
   const handleFecharConversa = async () => {
     if (!conversation?.phone || fechandoConversa) return;
     setShowQuickActions(false);
-    if (!(await showConfirm('Fechar esta conversa? O lead continua na mesma etapa. Se houver bot rodando, ele para. A próxima mensagem do cliente conta como conversa nova.'))) return;
+    if (!(await showConfirm('Fechar esta conversa? O lead continua na mesma etapa. Os bots que estiverem rodando param. A próxima mensagem do cliente conta como conversa nova.'))) return;
     setFechandoConversa(true);
     try {
       await fecharConversa(conversation.phone, user?.id);
       setConversaFechadaEm(new Date().toISOString());
+      lerBotsRodando();
       onLeadPatched?.(conversation.id, { waitingSince: undefined, unread: false });
       limparNotificacaoPendente();
     } catch (err: any) {
@@ -9270,6 +9275,10 @@ export const ChatPanel = ({
                  }}
                  />
                  )}
+
+                 {/* Bots rodando nesta conversa: canto inferior direito (sobe quando o "Última mensagem" aparece) */}
+                 <BotsRodandoChip lista={botsRodando} parar={pararBotsRodando}
+                   className={cn('absolute right-4 transition-all', !isAtBottom && chatMessages.length > 0 ? 'bottom-14' : 'bottom-3')} />
 
                  {/* Botão singelo para rolar até a última mensagem */}
                  <AnimatePresence>
