@@ -8,7 +8,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, createContext, useContext, Suspense, useMemo } from 'react';
+import React, { useState, useEffect, createContext, useContext, Suspense, useMemo, useRef } from 'react';
 import { 
   LayoutDashboard, 
   Percent, 
@@ -49,7 +49,7 @@ import {
 import { ChevronRight } from 'lucide-react';
 
 import { getNotificationPrefs } from './lib/notificationPrefs';
-import { NotifyHost, showAlert, showMessageToast, urlDeFotoValida, buscarFotoAtual, textoTempoDeEspera } from './lib/notify';
+import { NotifyHost, showAlert, showConfirm, showMessageToast, urlDeFotoValida, buscarFotoAtual, textoTempoDeEspera } from './lib/notify';
 import { sincronizarFilaOffline } from './lib/sincronizacaoOffline';
 import ComissoesAdminPanel from './comissoes/ComissoesAdminPanel';
 import { motion, AnimatePresence } from 'motion/react';
@@ -354,6 +354,23 @@ const FinanceiroModule = ({ currentCompany, user }: { currentCompany: Company | 
 const Navbar = () => {
   const { user, companies, currentCompany, setCurrentCompany, setIsSidebarOpen, theme, toggleTheme, logout, logoLightUrl, logoDarkUrl, activeTab, notificacoesPendentes, abrirNotificacao, pagamentosRecebidos, abrirPagamentoRecebido, marcarPagamentosVisualizados } = useApp();
   const [isProfileOpen, setIsProfileOpen] = useState(false);
+  // Menu do perfil (Finalizar Sessão): fecha ao clicar/tocar fora ou apertar Esc. Antes o "fundo" que
+  // fecharia o menu ficava ATRÁS da tela (z-index -1): o menu continuava aberto por cima de outras
+  // funções e era fácil apertar "Finalizar Sessão" sem querer.
+  const perfilRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!isProfileOpen) return;
+    const fora = (e: PointerEvent) => { if (perfilRef.current && !perfilRef.current.contains(e.target as Node)) setIsProfileOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setIsProfileOpen(false); };
+    document.addEventListener('pointerdown', fora, true);
+    document.addEventListener('keydown', esc);
+    return () => { document.removeEventListener('pointerdown', fora, true); document.removeEventListener('keydown', esc); };
+  }, [isProfileOpen]);
+  useEffect(() => { setIsProfileOpen(false); }, [activeTab]);
+  const sairDoSistema = async () => {
+    setIsProfileOpen(false);
+    if (await showConfirm('Sair do sistema? Você vai precisar entrar de novo com usuário e senha.')) logout();
+  };
   const [isCompanySelectOpen, setIsCompanySelectOpen] = useState(false);
   const [isOnline, setIsOnline] = useState(typeof navigator !== 'undefined' ? navigator.onLine : true);
   // Logo da empresa pro balão do topo — mesma logo do login, na variante que combina
@@ -490,7 +507,7 @@ const Navbar = () => {
           <p className="text-xs font-bold text-white leading-tight">{user?.name}</p>
           <p className="text-[9px] text-primary-300 font-bold uppercase tracking-wider">{user?.role}</p>
         </div>
-        <div className="relative">
+        <div className="relative" ref={perfilRef}>
           <button 
             onClick={() => setIsProfileOpen(!isProfileOpen)}
             className="w-8 h-8 rounded-full bg-white/10 border border-white/20 shadow-md overflow-hidden active:scale-95 transition-transform"
@@ -516,7 +533,6 @@ const Navbar = () => {
           <AnimatePresence>
             {isProfileOpen && (
               <>
-                <div className="fixed inset-0 z-[-1]" onClick={() => setIsProfileOpen(false)} />
                 <motion.div
                   initial={{ opacity: 0, y: 10, scale: 0.95 }}
                   animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -524,7 +540,7 @@ const Navbar = () => {
                   className="absolute right-0 mt-2 w-56 bg-[#1a2333]/90 backdrop-blur-3xl rounded-2xl shadow-2xl border border-white/10 p-2 z-50"
                 >
                   <button 
-                    onClick={logout}
+                    onClick={sairDoSistema}
                     className="w-full flex items-center gap-3 p-3 rounded-xl hover:bg-rose-500/20 text-rose-400 transition-colors text-xs font-bold cursor-pointer border-0 bg-transparent whitespace-nowrap"
                   >
                     <LogOut size={16} />
