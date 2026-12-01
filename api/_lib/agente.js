@@ -154,14 +154,40 @@ async function enviarTexto(phone, texto) {
     signal: AbortSignal.timeout(15000),
   });
   if (!r.ok) throw new Error(`[agente] envio falhou HTTP ${r.status}: ${(await r.text().catch(() => '')).slice(0, 200)}`);
+  const j = await r.json().catch(() => null);
+  return j?.key?.id || null;
+}
+
+// ---------- quem enviou (ícone no chat: Bot / IA / CRM / Celular) ----------
+// Bots e Agente anotam o que enviam em agente_estado.textosIa ({ t, em, por, id }). O webhook, ao receber o
+// eco da mensagem enviada, usa isso para gravar crm_messages.sender_name = 'Bot: NOME' / 'Agente de IA'
+// em vez de 'Celular'. Se o eco chegar antes da anotação do id, marcarOrigemPorId corrige depois.
+export const ORIGEM_IA = 'Agente de IA';
+export async function origemDaSaida(phone, texto, id) {
+  const estado = await lerEstado(phone).catch(() => null);
+  const t = String(texto || '').trim().slice(0, 500);
+  const achou = (estado?.campos?.textosIa || []).slice().reverse().find((x) =>
+    (id && x.id === id) || (t && x.t === t && Date.now() - new Date(x.em).getTime() < 10 * 60000));
+  return achou ? (achou.por || ORIGEM_IA) : null;
+}
+export async function marcarOrigemPorId(phone, id, por) {
+  if (!id || !por) return;
+  await rest(`crm_messages?whatsapp_message_id=eq.${encodeURIComponent(id)}&direction=eq.outgoing`, {
+    method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ sender_name: por }),
+  }).catch(() => null);
 }
 
 // Guarda os textos que o robô mandou, pra reconhecer o "eco" dele no webhook e não confundir com atendente.
 // Registra ANTES de enviar: o eco do envio pode chegar no webhook antes do envio terminar.
 async function enviarERegistrar(phone, estado, texto) {
-  const recentes = [...(estado?.campos?.textosIa || []), { t: texto.trim().slice(0, 500), em: new Date().toISOString() }].slice(-8);
-  const novo = await gravarEstado(phone, estado, { textosIa: recentes, ultimaRespostaIaEm: new Date().toISOString() });
-  await enviarTexto(phone, texto);
+  const item = { t: texto.trim().slice(0, 500), em: new Date().toISOString(), por: ORIGEM_IA };
+  const recentes = [...(estado?.campos?.textosIa || []), item].slice(-8);
+  let novo = await gravarEstado(phone, estado, { textosIa: recentes, ultimaRespostaIaEm: new Date().toISOString() });
+  const id = await enviarTexto(phone, texto);
+  if (id) {
+    novo = await gravarEstado(phone, novo, { textosIa: (novo.campos.textosIa || []).map((x) => (x === item || (x.t === item.t && x.em === item.em) ? { ...x, id } : x)) }).catch(() => novo);
+    await marcarOrigemPorId(phone, id, ORIGEM_IA);
+  }
   return novo;
 }
 
@@ -348,14 +374,12 @@ export async function responderComoAgente({ phone, text, msg, senderName }) {
 
 // Mensagem enviada pelo número da loja (CRM ou celular). Se não foi o próprio robô, é atendente:
 // registra pra pausar o agente nessa conversa.
-export async function registrarSaidaDaLoja({ phone, text }) {
+export async function registrarSaidaDaLoja({ phone, text, id }) {
   try {
     if (!phone) return;
     const estado = await lerEstado(phone);
     if (!estado) return; // conversa nunca passou pelo agente: nada a pausar
-    const t = String(text || '').trim().slice(0, 500);
-    const doRobo = (estado.campos?.textosIa || []).some((x) => x.t === t && Date.now() - new Date(x.em).getTime() < 10 * 60000);
-    if (doRobo) return;
+    if (await origemDaSaida(phone, text, id)) return; // foi bot ou IA, não atendente
     await gravarEstado(phone, estado, { ultimoHumanoEm: new Date().toISOString() });
   } catch (err) {
     console.error('[agente] erro ao registrar resposta do atendente:', err?.message || err);

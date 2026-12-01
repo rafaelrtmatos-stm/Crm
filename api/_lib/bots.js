@@ -12,7 +12,7 @@
 
 import { SUPABASE_URL, COMPANY_ID, supabaseHeaders, EVOLUTION_API_URL, EVOLUTION_API_KEY, INSTANCE_NAME } from './whatsapp-config.js';
 import { gerarTextoGroq } from './groq-chat.js';
-import { lerEstado, gravarEstado, agoraLocal } from './agente.js';
+import { lerEstado, gravarEstado, agoraLocal, marcarOrigemPorId } from './agente.js';
 import { carregarContexto, preencherVariaveis } from './variaveis.js';
 import { fecharConversa } from './conversa.js';
 
@@ -77,6 +77,8 @@ async function evolution(rota, corpo) {
     method: 'POST', headers: { apikey: EVOLUTION_API_KEY, 'Content-Type': 'application/json' }, body: JSON.stringify(corpo), signal: AbortSignal.timeout(40000),
   });
   if (!r.ok) throw new Error(`[bots] ${rota} HTTP ${r.status}: ${(await r.text().catch(() => '')).slice(0, 200)}`);
+  const j = await r.json().catch(() => null);
+  return j?.key?.id || null;
 }
 const MIME = { imagem: 'image', video: 'video', arquivo: 'document' };
 
@@ -126,17 +128,17 @@ async function aplicarMensagemRapida(dados) {
   };
 }
 
-async function enviarMensagem(phone, dadosPasso, vars, estadoAgente) {
+async function enviarMensagem(phone, dadosPasso, vars, estadoAgente, por = 'Bot') {
   const dados = await aplicarMensagemRapida(dadosPasso);
   const numero = `${phone}@s.whatsapp.net`;
   // Variáveis {nome}, {data}, {valor}... (api/_lib/variaveis.js). Só busca dados do lead se o texto usar alguma.
   const ctx = String(dados.texto || '').includes('{') ? await carregarContexto(phone, vars).catch(() => ({})) : {};
   const texto = preencherVariaveis(dados.texto || '', vars, ctx);
   // Marca como texto do robô ANTES de enviar (o eco no webhook não pode parecer atendente pro Agente de IA).
-  if (texto) {
-    const recentes = [...(estadoAgente?.campos?.textosIa || []), { t: texto.trim().slice(0, 500), em: new Date().toISOString() }].slice(-8);
-    estadoAgente = await gravarEstado(phone, estadoAgente, { textosIa: recentes });
-  }
+  // `por` = quem aparece no chat ('Bot: NOME'); o webhook usa isso para o ícone de Bot.
+  const marca = { t: texto.trim().slice(0, 500), em: new Date().toISOString(), por };
+  estadoAgente = await gravarEstado(phone, estadoAgente, { textosIa: [...(estadoAgente?.campos?.textosIa || []), marca].slice(-8) });
+  const ids = [];
   // "digitando..." / "gravando áudio..." antes de enviar (dados.simular, em segundos; máx. 15).
   // A Evolution mostra a presença durante o `delay` e só então entrega a mensagem.
   const ehAudio = dados.midia?.url && dados.midia.tipo === 'audio';
@@ -145,14 +147,20 @@ async function enviarMensagem(phone, dadosPasso, vars, estadoAgente) {
   if (dados.midia?.url) {
     if (ehAudio) {
       // encoding:true = converte para nota de voz (chega como gravação, não como arquivo).
-      await evolution('sendWhatsAppAudio', { number: numero, audio: dados.midia.url, encoding: true, ...delay });
-      if (texto) await evolution('sendText', { number: numero, text: texto });
+      ids.push(await evolution('sendWhatsAppAudio', { number: numero, audio: dados.midia.url, encoding: true, ...delay }));
+      if (texto) ids.push(await evolution('sendText', { number: numero, text: texto }));
     } else {
       const { mimetype, fileName } = tipoDoArquivo(dados.midia);
-      await evolution('sendMedia', { number: numero, mediatype: MIME[dados.midia.tipo] || 'document', mimetype, caption: texto, media: dados.midia.url, fileName, ...delay });
+      ids.push(await evolution('sendMedia', { number: numero, mediatype: MIME[dados.midia.tipo] || 'document', mimetype, caption: texto, media: dados.midia.url, fileName, ...delay }));
     }
   } else if (texto) {
-    await evolution('sendText', { number: numero, text: texto, ...delay });
+    ids.push(await evolution('sendText', { number: numero, text: texto, ...delay }));
+  }
+  // Ids das mensagens enviadas (áudio/foto sem texto também ganham o ícone de Bot).
+  const novos = ids.filter(Boolean).map((id) => ({ ...marca, id }));
+  if (novos.length) {
+    estadoAgente = await gravarEstado(phone, estadoAgente, { textosIa: [...(estadoAgente?.campos?.textosIa || []), ...novos].slice(-10) }).catch(() => estadoAgente);
+    for (const id of ids.filter(Boolean)) await marcarOrigemPorId(phone, id, por);
   }
   return estadoAgente;
 }
@@ -226,7 +234,7 @@ async function executar(phone, bot, passoId, sessao, vars, { emLinha = true } = 
 
     switch (passo.tipo) {
       case 'mensagem':
-        estadoAgente = await enviarMensagem(phone, d, vars, estadoAgente);
+        estadoAgente = await enviarMensagem(phone, d, vars, estadoAgente, `Bot: ${bot.nome || 'sem nome'}`);
         break;
       case 'reacao':
         if (vars.ultimaMensagemId) await evolution('sendReaction', { key: { remoteJid: `${phone}@s.whatsapp.net`, fromMe: false, id: vars.ultimaMensagemId }, reaction: d.emoji || '👍' }).catch((e) => console.warn(e.message));
@@ -515,5 +523,5 @@ export async function iniciarBotPorRegra(phone, botId, nome) {
 }
 export async function enviarMensagemPorRegra(phone, dados, vars = {}) {
   const estado = await lerEstado(phone).catch(() => null);
-  await enviarMensagem(phone, dados, vars, estado);
+  await enviarMensagem(phone, dados, vars, estado, 'Bot: regra da etapa');
 }

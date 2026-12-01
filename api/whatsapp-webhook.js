@@ -20,7 +20,7 @@ import { normalizarTelefoneBR, variantesTelefoneBR } from './_lib/phone.js';
 const filtroTelefoneLead = (phone) => `phone=in.(${variantesTelefoneBR(phone).join(',') || phone})`;
 import { timestampParaIso } from './_lib/timestamp.js';
 import { waitUntil } from '@vercel/functions';
-import { responderComoAgente, registrarSaidaDaLoja } from './_lib/agente.js';
+import { responderComoAgente, registrarSaidaDaLoja, origemDaSaida } from './_lib/agente.js';
 import { processarMensagemBots } from './_lib/bots.js';
 import { processarTranscricao, enfileirarTranscricao } from './_lib/transcricao-fila.js';
 import { encontrarNodeMidia, extrairTextoMensagem, extrairInfoMidia as extrairInfoMidiaCompartilhado, extrairContextoCitacao, citacaoDeContexto, avisoMensagemNaoSuportada } from './_lib/wa-parse.js';
@@ -847,7 +847,9 @@ export default async function handler(req, res) {
             senderName = await buscarNomeContato(phone, evoHeaders);
           }
         } else {
-          senderName = 'Celular';
+          // Enviada pelo Bot ou pelo Agente de IA? (eles anotam o que mandam) — senão foi o celular.
+          // Mensagem do CRM já existe no banco com o nome do atendente; este nome só vale para as que chegam aqui primeiro.
+          senderName = (!ehGrupoMsg && phone ? await origemDaSaida(phone, extrairTextoMensagem(msg?.message) || '', msg?.key?.id).catch(() => null) : null) || 'Celular';
         }
 
         // Grupo: quem mandou a mensagem (participant). Em @lid so usa se vier o telefone real (participantAlt/Pn).
@@ -945,7 +947,7 @@ export default async function handler(req, res) {
           // Mensagem da loja (CRM ou celular) que não foi do robô = atendente assumiu: pausa o agente na conversa.
           // (Sem o !jaExiste: mensagem enviada pelo CRM já existe quando o eco chega, e também conta.)
           if (ehMinhaMensagem && !ehGrupoMsg) {
-            waitUntil(registrarSaidaDaLoja({ phone, text }));
+            waitUntil(registrarSaidaDaLoja({ phone, text, id: whatsappMessageId }));
           }
           // Mensagem minha mandada fora do CRM (direto no celular) -- atualiza a previa da
           // conversa na lista, que senao so e atualizada quando o envio parte do proprio CRM.
