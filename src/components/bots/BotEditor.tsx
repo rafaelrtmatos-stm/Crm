@@ -180,7 +180,7 @@ const Formulario = ({ passo, onChange, bots, etapas }: { passo: Passo; onChange:
           </div>
           <div>
             <label className={labelCls}>Anexo (imagem, áudio, vídeo ou arquivo)</label>
-            {d.midiaPendente && <p className="text-[11px] text-amber-300 mb-2 flex items-center gap-1"><AlertTriangle size={12} /> Veio do Kommo sem o arquivo: envie o {d.midiaPendente} de novo.</p>}
+            {d.midiaPendente && <p className="text-[11px] text-amber-300 mb-2 flex items-center gap-1"><AlertTriangle size={12} /> Veio sem o arquivo: envie o {d.midiaPendente} de novo.</p>}
             {d.midia ? (
               <div className="flex items-center justify-between gap-2 p-2 rounded-xl bg-white/5 border border-white/10">
                 <a href={d.midia.url} target="_blank" rel="noreferrer" className="text-xs text-primary-300 truncate flex items-center gap-1.5">
@@ -230,7 +230,7 @@ const Formulario = ({ passo, onChange, bots, etapas }: { passo: Passo; onChange:
           <div>
             <label className={labelCls}>Esperar</label>
             <select value={d.modo || 'tempo'} onChange={e => onChange({ ...passo, dados: { ...d, modo: e.target.value, faixas: d.faixas || [{ de: '08:30', ate: '12:00', dias: [1, 2, 3, 4, 5, 6] }], condicoes: d.condicoes || [{ tipo: 'resposta' }, { tipo: 'tempo', segundos: 3600 }] }, saidas: {} })} className={cn(inputCls, 'bg-slate-900')}>
-              <option value="condicoes">Várias condições (igual ao Kommo)</option>
+              <option value="condicoes">Várias condições (a primeira que acontecer)</option>
               <option value="tempo">Um tempo</option>
               <option value="resposta">Até o cliente responder</option>
               <option value="horario">Pelo horário</option>

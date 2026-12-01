@@ -75,7 +75,7 @@ export const RegrasEtapaModal = ({ etapa, onFechar, onSalvo }: { etapa: Etapa | 
     <Modal isOpen={!!etapa} onClose={fechar} title={`Regras da etapa: ${etapa?.name || ''}`} size="md" zIndex={120}>
       <div className="space-y-3 max-h-[70vh] overflow-y-auto pr-1" style={{ width: 'min(600px, 92vw)' }}>
         <p className="text-[11px] text-white/50 leading-relaxed">
-          Como no Kommo: quando um lead <b className="text-white/70">for movido para</b> ou <b className="text-white/70">criado nesta etapa</b>, o CRM faz as ações abaixo, na ordem.
+          Quando um lead <b className="text-white/70">for movido para</b> ou <b className="text-white/70">criado nesta etapa</b>, o CRM faz as ações abaixo, na ordem.
           Só vale para leads que entrarem na etapa depois de salvar.
         </p>
 

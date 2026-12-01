@@ -13,7 +13,7 @@ const TIPO_MIDIA: Record<string, 'imagem' | 'audio' | 'video' | 'arquivo'> = { p
 export function importarKommo(json: any): Omit<Bot, 'id' | 'lancados' | 'concluidos'> & { avisos: string[] } {
   const modelo = json?.model || json;
   const texto = typeof modelo?.text === 'string' ? JSON.parse(modelo.text) : modelo?.text;
-  if (!texto || typeof texto !== 'object') throw new Error('Arquivo não parece um bot exportado do Kommo.');
+  if (!texto || typeof texto !== 'object') throw new Error('Arquivo não parece um bot exportado.');
   const posicoes: any[] = typeof modelo.positions === 'string' ? JSON.parse(modelo.positions) : (modelo.positions || []);
   const posPorStep: Record<string, { x: number; y: number }> = {};
   posicoes.forEach(p => { if (p.step !== undefined && p.step >= 0) posPorStep[String(p.step)] = { x: Math.round(p.x * 0.55), y: Math.round(p.y * 0.55) }; });
@@ -74,7 +74,7 @@ export function importarKommo(json: any): Omit<Bot, 'id' | 'lancados' | 'conclui
           if (src === 'message') cond = { tipo: 'resposta' };
           else if (src === 'timer') cond = { tipo: 'tempo', segundos: Number(c.event?.delay) || 5 };
           else if (src === 'working-time') cond = { tipo: 'horario', de: c.settings?.time_from || '00:00', ate: c.settings?.time_to || '00:00', dias: (c.settings?.week_days || []).map((d: number) => d % 7) };
-          if (!cond) { avisos.push(`Condição "${src}" de uma pausa do Kommo não existe no CRM e foi pulada.`); return; }
+          if (!cond) { avisos.push(`Condição "${src}" de uma pausa não existe no CRM e foi pulada.`); return; }
           saidas[`c${condicoes.length}`] = alvo(c);
           condicoes.push(cond);
         });
@@ -111,7 +111,7 @@ export function importarKommo(json: any): Omit<Bot, 'id' | 'lancados' | 'conclui
         } else if (/close.?talk|talk.?close/i.test(String(pr.name || ''))) {
           passos.push({ id: meuId, tipo: 'acao', x: pos.x, y: pos.y, dados: { tipo: 'fechar_conversa' }, saidas: { proximo: gotoFinal } });
         } else {
-          avisos.push(`Ação "${pr.name}" do Kommo não existe no CRM e foi pulada.`);
+          avisos.push(`Ação "${pr.name}" não existe no CRM e foi pulada.`);
           alias[meuId] = gotoFinal;
         }
         break;
@@ -122,7 +122,7 @@ export function importarKommo(json: any): Omit<Bot, 'id' | 'lancados' | 'conclui
         avisos.push('Bloco "Iniciar Salesbot": escolha no CRM qual bot ele deve iniciar.');
         break;
       default:
-        avisos.push(`Bloco "${principal.handler}" do Kommo não existe no CRM e foi pulado.`);
+        avisos.push(`Bloco "${principal.handler}" não existe no CRM e foi pulado.`);
         alias[meuId] = gotoFinal;
     }
   }
