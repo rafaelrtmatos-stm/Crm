@@ -9845,43 +9845,8 @@ export const ChatPanel = ({
                       </span>
                     </div>
                   )}
-                  {/* Campo de Mensagem Limpo & Profissional */}
-                  <div className="flex items-end gap-1 sm:gap-1.5 bg-slate-900/90 p-1 sm:p-1.5 rounded-2xl border border-white/15 focus-within:border-red-500/60 transition-all shadow-xl backdrop-blur-md">
-                    {/* Botões [📎] [🖼] [🙂] */}
-                    <div className="flex items-center gap-0.5 pb-0.5 shrink-0">
-                      <input ref={documentoInputRef} type="file" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; handleSendFile(f, 'document'); }} />
-                      <input ref={fotoInputRef} type="file" accept="image/*" multiple className="hidden" onChange={(e) => { const fs = Array.from(e.target.files || []) as File[]; e.target.value = ''; adicionarImagensPendentes(fs); }} />
-                      <button
-                        type="button"
-                        title="Enviar documento (até 100 MB)"
-                        disabled={enviandoArquivo}
-                        onClick={() => documentoInputRef.current?.click()}
-                        className="w-8 h-8 rounded-xl flex items-center justify-center text-white/50 hover:text-white hover:bg-white/10 transition-colors disabled:opacity-30 active:scale-95 cursor-pointer"
-                      >
-                        <Paperclip size={16} />
-                      </button>
-                      <button
-                        type="button"
-                        title="Enviar foto (até 16 MB)"
-                        disabled={enviandoArquivo}
-                        onClick={() => fotoInputRef.current?.click()}
-                        className="w-8 h-8 rounded-xl flex items-center justify-center text-white/50 hover:text-white hover:bg-white/10 transition-colors disabled:opacity-30 active:scale-95 cursor-pointer"
-                      >
-                        <ImageIcon size={16} />
-                      </button>
-                      <button
-                        type="button"
-                        title="Figurinhas (WhatsApp)"
-                        onClick={() => setShowStickerPicker(prev => !prev)}
-                        className={cn(
-                          "w-8 h-8 rounded-xl flex items-center justify-center transition-colors active:scale-95 cursor-pointer",
-                          showStickerPicker ? "bg-amber-500/20 text-amber-400" : "text-white/50 hover:text-amber-400 hover:bg-white/10"
-                        )}
-                      >
-                        <Smile size={16} />
-                      </button>
-                    </div>
-
+                  {/* Campo de mensagem: texto na largura toda em cima, botões numa linha embaixo (igual ao WhatsApp) */}
+                  <div className="flex flex-col bg-slate-900/90 p-1 sm:p-1.5 rounded-2xl border border-white/15 focus-within:border-red-500/60 transition-all shadow-xl backdrop-blur-md">
                     {/* [Digite sua mensagem...] */}
                     <textarea 
                       ref={chatInputRef}
@@ -9908,64 +9873,101 @@ export const ChatPanel = ({
                         }
                       }}
                       placeholder={pendingImages.length > 0 ? "Adicione uma legenda... (opcional)" : "Digite sua mensagem... (/ para respostas rápidas)"}
-                      className="flex-1 bg-transparent border-none outline-none text-xs text-white font-medium p-1.5 sm:p-2 resize-none max-h-[176px] min-h-[34px] custom-scrollbar focus:ring-0 placeholder:text-white/35 leading-relaxed transition-[height] duration-75"
+                      className="w-full block bg-transparent border-none outline-none text-[13px] text-white font-normal px-2.5 pt-2 pb-1 resize-none max-h-[176px] min-h-[34px] custom-scrollbar focus:ring-0 placeholder:text-white/35 leading-relaxed transition-[height] duration-75"
                       style={{ height: '34px' }}
                       rows={1}
                     />
 
-                    {/* Botões [🎤] ou [ENVIAR] + [Agendar 🕒] */}
-                    <div className="flex items-center pb-0.5 pr-0.5 shrink-0 gap-1">
-                      {conversation?.phone && (
+                    <div className="flex items-center gap-1 pt-0.5">
+                    {/* Botões [📎] [🖼] [🙂] */}
+                      <div className="flex items-center gap-0.5 shrink-0">
+                        <input ref={documentoInputRef} type="file" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; handleSendFile(f, 'document'); }} />
+                        <input ref={fotoInputRef} type="file" accept="image/*" multiple className="hidden" onChange={(e) => { const fs = Array.from(e.target.files || []) as File[]; e.target.value = ''; adicionarImagensPendentes(fs); }} />
                         <button
                           type="button"
-                          onClick={() => {
-                            if (!newMessage.trim()) {
-                              showAlert('Digite uma mensagem primeiro para agendar o envio.');
-                              return;
-                            }
-                            setIsScheduleModalOpen(true);
-                          }}
-                          className={cn(
-                            "w-8.5 h-8.5 rounded-xl flex items-center justify-center transition-all cursor-pointer",
-                            newMessage.trim()
-                              ? "bg-purple-500/20 text-purple-300 hover:bg-purple-500/30 border border-purple-500/40 shadow-sm"
-                              : "text-white/30 hover:text-white/60 hover:bg-white/5"
-                          )}
-                          title="Agendar envio desta mensagem com data e hora"
+                          title="Enviar documento (até 100 MB)"
+                          disabled={enviandoArquivo}
+                          onClick={() => documentoInputRef.current?.click()}
+                          className="w-8 h-8 rounded-xl flex items-center justify-center text-white/50 hover:text-white hover:bg-white/10 transition-colors disabled:opacity-30 active:scale-95 cursor-pointer"
                         >
-                          <CalendarClock size={16} />
+                          <Paperclip size={16} />
                         </button>
-                      )}
+                        <button
+                          type="button"
+                          title="Enviar foto (até 16 MB)"
+                          disabled={enviandoArquivo}
+                          onClick={() => fotoInputRef.current?.click()}
+                          className="w-8 h-8 rounded-xl flex items-center justify-center text-white/50 hover:text-white hover:bg-white/10 transition-colors disabled:opacity-30 active:scale-95 cursor-pointer"
+                        >
+                          <ImageIcon size={16} />
+                        </button>
+                        <button
+                          type="button"
+                          title="Figurinhas (WhatsApp)"
+                          onClick={() => setShowStickerPicker(prev => !prev)}
+                          className={cn(
+                            "w-8 h-8 rounded-xl flex items-center justify-center transition-colors active:scale-95 cursor-pointer",
+                            showStickerPicker ? "bg-amber-500/20 text-amber-400" : "text-white/50 hover:text-amber-400 hover:bg-white/10"
+                          )}
+                        >
+                          <Smile size={16} />
+                        </button>
+                      </div>
 
-                      {isRecording && (
-                        <div className="flex items-center gap-1.5 pr-1">
-                          <button type="button" onClick={cancelarGravacao} className="w-8.5 h-8.5 rounded-xl flex items-center justify-center bg-white/5 border border-white/10 text-white/60 hover:text-rose-400 cursor-pointer" title="Cancelar gravação" aria-label="Cancelar gravação"><Trash2 size={14} /></button>
-                          <span className="text-[11px] font-bold text-rose-300 tabular-nums flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse" />{formatarDuracao(gravador.segundos)}</span>
-                        </div>
-                      )}
-                      {newMessage.trim() === '' && pendingImages.length === 0 ? (
-                        <button 
-                          type="button"
-                          onClick={alternarGravacao}
-                          className={cn(
-                            "w-8.5 h-8.5 rounded-xl flex items-center justify-center transition-all shadow-md active:scale-95 cursor-pointer",
-                            isRecording ? "bg-rose-600 shadow-lg shadow-rose-600/40 animate-pulse text-white" : "bg-white/5 hover:bg-white/10 text-white/60 hover:text-white border border-white/10"
-                          )}
-                          title={isRecording ? "Parar e enviar áudio" : "Gravar áudio"}
-                        >
-                          {isRecording ? <Send size={14} /> : <Mic size={15} />}
-                        </button>
-                      ) : (
-                        <button 
-                          type="button"
-                          onClick={() => { if (pendingImages.length > 0) enviarImagensPendentes(); else handleSendMessage(); }}
-                          className="h-8.5 px-3 rounded-xl bg-gradient-to-r from-red-600 to-rose-600 hover:from-red-500 hover:to-rose-500 shadow-lg shadow-red-950/60 text-white flex items-center gap-1.5 active:scale-95 transition-all font-black text-xs uppercase tracking-wider cursor-pointer"
-                          title="Enviar mensagem (Enter)"
-                        >
-                          <span>ENVIAR</span>
-                          <Send size={13} />
-                        </button>
-                      )}
+                    {/* Botões [🎤] ou [ENVIAR] + [Agendar 🕒] */}
+                      <div className="flex items-center shrink-0 gap-1 ml-auto">
+                        {conversation?.phone && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (!newMessage.trim()) {
+                                showAlert('Digite uma mensagem primeiro para agendar o envio.');
+                                return;
+                              }
+                              setIsScheduleModalOpen(true);
+                            }}
+                            className={cn(
+                              "w-8.5 h-8.5 rounded-xl flex items-center justify-center transition-all cursor-pointer",
+                              newMessage.trim()
+                                ? "bg-purple-500/20 text-purple-300 hover:bg-purple-500/30 border border-purple-500/40 shadow-sm"
+                                : "text-white/30 hover:text-white/60 hover:bg-white/5"
+                            )}
+                            title="Agendar envio desta mensagem com data e hora"
+                          >
+                            <CalendarClock size={16} />
+                          </button>
+                        )}
+
+                        {isRecording && (
+                          <div className="flex items-center gap-1.5 pr-1">
+                            <button type="button" onClick={cancelarGravacao} className="w-8.5 h-8.5 rounded-xl flex items-center justify-center bg-white/5 border border-white/10 text-white/60 hover:text-rose-400 cursor-pointer" title="Cancelar gravação" aria-label="Cancelar gravação"><Trash2 size={14} /></button>
+                            <span className="text-[11px] font-bold text-rose-300 tabular-nums flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse" />{formatarDuracao(gravador.segundos)}</span>
+                          </div>
+                        )}
+                        {newMessage.trim() === '' && pendingImages.length === 0 ? (
+                          <button 
+                            type="button"
+                            onClick={alternarGravacao}
+                            className={cn(
+                              "w-8.5 h-8.5 rounded-xl flex items-center justify-center transition-all shadow-md active:scale-95 cursor-pointer",
+                              isRecording ? "bg-rose-600 shadow-lg shadow-rose-600/40 animate-pulse text-white" : "bg-white/5 hover:bg-white/10 text-white/60 hover:text-white border border-white/10"
+                            )}
+                            title={isRecording ? "Parar e enviar áudio" : "Gravar áudio"}
+                          >
+                            {isRecording ? <Send size={14} /> : <Mic size={15} />}
+                          </button>
+                        ) : (
+                          <button 
+                            type="button"
+                            onClick={() => { if (pendingImages.length > 0) enviarImagensPendentes(); else handleSendMessage(); }}
+                            className="h-8.5 px-3 rounded-xl bg-gradient-to-r from-red-600 to-rose-600 hover:from-red-500 hover:to-rose-500 shadow-lg shadow-red-950/60 text-white flex items-center gap-1.5 active:scale-95 transition-all font-black text-xs uppercase tracking-wider cursor-pointer"
+                            title="Enviar mensagem (Enter)"
+                          >
+                            <span>ENVIAR</span>
+                            <Send size={13} />
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </div>
 
