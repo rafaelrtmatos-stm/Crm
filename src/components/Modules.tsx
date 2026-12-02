@@ -7399,18 +7399,20 @@ export const ChatPanel = ({
   const PRESENCA_ATIVA_MS = 25000;
   const presencaDigitando = presence?.status === 'composing' || presence?.status === 'recording';
   useEffect(() => {
-    if (!presencaDigitando) return;
-    const t = setInterval(() => setAgoraPresenca(Date.now()), 5000);
+    if (!presence || !(presencaDigitando || presence.status === 'available')) return;
+    // Atualiza o relógio para o "digitando..."/"online" sumirem sozinhos quando vencerem
+    const t = setInterval(() => setAgoraPresenca(Date.now()), presencaDigitando ? 5000 : 30000);
     return () => clearInterval(t);
-  }, [presencaDigitando]);
+  }, [presence, presencaDigitando]);
+
   const presenceLabel = (() => {
     if (!presence) return null;
     const atualizadoMs = presence.updatedAt ? new Date(presence.updatedAt).getTime() : 0;
     const expirou = !atualizadoMs || agoraPresenca - atualizadoMs > PRESENCA_ATIVA_MS;
     if (presence.status === 'composing' && !expirou) return 'digitando...';
     if (presence.status === 'recording' && !expirou) return 'gravando áudio...';
-    // "online" também vence: sem aviso há mais de 5 min, não mostra nada (pode ter saído sem avisar)
-    if ((presence.status === 'available' || presencaDigitando) && agoraPresenca - atualizadoMs < 5 * 60000) return 'online';
+    // "online" também vence: sem aviso há mais de 3 min, não mostra (o WhatsApp nem sempre avisa quando a pessoa sai)
+    if ((presence.status === 'available' || presencaDigitando) && agoraPresenca - atualizadoMs < 3 * 60000) return 'online';
     if (presence.lastSeenAt) {
       const d = new Date(presence.lastSeenAt);
       const hoje = d.toDateString() === new Date().toDateString();
@@ -7418,6 +7420,8 @@ export const ChatPanel = ({
     }
     return null;
   })();
+  // Bolinha verde / "Online" só quando a presença está de fato recente (não pelo status cru do banco)
+  const estaOnline = presenceLabel === 'online';
 
   // --- Vindo de uma notificacao: abrir JA POSICIONADO na mensagem que gerou o aviso ---
   // (vale tambem pra grupo: o grupo e uma conversa como as outras, com phone = JID do grupo).
@@ -8232,7 +8236,7 @@ export const ChatPanel = ({
                 textClassName="font-bold text-white text-xs sm:text-sm"
               />
             </button>
-            {presence?.status === 'available' && (
+            {estaOnline && (
               <div className="absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full bg-emerald-500 border-2 border-[#0f172a]" />
             )}
           </div>
@@ -8544,25 +8548,23 @@ export const ChatPanel = ({
                       <span className="truncate max-w-[140px] sm:max-w-none">{conversation.phone}</span>
                       <Copy size={9} className="shrink-0 opacity-70" />
                     </button>
-                    <span className="text-white/30 shrink-0">·</span>
-                    {presenceLabel ? (
+                    {presenceLabel ? (<>
+                      <span className="text-white/30 shrink-0">·</span>
                       <span className={cn(
                         "font-semibold uppercase tracking-wider shrink-0",
                         (presenceLabel === 'digitando...' || presenceLabel === 'gravando áudio...') ? "text-primary-400 animate-pulse"
-                          : presence?.status === 'available' ? "text-emerald-400"
+                          : estaOnline ? "text-emerald-400"
                           : "text-white/40"
                       )}>
-                        {presence?.status === 'available' ? 'Online' : presenceLabel}
+                        {estaOnline ? 'Online' : presenceLabel}
                       </span>
-                    ) : (
-                      <span className="text-emerald-400 font-semibold uppercase tracking-wider shrink-0">Online</span>
-                    )}
+                    </>) : null}
                   </div>
-                ) : (
+                ) : presenceLabel ? (
                   <div className="flex items-center gap-1.5 mt-0.5 min-w-0 text-[10px] sm:text-[11px] leading-tight text-white/40">
-                    <span className="text-emerald-400 font-semibold uppercase tracking-wider shrink-0">Online</span>
+                    <span className={cn("font-semibold uppercase tracking-wider shrink-0", estaOnline ? "text-emerald-400" : "text-white/40")}>{estaOnline ? 'Online' : presenceLabel}</span>
                   </div>
-                )}
+                ) : null}
               </div>
             );
           })()}
