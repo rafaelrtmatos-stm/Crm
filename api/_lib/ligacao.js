@@ -153,7 +153,7 @@ export async function tratarLigacao(dados) {
       } else if (registro && FIM.has(status) && registro.campos?.status !== 'encerrada') {
         // Parou de tocar: o cartão some. O texto continua "Ligação recebida".
         await rest(`robozinho_knowledge?id=eq.${registro.id}`, { method: 'PATCH', headers: { Prefer: 'return=minimal' },
-          body: JSON.stringify({ campos: { ...registro.campos, status: 'encerrada', fimEm: new Date().toISOString() }, updated_at: new Date().toISOString() }) });
+          body: JSON.stringify({ campos: { ...registro.campos, status: 'encerrada', resultado: status, atendida: status === 'accept', fimEm: new Date().toISOString() }, updated_at: new Date().toISOString() }) });
         await rest(`crm_messages?whatsapp_message_id=eq.${encodeURIComponent(`call-${c.id}`)}`, { method: 'PATCH', headers: { Prefer: 'return=minimal' },
           body: JSON.stringify({ delivery_status: 'call_ended' }) }).catch(() => null);
       }
