@@ -9,7 +9,7 @@
 import { SUPABASE_URL, COMPANY_ID, supabaseHeaders } from './whatsapp-config.js';
 
 const DIAS = 60;
-const MAX_REFERENCIAS = 8;
+const MAX_REFERENCIAS = 6;
 
 // Palavras que nao dizem o assunto (pergunta, cortesia, verbos comuns).
 const VAZIAS = new Set(`
@@ -98,7 +98,7 @@ export async function buscarReferencias(textosCliente, phoneAtual = '', fetchFn 
     .sort((a, b) => (b.pontos - a.pontos) || (a.i - b.i))
     .slice(0, MAX_REFERENCIAS)
     .sort((a, b) => a.i - b.i)
-    .map(({ texto, em }) => ({ texto: texto.length > 400 ? `${texto.slice(0, 400)}…` : texto, data: dataCurta(em) }));
+    .map(({ texto, em }) => ({ texto: texto.length > 300 ? `${texto.slice(0, 300)}…` : texto, data: dataCurta(em) }));
 }
 
 /** Bloco pronto para o prompt (vazio se nao achou nada). */

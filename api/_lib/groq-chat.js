@@ -12,6 +12,8 @@ export const MODELOS_GROQ = [...new Set([
   // llama-3.3-70b-versatile passou a responder 404 (model_not_found) nesta conta: fica por último.
   'openai/gpt-oss-120b',
   'openai/gpt-oss-20b',
+  // Reserva com limite próprio na Groq (quando os gpt-oss batem o limite do plano grátis).
+  'llama-3.1-8b-instant',
   'llama-3.3-70b-versatile',
 ].filter(Boolean))];
 

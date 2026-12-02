@@ -43,7 +43,8 @@ import { exigirUsuarioAutorizado } from './_lib/auth.js';
 import { gerarTextoGroq, chaveGroqTexto, ERRO_SEM_CHAVE } from './_lib/groq-chat.js';
 import { carregarConhecimentoExtra, carregarConfigRobozinho, montarBlocoConhecimento } from './_lib/conhecimento.js';
 import { historicoCompras } from './_lib/historico-compras.js';
-import { buscarReferencias, montarBlocoReferencias } from './_lib/referencias.js';
+import { buscarReferencias, montarBlocoReferencias, palavrasDoAssunto } from './_lib/referencias.js';
+import { trechosRelevantes, selecionarItens, ultimasLetras } from './_lib/contexto.js';
 
 // IA de texto: Groq (api/_lib/groq-chat.js), com troca automática de modelo se um falhar.
 
@@ -238,7 +239,7 @@ ${produtosTexto}
 ${blocoExtra || ''}
 
 HISTÓRICO RECENTE DA CONVERSA:
-${historicoTexto || '(Sem mensagens anteriores)'}
+${ultimasLetras(historicoTexto, 2500) || '(Sem mensagens anteriores)'}
 
 ÚLTIMA MENSAGEM DO CLIENTE (O cliente enviou isso pra cá e está aguardando sua resposta):
 "${clientMessage}"
@@ -322,15 +323,20 @@ async function handleSuggestReply(req, res) {
   const cfg = lerConfigSugestoes(configRobo.qr?.agente);
   // O que a loja respondeu recentemente sobre o mesmo assunto em OUTRAS conversas (preço praticado hoje etc.).
   const textosCliente = [clientMessage, ...history.filter((m) => m?.direction === 'incoming' && m?.text).map((m) => String(m.text)).reverse().slice(0, 3)];
+  // Só o que tem a ver com o assunto entra no pedido à IA (limite de tokens da Groq) — ver _lib/contexto.js.
+  const palavras = palavrasDoAssunto(textosCliente, 6);
+  const infoEmpresa = trechosRelevantes(configRobo.qr?.company_info || companyInfo, palavras, 3500);
+  const memoriaEnxuta = selecionarItens(memoryBlocks, palavras, 2000, (b) => `${b?.title || ''} ${b?.content || ''}`);
+  const produtosEnxutos = selecionarItens(products, palavras, 1200, (p) => String(p?.name || ''), (p) => String(p?.name || '').length + 20);
   const referencias = instrucoesRobo.consultarRespostasRecentes === false ? '' : montarBlocoReferencias(await buscarReferencias(textosCliente, clientPhone).catch(() => []));
-  const blocoExtra = montarBlocoConhecimento(extra, instrucoesRobo)
+  const blocoExtra = montarBlocoConhecimento(extra, instrucoesRobo, palavras)
     + (compras ? `\n\n🧾 HISTÓRICO DE COMPRAS DESTE CLIENTE NO PDV (use pra contextualizar: o que já comprou, pedido em produção, valor em aberto; não invente nada além disso):\n${compras}` : '')
     + (referencias ? `\n\n${referencias}` : '');
   // Sugestões funcionam sempre (independentes da chave geral e da resposta automática).
 
   let suggestions = null;
   const resultado = await gerarTextoGroq({
-    prompt: montarPromptSuggest({ clientMessage, history, clientName, attendantName, memoryBlocks, products, companyInfo, positiveScript, negativeScript, action, blocoExtra, cfg }),
+    prompt: montarPromptSuggest({ clientMessage, history, clientName, attendantName, memoryBlocks: memoriaEnxuta, products: produtosEnxutos, companyInfo: infoEmpresa, positiveScript, negativeScript, action, blocoExtra, cfg }),
     temperature: 0.6,
     maxTokens: cfg.tamanho === 'longa' ? 900 : 700,
     json: true,
@@ -428,6 +434,20 @@ export default async function handler(req, res) {
     } catch (err) {
       console.error('[push]', err?.message || err);
       res.status(err?.status || 500).json({ error: err?.status ? err.message : 'Falha na notificação push.' });
+    }
+    return;
+  }
+  if (rota === 'robozinho-ensinar') {
+    // Modo Ensinar do Testar Robozinho (x-user-id): { texto, autor, pendente } — atualiza o conhecimento por assunto.
+    const { exigirUsuarioAutorizado: exigir } = await import('./_lib/auth.js');
+    if (!(await exigir(req, res))) return;
+    try {
+      const { ensinarNovidade } = await import('./_lib/ensinar.js');
+      const r = await ensinarNovidade({ texto: String(req.body?.texto || '').slice(0, 2000), autor: String(req.body?.autor || '').slice(0, 80) || 'Dono', pendente: req.body?.pendente || null });
+      res.status(200).json(r);
+    } catch (err) {
+      console.error('[robozinho-ensinar]', err?.message || err);
+      res.status(err?.status || 500).json({ error: err?.status ? err.message : 'Não foi possível atualizar o conhecimento agora.' });
     }
     return;
   }
