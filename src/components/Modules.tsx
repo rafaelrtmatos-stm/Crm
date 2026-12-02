@@ -1,4 +1,5 @@
 import { ModoConversaSelector } from './robozinho/ModoConversaSelector';
+import { ImagemComZoom } from './ImagemComZoom';
 import { VisualizadorArquivo } from './VisualizadorArquivo';
 import { useIaAtendendo, CampoIaAtendendo } from './robozinho/IaAtendendo';
 import { lerConversaFechada, fecharConversa } from '../lib/conversa';
@@ -5723,6 +5724,8 @@ export const ChatPanel = ({
   const navegarImagemRef = useRef(navegarImagem);
   navegarImagemRef.current = navegarImagem;
   const swipeInicioXRef = useRef<number | null>(null);
+  // Foto ampliada no visualizador: o toque/arraste mexe na foto (não troca de foto nem fecha).
+  const [imagemAmpliada, setImagemAmpliada] = useState(false);
 
   // Setas do teclado: esquerda = foto anterior (mais antiga), direita = próxima (mais nova).
   useEffect(() => {
@@ -8304,7 +8307,7 @@ export const ChatPanel = ({
               >
                 {/* Barra superior de ações */}
                 <div
-                  className="flex items-center justify-between p-3 sm:p-4 bg-slate-950/80 backdrop-blur-sm border-b border-white/10 text-white z-10"
+                  className="flex items-center justify-between gap-2 px-3 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))] sm:p-4 bg-slate-950/80 backdrop-blur-sm border-b border-white/10 text-white z-10"
                   onClick={(e) => e.stopPropagation()}
                 >
                   <div className="flex items-center gap-2 min-w-0">
@@ -8363,9 +8366,10 @@ export const ChatPanel = ({
                 {/* Área da imagem */}
                 <div
                   className="relative flex-1 flex flex-col items-center justify-center p-3 sm:p-6 overflow-hidden min-h-0"
-                  onClick={() => setImageViewerModal(null)}
-                  onTouchStart={(e) => { swipeInicioXRef.current = e.touches[0]?.clientX ?? null; }}
+                  onClick={() => { if (!imagemAmpliada) setImageViewerModal(null); }}
+                  onTouchStart={(e) => { swipeInicioXRef.current = (!imagemAmpliada && e.touches.length === 1) ? (e.touches[0]?.clientX ?? null) : null; }}
                   onTouchEnd={(e) => {
+                    if (imagemAmpliada) { swipeInicioXRef.current = null; return; } // ampliada: arrastar move a foto, não troca
                     const ini = swipeInicioXRef.current;
                     swipeInicioXRef.current = null;
                     if (ini == null) return;
@@ -8399,11 +8403,12 @@ export const ChatPanel = ({
                     className="relative max-w-full max-h-full flex flex-col items-center justify-center"
                     onClick={(e) => e.stopPropagation()}
                   >
-                    <img
+                    <ImagemComZoom
                       key={imageViewerModal.url}
                       src={imageViewerModal.url}
                       alt={imageViewerModal.fileName || 'Imagem'}
-                      className="max-h-[75vh] sm:max-h-[80vh] max-w-[95vw] sm:max-w-[85vw] object-contain rounded-xl shadow-2xl border border-white/10 transition-transform"
+                      onZoomChange={setImagemAmpliada}
+                      className="max-h-[68vh] sm:max-h-[74vh] max-w-[95vw] sm:max-w-[85vw] object-contain rounded-xl shadow-2xl border border-white/10"
                     />
                     {imageViewerModal.caption && (
                       <div className="mt-3 max-w-xl w-full bg-slate-900/90 backdrop-blur-md border border-white/15 rounded-xl px-4 py-2.5 text-center text-white/90 text-xs sm:text-sm shadow-xl">
