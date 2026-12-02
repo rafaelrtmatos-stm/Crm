@@ -1,4 +1,5 @@
 import { ModoConversaSelector } from './robozinho/ModoConversaSelector';
+import { useIaAtendendo, CampoIaAtendendo } from './robozinho/IaAtendendo';
 import { lerConversaFechada, fecharConversa } from '../lib/conversa';
 import { RegrasEtapaModal } from './funil/RegrasEtapaModal';
 import { ResultadoBuscaFunil } from './funil/ResultadoBuscaFunil';
@@ -669,6 +670,9 @@ const mapLeadRow = (row: any): Lead => ({
   photoUrl: row.photo_url || undefined,
   lastMessageDirection: row.last_message_direction || undefined,
   lastMessageAt: row.last_message_at || undefined,
+  // Tiques da lista (gatilho em crm_messages: supabase/add_status_ultima_mensagem_leads.sql)
+  lastMessageDeliveryStatus: row.last_message_status || undefined,
+  lastMessageBy: row.last_message_by || undefined,
   // Previa da lista de chats: SEMPRE a ultima mensagem do cliente (nunca a que o
   // atendente mandou) -- ver add_last_client_message.sql / App.tsx processIncomingMessage
   lastClientMessageText: row.last_client_message_text || undefined,
@@ -5319,6 +5323,8 @@ export const ChatPanel = ({
   const [robozinhoAtivo, setRobozinhoAtivo] = useState(true);
   // Modo desta conversa (Minha resposta / Sugestões / Agente de IA) — ver robozinho/ModoConversaSelector.tsx.
   const [modoConversa, setModoConversa] = useState<ModoConversa>('sugestoes');
+  // Agente de IA no comando desta conversa? (trava o campo de digitar até o atendente parar a IA)
+  const iaAtendendo = useIaAtendendo(conversation?.phone);
   useEffect(() => {
     const carregar = async () => {
       const { data } = await supabase.from('robozinho_config').select('is_active').eq('company_id', 'rafa-arts').maybeSingle();
@@ -5669,6 +5675,13 @@ export const ChatPanel = ({
     const otimistas = optimisticMediaMessages.filter((o: any) => !(o.uploadStatus === 'sent' && o.mediaUrl && urlsReais.has(o.mediaUrl)));
     return [...base, ...otimistas];
   }, [messages, optimisticMediaMessages]);
+  // Última mensagem é do cliente e chegou há pouco: com a IA atendendo, mostra "A IA está respondendo…".
+  const aguardandoRespostaIa = useMemo(() => {
+    const ultima: any = chatMessages[chatMessages.length - 1];
+    if (!ultima || ultima.direction !== 'incoming') return false;
+    const t = Date.parse(ultima.createdAt);
+    return Number.isFinite(t) && Date.now() - t < 2 * 60 * 1000;
+  }, [chatMessages]);
 
   // --- Galeria do visualizador de imagens ---
   // Todas as imagens já enviadas da conversa, da mais antiga (esquerda) para a mais nova (direita).
@@ -7285,9 +7298,27 @@ export const ChatPanel = ({
           .on('postgres_changes', { event: '*', schema: 'public', table: 'crm_messages', filter: `phone=in.(${variantesTelefoneBR(conversation.phone).join(',')})` }, aplicarMudancaMensagem);
         // WhatsApp: a transcricao de audio termina em segundo plano em wa_transcricao_fila (UPDATE).
         if (ehWhatsapp) canalCrm.on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'wa_transcricao_fila', filter: `phone=in.(${variantesTelefoneBR(conversation.phone).join(',')})` }, loadMessages);
-        return canalCrm.subscribe();
+        // Tempo real caiu e voltou (celular dormiu, trocou de app, rede oscilou): os avisos desse intervalo
+        // se perderam (ex.: a resposta da IA). Rebusca as 50 últimas UMA vez ao reconectar.
+        let jaConectou = false;
+        return canalCrm.subscribe((status: string) => {
+          if (status !== 'SUBSCRIBED') return;
+          if (jaConectou) loadMessages();
+          jaConectou = true;
+        });
       })();
+    // Voltou para o app/aba depois de um tempo fora (no iPhone o tempo real fica parado em segundo plano).
+    let saiuEm = 0;
+    const aoMudarVisibilidade = () => {
+      if (document.hidden) { saiuEm = Date.now(); return; }
+      if (saiuEm && Date.now() - saiuEm > 5000) loadMessages();
+      saiuEm = 0;
+    };
+    document.addEventListener('visibilitychange', aoMudarVisibilidade);
+    window.addEventListener('online', loadMessages);
     return () => {
+      document.removeEventListener('visibilitychange', aoMudarVisibilidade);
+      window.removeEventListener('online', loadMessages);
       cancelado = true;
       if (recarregarMensagensRef.current === loadMessages) recarregarMensagensRef.current = null;
       carregarAnterioresRef.current = null;
@@ -9457,6 +9488,10 @@ export const ChatPanel = ({
 
               {/* Chat Input - FIXO */}
               <div className="p-2 sm:p-2.5 bg-slate-950/90 border-t border-white/10 space-y-1.5 flex-shrink-0 backdrop-blur-xl">
+                {/* Agente de IA no comando: campo travado; para responder, parar a IA (robozinho/IaAtendendo.tsx) */}
+                {iaAtendendo.atendendo && !isGroup && conversation?.phone ? (
+                  <CampoIaAtendendo phone={conversation.phone} aguardandoIa={aguardandoRespostaIa} />
+                ) : (<>
                 {/* BARRA DE AÇÕES DE IA (Sugerir resposta & Melhorar texto) */}
                 <div className="flex items-center gap-1.5 pb-0.5 overflow-x-auto no-scrollbar flex-nowrap">
                   {conversaFechadaEm && !isGroup && (
@@ -10172,6 +10207,7 @@ export const ChatPanel = ({
                     </div>
                   )}
                 </div>
+                </>)}
               </div>
             </div>
           </motion.div>
@@ -13596,6 +13632,7 @@ const KanbanCardLegacy = ({ lead, onClick, isSelected, isDragging, selectionMode
               if (isMsgDelivered) return <CheckCheck size={11} className="text-white/40 shrink-0" title="Entregue" />;
               return <Check size={11} className="text-white/40 shrink-0" title="Enviada" />;
             })()}
+            {(lead as any).lastMessageBy === 'ia' && <Sparkles size={10} className="text-fuchsia-300 shrink-0" title="Respondida pelo Agente de IA" />}
             {((lead.lastMessageText || lead.lastClientMessageText || '').toLowerCase().includes('áudio') ||
               (lead.lastMessageText || lead.lastClientMessageText || '').toLowerCase().includes('audio') ||
               (lead.lastMessageText || lead.lastClientMessageText || '').toLowerCase().includes('voz') ||
@@ -13962,6 +13999,7 @@ const KanbanCard = ({ lead, onClick, isSelected, isDragging, selectionMode, isCh
                   if (isMsgDelivered) return <CheckCheck size={11} className="text-white/40 shrink-0" title="Entregue" />;
                   return <Check size={11} className="text-white/40 shrink-0" title="Enviada" />;
                 })()}
+                {(lead as any).lastMessageBy === 'ia' && <Sparkles size={10} className="text-fuchsia-300 shrink-0" title="Respondida pelo Agente de IA" />}
                 {((lead.lastMessageText || lead.lastClientMessageText || '').toLowerCase().includes('áudio') ||
                   (lead.lastMessageText || lead.lastClientMessageText || '').toLowerCase().includes('audio') ||
                   (lead.lastMessageText || lead.lastClientMessageText || '').toLowerCase().includes('voz') ||
@@ -14707,7 +14745,8 @@ export const MessagesModule = ({ currentCompany, user, preselectedLeadId }: { cu
                       {l.lastMessageDirection === 'outgoing' && (() => {
                         const telDigits = (l.phone || '').replace(/\D/g, '');
                         const st = deliveryStatusMap.get(telDigits);
-                        const rawDelivery = String(st?.status || (l as any).lastMessageDeliveryStatus || (l as any).delivery_status || '').toLowerCase();
+                        // Status da última mensagem gravado no lead (gatilho no banco) vem primeiro; o mapa é o reserva.
+                        const rawDelivery = String((l as any).lastMessageDeliveryStatus || st?.status || (l as any).delivery_status || '').toLowerCase();
                         const isMsgRead = rawDelivery === 'read' || rawDelivery === 'played' || rawDelivery === 'viewed' || Boolean(st?.readAt || (l as any).lastMessageReadAt);
                         const isMsgDelivered = isMsgRead || rawDelivery === 'delivered' || rawDelivery === 'delivery_ack' || rawDelivery === 'received' || Boolean(st?.deliveredAt || (l as any).lastMessageDeliveredAt);
                         if (isMsgRead) {
@@ -14718,6 +14757,7 @@ export const MessagesModule = ({ currentCompany, user, preselectedLeadId }: { cu
                         }
                         return <Check size={14} className="text-[#8696a0] shrink-0" title="Enviada" />;
                       })()}
+                      {l.lastMessageDirection === 'outgoing' && (l as any).lastMessageBy === 'ia' && <Sparkles size={12} className="text-fuchsia-300 shrink-0" title="Respondida pelo Agente de IA" />}
                       {((l.lastMessageText || l.lastClientMessageText || '').toLowerCase().includes('áudio') ||
                         (l.lastMessageText || l.lastClientMessageText || '').toLowerCase().includes('audio') ||
                         (l.lastMessageText || l.lastClientMessageText || '').toLowerCase().includes('voz') ||

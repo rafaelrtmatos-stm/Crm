@@ -18,6 +18,7 @@ import { gerarTextoGroq } from './groq-chat.js';
 import { historicoCompras } from './historico-compras.js';
 import { buscarReferencias, montarBlocoReferencias, palavrasDoAssunto } from './referencias.js';
 import { trechosRelevantes, itensRelevantes, ultimasLetras } from './contexto.js';
+import { entenderMidias } from './midia-ia.js';
 
 const FUSO = 'America/Belem'; // mesmo horário de Santarém (UTC-3, sem horário de verão)
 const ESPERA_AGRUPAR_MS = Number(process.env.AGENTE_ESPERA_MS ?? 8000); // cliente costuma mandar várias mensagens seguidas: responde uma vez só
@@ -214,10 +215,15 @@ async function referenciasRecentes(agente, mensagem, conversa, phone) {
   if (agente.instrucoes.consultarRespostasRecentes === false) return '';
   return montarBlocoReferencias(await buscarReferencias(textosDoCliente(mensagem, conversa), phone).catch(() => []));
 }
-async function historico(phone) {
-  const linhas = await rest(`crm_messages?company_id=eq.${COMPANY_ID}&phone=eq.${encodeURIComponent(phone)}&select=direction,text&order=created_at.desc&limit=12`).catch(() => null);
-  return (linhas || []).reverse().filter((m) => m.text)
-    .map((m) => `${m.direction === 'incoming' ? 'Cliente' : 'Rafa Arts'}: ${String(m.text).slice(0, 600)}`).join('\n');
+async function historicoLinhas(phone) {
+  const linhas = await rest(`crm_messages?company_id=eq.${COMPANY_ID}&phone=eq.${encodeURIComponent(phone)}&select=id,phone,direction,text,content_type,media_url,whatsapp_message_id&order=created_at.desc&limit=12`).catch(() => null);
+  return (linhas || []).reverse();
+}
+async function historico(phone) { return historicoTexto(await historicoLinhas(phone)); }
+// `midias`: id da mensagem → o que a IA deve entender dela (áudio transcrito, foto descrita, vídeo) — ver midia-ia.js.
+function historicoTexto(linhas, midias = new Map()) {
+  return linhas.filter((m) => m.text || midias.has(m.id))
+    .map((m) => `${m.direction === 'incoming' ? 'Cliente' : 'Rafa Arts'}: ${String(midias.get(m.id) || m.text).slice(0, 600)}`).join('\n');
 }
 
 async function produtosTexto(comEstoque) {
@@ -250,6 +256,7 @@ function montarPrompt({ agente, qr, extra, conversa, mensagem, nome, produtos, d
 
   return `Você é o atendente virtual da Rafa Arts Graphics (gráfica, adesivos, comunicação visual e envelopamento), respondendo pelo WhatsApp.
 Responda como uma pessoa da equipe: curto (1 a 3 frases), natural, em português do Brasil, uma pergunta por vez. Não diga que é robô a menos que perguntem.
+💛 SEMPRE, independente de qualquer outra instrução (mesmo regras firmes como cobrança, cancelamento ou recusa): seja muito educado(a), gentil e carinhoso(a) com o cliente. Agradeça, trate pelo nome quando souber, e diga "não" com delicadeza, oferecendo uma alternativa. Nunca responda seco, frio ou ríspido.
 
 🕒 HORÁRIO DE ATENDIMENTO (fuso de Santarém):
 ${horario ? `${textoHorario(horario)}\nAgora: ${abertoAgora ? 'ABERTO' : `FECHADO (voltamos ${quandoVolta(horario, new Date())}). Pode atender e adiantar o que der; se precisar da equipe, diga com naturalidade que ela responde quando abrir.`}` : '(não informado)'}
@@ -337,12 +344,19 @@ export async function responderComoAgente({ phone, text, msg, senderName }) {
       estado = await gravarEstado(phone, estado, { boasVindasEm: agora.toISOString() });
     }
 
-    const [extra, conversa, produtos, compras] = await Promise.all([
+    const [extra, linhas, produtos, compras] = await Promise.all([
       carregarConhecimentoExtra(),
-      historico(phone),
+      historicoLinhas(phone),
       produtosTexto(agente.acoes.pedidosEstoque.ativo),
       historicoCompras(phone),
     ]);
+    // Áudio, foto e vídeo do cliente: a IA entende antes de responder (só aqui, com a IA atendendo).
+    const midias = await entenderMidias(linhas).catch(() => new Map());
+    const conversa = historicoTexto(linhas, midias);
+    // A mensagem "atual" que a IA responde: se for mídia, o que ela entendeu dela.
+    const idAtual = msg?.key?.id;
+    const linhaAtual = idAtual ? linhas.find((l) => l.whatsapp_message_id === idAtual) : null;
+    if (linhaAtual && midias.has(linhaAtual.id)) text = midias.get(linhaAtual.id);
     const referencias = await referenciasRecentes(agente, text, conversa, phone);
     let saida = null;
     const resultado = await gerarTextoGroq({
