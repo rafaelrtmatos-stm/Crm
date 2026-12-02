@@ -355,13 +355,18 @@ svg {
   background: rgba(220, 38, 38, 0.5);
 }
 
+/* O app ocupa só a parte VISÍVEL da tela: com o teclado do celular aberto, o topo (voltar, foto do
+   cliente) não some e o campo de digitar fica logo acima do teclado. --vvh/--vv-top vêm de
+   src/lib/telaVisivel.ts; sem elas (computador, navegador antigo) fica igual a antes (100dvh). */
 .app {
   width: 100vw;
-  height: 100dvh;
+  height: var(--vvh, 100dvh);
   max-width: 100vw;
-  max-height: 100dvh;
+  max-height: var(--vvh, 100dvh);
   overflow: hidden;
-  position: relative;
+  position: fixed;
+  left: 0;
+  top: var(--vv-top, 0px);
 }
 
 
@@ -389,4 +394,31 @@ input[type="datetime-local"]::-webkit-calendar-picker-indicator:hover,
 input[type="month"]::-webkit-calendar-picker-indicator:hover,
 input[type="week"]::-webkit-calendar-picker-indicator:hover {
   opacity: 1;
+}
+
+/* ÁREA SEGURA DO CELULAR (iPhone com notch/Dynamic Island e a barrinha de baixo; navegação por gestos).
+   O CRM ocupa a tela inteira (viewport-fit=cover), então o que encosta numa borda precisa somar a área
+   segura do aparelho (env(safe-area-inset-*): ~34px embaixo e ~47–59px em cima no iPhone com Face ID;
+   0 no computador e em celular sem notch). Declarados com @utility para variantes como sm:/md:
+   (ex.: md:pb-4, sm:top-auto) continuarem valendo por cima. */
+@utility area-segura-modal {
+  padding: max(0.5rem, env(safe-area-inset-top)) max(0.5rem, env(safe-area-inset-right)) max(0.75rem, env(safe-area-inset-bottom)) max(0.5rem, env(safe-area-inset-left));
+  @media (min-width: 640px) {
+    padding: max(1rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right)) max(1rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left));
+  }
+}
+@utility pb-area-segura { padding-bottom: max(0.75rem, env(safe-area-inset-bottom)); }
+@utility pt-area-segura { padding-top: max(0.75rem, env(safe-area-inset-top)); }
+@utility top-area-segura { top: max(0.5rem, env(safe-area-inset-top)); }
+@utility bottom-area-segura { bottom: calc(1rem + env(safe-area-inset-bottom)); }
+
+/* Ocupa só a parte VISÍVEL da tela (sem o teclado do celular): topo sempre aparecendo e o campo de digitar
+   logo acima do teclado. Variáveis publicadas por src/lib/telaVisivel.ts. Variantes (lg:top-4, lg:h-...)
+   continuam valendo por cima. */
+@utility tela-visivel {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: var(--vv-top, 0px);
+  height: var(--vvh, 100dvh);
 }

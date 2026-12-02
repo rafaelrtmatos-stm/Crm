@@ -258,7 +258,7 @@ export function NotifyHost() {
         // Celular: no TOPO, compacto, e o card NÃO abre a conversa sozinho (evita toque acidental
         // enquanto digita) — só o botão "Abrir". Arrastar para o lado dispensa.
         // Computador: continua embaixo à direita, e clicar no card abre a conversa.
-        <div className="fixed top-2 left-2 right-2 sm:top-auto sm:left-auto sm:bottom-4 sm:right-24 z-[350] flex flex-col gap-2 sm:w-80 pointer-events-none">
+        <div className="fixed top-area-segura left-2 right-2 sm:top-auto sm:left-auto sm:bottom-4 sm:right-24 z-[350] flex flex-col gap-2 sm:w-80 pointer-events-none">
           {messageToastList.map(t => <MessageToastCard key={t.id} t={t} />)}
         </div>
       )}

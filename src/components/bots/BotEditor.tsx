@@ -724,7 +724,7 @@ const EditorInterno = ({ bot, bots, onVoltar }: { bot: Bot; bots: Bot[]; onVolta
           >
             <Background gap={24} color="#ffffff14" />
             {!celular && <MiniMap pannable zoomable position="bottom-left" style={{ background: '#0f172a', width: 160, height: 100 }} maskColor="rgba(2,6,23,0.55)" nodeColor="#334155" nodeStrokeColor="#64748b" />}
-            <Panel position={celular ? 'bottom-center' : 'top-right'}>
+            <Panel position={celular ? 'bottom-center' : 'top-right'} style={celular ? { marginBottom: 'calc(15px + env(safe-area-inset-bottom))' } : undefined}>
               <div className="flex items-center gap-1 p-1 rounded-xl bg-slate-900/95 border border-white/10 shadow-xl" onClick={e => e.stopPropagation()}>
                 {[
                   { t: telaCheia ? 'Sair da tela cheia' : 'Tela cheia (navegador)', i: telaCheia ? Minimize2 : Maximize2, f: () => setTelaCheia(v => !v) },
@@ -779,7 +779,7 @@ const EditorInterno = ({ bot, bots, onVoltar }: { bot: Bot; bots: Bot[]; onVolta
         </div>
 
         {passoSel && (
-          <div className="fixed inset-x-0 bottom-0 z-50 max-h-[62dvh] rounded-t-2xl border-t md:static md:z-auto md:max-h-none md:rounded-none md:border-t-0 md:w-80 shrink-0 md:border-l border-white/10 bg-slate-900 md:bg-slate-900/80 p-4 pt-2 md:pt-4 overflow-y-auto space-y-4 shadow-2xl md:shadow-none">
+          <div className="fixed inset-x-0 bottom-0 z-50 max-h-[62dvh] rounded-t-2xl border-t md:static md:z-auto md:max-h-none md:rounded-none md:border-t-0 md:w-80 shrink-0 md:border-l border-white/10 bg-slate-900 md:bg-slate-900/80 p-4 pt-2 md:pt-4 pb-area-segura md:pb-4 overflow-y-auto space-y-4 shadow-2xl md:shadow-none">
             <div className="w-10 h-1 rounded-full bg-white/20 mx-auto md:hidden" />
             <div className="flex items-center justify-between">
               <Badge variant="outline" className="text-[10px]">{INFO_PASSO[passoSel.tipo].nome}</Badge>

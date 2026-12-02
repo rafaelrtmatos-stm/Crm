@@ -3234,7 +3234,8 @@ export default function App() {
 
   return (
     <AppContext.Provider value={contextValue}>
-      <div className="app flex flex-col h-screen overflow-hidden relative">
+      {/* .app (src/index.css) ocupa só a parte visível da tela: o teclado do celular não esconde o topo da conversa */}
+      <div className="app flex flex-col overflow-hidden">
         {/* Background Mesh — escondido na aba Comissões, que já tem fundo preto sólido próprio */}
         <div className={cn("fixed inset-0 z-[-1] mesh-gradient", effectiveTab === 'comissoes' && "opacity-0")} />
 

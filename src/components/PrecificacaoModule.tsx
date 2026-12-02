@@ -1947,7 +1947,7 @@ ${qtdNum > 1 ? `🏷️ *Valor Unitário:* R$ ${precoUnitario.toLocaleString('pt
       {/* ========================================================================= */}
       {/* BARRA FLUTUANTE INFERIOR NO MOBILE (PREÇO + AÇÕES RÁPIDAS SEMPRE VISÍVEIS) */}
       {/* ========================================================================= */}
-      <div className="lg:hidden fixed bottom-0 left-0 right-0 z-50 bg-slate-950/95 backdrop-blur-xl border-t border-primary-500/40 p-3 shadow-2xl shadow-black">
+      <div className="lg:hidden fixed bottom-0 left-0 right-0 z-50 bg-slate-950/95 backdrop-blur-xl border-t border-primary-500/40 p-3 pb-area-segura shadow-2xl shadow-black">
         <div className="flex items-center justify-between gap-2 max-w-7xl mx-auto">
           {/* Valor sugerido */}
           <div className="min-w-0 flex-1">

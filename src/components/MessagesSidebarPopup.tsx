@@ -768,7 +768,7 @@ export const MessagesSidebarPopup: React.FC<MessagesSidebarPopupProps> = ({
       <div className="fixed inset-0 z-40 bg-black/40 backdrop-blur-xs lg:block hidden" onClick={onClose} />
 
       {/* Wrapper posicionado (balão no desktop, tela inteira no mobile) */}
-      <div className="fixed inset-0 z-[60] lg:inset-auto lg:top-4 lg:left-[275px] lg:z-40 lg:w-[440px] lg:h-[calc(100vh-2rem)] animate-in fade-in zoom-in-95 duration-150">
+      <div className="tela-visivel z-[60] lg:inset-auto lg:top-4 lg:left-[275px] lg:z-40 lg:w-[440px] lg:h-[calc(100vh-2rem)] animate-in fade-in zoom-in-95 duration-150">
         {/* Caldinha sutil no desktop apontando pro item Conversas */}
         <div className="hidden lg:block absolute top-8 -left-2 w-4 h-4 bg-black border-l border-b border-[#202c33] rotate-45 shadow-sm" />
 

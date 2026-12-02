@@ -8625,7 +8625,7 @@ export const ChatPanel = ({
             {showQuickActions && typeof document !== 'undefined' && createPortal(
               <>
                 <div className="fixed inset-0 z-[99998] bg-black/60 backdrop-blur-xs" onClick={() => setShowQuickActions(false)} />
-                <div className="fixed inset-x-3 bottom-4 sm:bottom-auto sm:top-[60px] sm:right-4 sm:left-auto sm:w-72 bg-slate-900/98 backdrop-blur-xl border border-white/15 rounded-3xl sm:rounded-2xl shadow-2xl z-[99999] p-2 max-h-[82vh] overflow-y-auto custom-scrollbar space-y-0.5 animate-in fade-in zoom-in-95 duration-150">
+                <div className="fixed inset-x-3 bottom-area-segura sm:bottom-auto sm:top-[60px] sm:right-4 sm:left-auto sm:w-72 bg-slate-900/98 backdrop-blur-xl border border-white/15 rounded-3xl sm:rounded-2xl shadow-2xl z-[99999] p-2 max-h-[82vh] overflow-y-auto custom-scrollbar space-y-0.5 animate-in fade-in zoom-in-95 duration-150">
                   <div className="px-3 py-1.5 border-b border-white/10 mb-1 flex items-center justify-between">
                     <p className="text-[9px] font-black uppercase tracking-widest text-white/50">{isGroup ? 'Opções do Grupo' : 'Opções do Contato'}</p>
                     {activeTab !== 'chat' && (
