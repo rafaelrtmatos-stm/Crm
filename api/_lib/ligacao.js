@@ -25,6 +25,7 @@ export async function aprenderLid(lidJid, telefoneJid) {
   const lid = soDigitos(lidJid);
   const phone = normalizarTelefoneBR(soDigitos(telefoneJid));
   if (!lid || !phone) return;
+  cacheLid.set(lid, { phone, em: Date.now() });
   const ja = await rest(`robozinho_knowledge?company_id=eq.${COMPANY_ID}&tipo=eq.lid_telefone&titulo=eq.${lid}&select=id,conteudo&limit=1`).catch(() => null);
   if (ja?.[0]?.conteudo === phone) return;
   if (ja?.[0]) await rest(`robozinho_knowledge?id=eq.${ja[0].id}`, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ conteudo: phone, updated_at: new Date().toISOString() }) }).catch(() => null);
@@ -88,6 +89,30 @@ async function perguntarEvolution(lidJid) {
   return null;
 }
 
+// Código escondido (@lid) → telefone. Ordem: mapa aprendido das mensagens → Evolution (e aprende).
+// Guarda na memória da função por 30 min (inclusive "não achou"): a presença (digitando...) chega
+// várias vezes por minuto e não pode virar uma consulta à Evolution a cada aviso.
+const cacheLid = new Map();
+export async function telefoneDoLid(lidJid, { perguntar = true } = {}) {
+  const lid = soDigitos(lidJid);
+  if (!lid) return null;
+  const memo = cacheLid.get(lid);
+  if (memo && Date.now() - memo.em < 30 * 60 * 1000) return memo.phone;
+  let phone = null;
+  const m = await rest(`robozinho_knowledge?company_id=eq.${COMPANY_ID}&tipo=eq.lid_telefone&titulo=eq.${lid}&select=conteudo&limit=1`).catch(() => null);
+  if (m?.[0]?.conteudo) phone = m[0].conteudo;
+  else if (perguntar) {
+    const daEvolution = await perguntarEvolution(`${lid}@lid`);
+    if (daEvolution) {
+      phone = normalizarTelefoneBR(daEvolution);
+      await aprenderLid(`${lid}@lid`, `${phone}@s.whatsapp.net`).catch(() => null);
+    }
+  }
+  cacheLid.set(lid, { phone, em: Date.now() });
+  return phone;
+}
+export function _limparCacheLid() { cacheLid.clear(); }
+
 async function telefoneDaLigacao(c) {
   const jid = String(c?.from || c?.chatId || '');
   if (jid.endsWith('@s.whatsapp.net')) return { phone: normalizarTelefoneBR(soDigitos(jid)), lid: null };
@@ -97,15 +122,9 @@ async function telefoneDaLigacao(c) {
     if (alt && String(alt).includes('@s.whatsapp.net')) return { phone: normalizarTelefoneBR(soDigitos(alt)), lid };
   }
   if (lid) {
-    const m = await rest(`robozinho_knowledge?company_id=eq.${COMPANY_ID}&tipo=eq.lid_telefone&titulo=eq.${lid}&select=conteudo&limit=1`).catch(() => null);
-    if (m?.[0]?.conteudo) return { phone: m[0].conteudo, lid };
-    // Ainda não conhecido: pergunta à Evolution e, se achar, guarda para as próximas.
-    const daEvolution = await perguntarEvolution(`${lid}@lid`);
-    if (daEvolution) {
-      const phone = normalizarTelefoneBR(daEvolution);
-      await aprenderLid(`${lid}@lid`, `${phone}@s.whatsapp.net`).catch(() => null);
-      return { phone, lid };
-    }
+    // Mapa aprendido; se não conhecer, pergunta à Evolution e guarda para as próximas.
+    const phone = await telefoneDoLid(`${lid}@lid`);
+    if (phone) return { phone, lid };
   }
   return { phone: null, lid };
 }
