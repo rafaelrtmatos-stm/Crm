@@ -284,10 +284,12 @@ async function executar(phone, bot, passoId, sessao, vars, { emLinha = true } = 
           await gravarSessao(phone, sessao, { botId: bot.id, passo: passo.id, vars, esperando: { tipo: 'resposta', ate: t ? new Date(Date.now() + t * 1000).toISOString() : null, saida: s.resposta ?? null, saidaTimeout: s.timeout ?? null } });
           return;
         }
-        // horário: segue pela faixa atual; fora de todas, espera (o cron confere a cada minuto)
+        // horário: segue pela faixa atual. Fora de todas: se a saída "Fora dos horários" estiver ligada,
+        // segue por ela na hora; se não estiver, espera abrir (o cron confere a cada minuto).
         const l = agoraLocal();
         const i = (d.faixas || []).findIndex((f) => dentroDaFaixa(f, l));
         if (i >= 0) { proximo = s[`f${i}`] ?? null; break; }
+        if (s.senao) { proximo = s.senao; break; }
         await gravarSessao(phone, sessao, { botId: bot.id, passo: passo.id, vars, esperando: { tipo: 'horario' } });
         return;
       }
