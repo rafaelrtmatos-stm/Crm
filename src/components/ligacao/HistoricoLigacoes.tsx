@@ -73,6 +73,7 @@ export const HistoricoLigacoes = ({ onAbrirConversa }: { onAbrirConversa: (phone
           if (p.new?.tipo !== 'ligacao') return;
           const c = p.new.campos || {};
           if (c.status === 'tocando' && Date.now() - (Date.parse(c.em) || Date.now()) < 120000) setTocando(String(p.new.titulo));
+          if (c.status === 'encerrada') setTocando(t => (t === String(p.new.titulo) ? null : t)); // toque rápido: o fim chegou como registro novo
           carregar();
         })
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'robozinho_knowledge', filter: 'company_id=eq.rafa-arts' },
@@ -85,10 +86,10 @@ export const HistoricoLigacoes = ({ onAbrirConversa }: { onAbrirConversa: (phone
     return () => { supabase.removeChannel(canal); };
   }, []);
 
-  // Para de "tocar" sozinho em 90 s se o fim da ligação nunca chegar.
+  // Para de "tocar" sozinho em 60 s se o fim da ligação nunca chegar.
   useEffect(() => {
     if (!tocando) return;
-    const t = setTimeout(() => setTocando(null), 90000);
+    const t = setTimeout(() => setTocando(null), 60000);
     return () => clearTimeout(t);
   }, [tocando]);
 

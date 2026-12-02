@@ -140,7 +140,7 @@ export async function tratarLigacao(dados) {
       const registro = registros?.[0];
 
       if (status === 'offer' || status === 'ringing') {
-        if (registro) continue; // offer e ringing chegam os dois
+        if (registro) continue; // offer e ringing chegam os dois (se já encerrou, também não reabre)
         const { phone, lid } = await telefoneDaLigacao(c);
         if (!phone) console.log('[CRM WEBHOOK] ligação de número oculto — campos do evento:', Object.keys(c).join(','));
         const quando = c.date ? new Date(typeof c.date === 'number' && c.date < 1e11 ? c.date * 1000 : c.date) : new Date();
@@ -169,10 +169,28 @@ export async function tratarLigacao(dados) {
         const { enviarPush } = await import('./push.js');
         await enviarPush({ titulo: '📞 Ligação recebida no WhatsApp', corpo: nome || (phone ? `+${phone}` : 'Ligação de contato desconhecido'),
           tag: `ligacao-${c.id}`, phone, tipo: 'ligacao' });
-      } else if (registro && FIM.has(status) && registro.campos?.status !== 'encerrada') {
+      } else if (FIM.has(status)) {
         // Parou de tocar: o cartão some. O texto continua "Ligação recebida".
-        await rest(`robozinho_knowledge?id=eq.${registro.id}`, { method: 'PATCH', headers: { Prefer: 'return=minimal' },
-          body: JSON.stringify({ campos: { ...registro.campos, status: 'encerrada', resultado: status, atendida: status === 'accept', fimEm: new Date().toISOString() }, updated_at: new Date().toISOString() }) });
+        // Toque rápido: "tocando" e "parou" chegam juntos e o "parou" podia chegar antes do registro existir
+        // (ou fechar só uma das cópias) -- o cartão ficava aberto contando. Agora fecha TODAS as cópias
+        // da ligação e, se ainda não existir nenhuma, grava uma já encerrada (o CRM fecha o cartão por ela).
+        const fimEm = new Date().toISOString();
+        const fim = { status: 'encerrada', resultado: status, atendida: status === 'accept', fimEm };
+        if (registro) {
+          const todas = await rest(`robozinho_knowledge?company_id=eq.${COMPANY_ID}&tipo=eq.ligacao&titulo=eq.${encodeURIComponent(c.id)}&select=id,campos`).catch(() => [registro]);
+          for (const r of (todas || [registro])) {
+            if (r.campos?.status === 'encerrada') continue;
+            await rest(`robozinho_knowledge?id=eq.${r.id}`, { method: 'PATCH', headers: { Prefer: 'return=minimal' },
+              body: JSON.stringify({ campos: { ...r.campos, ...fim }, updated_at: fimEm }) }).catch(() => null);
+          }
+        } else {
+          const { phone, lid } = await telefoneDaLigacao(c).catch(() => ({ phone: '', lid: '' }));
+          await rest('robozinho_knowledge', {
+            method: 'POST', headers: { Prefer: 'return=minimal' },
+            body: JSON.stringify({ company_id: COMPANY_ID, tipo: 'ligacao', titulo: String(c.id), conteudo: '', status: 'approved',
+              campos: { phone, lid, video: !!c.isVideo, em: fimEm, ...fim } }),
+          }).catch(() => null);
+        }
         await rest(`crm_messages?whatsapp_message_id=eq.${encodeURIComponent(`call-${c.id}`)}`, { method: 'PATCH', headers: { Prefer: 'return=minimal' },
           body: JSON.stringify({ delivery_status: 'call_ended' }) }).catch(() => null);
       }
