@@ -29,6 +29,7 @@
 //   Reserva (com trava) as mensagens de crm_scheduled_messages já vencidas e envia cada uma via /api/whatsapp-send.
 //   resposta: { ok, enviadas, falhas, devolvidas }
 //
+// POST /api/ai?rota=push-chave|push-inscrever|push-cancelar|push-teste (CRM, x-user-id) — notificação push, _lib/push.js
 // POST /api/ai?rota=agente-simular   (CRM, x-user-id) — simulador do Agente de IA (não envia nada), _lib/agente.js
 // POST /api/ai?rota=regras-etapa   (CRM, x-user-id) — roda as regras das etapas na hora, _lib/regras-etapa.js
 // POST /api/ai?rota=conversa-fechar   (CRM, x-user-id) — "Fechar conversa" no chat, _lib/conversa.js
@@ -369,6 +370,29 @@ export default async function handler(req, res) {
       res.status(200).json({ ok: true });
     } catch (err) {
       res.status(err?.status || 500).json({ error: err?.status ? err.message : 'Não foi possível iniciar o bot.' });
+    }
+    return;
+  }
+  if (rota.startsWith('push-')) {
+    // Notificação push (CRM fechado) — _lib/push.js. Todas pedem usuário do CRM (x-user-id).
+    const { exigirUsuarioAutorizado: exigir } = await import('./_lib/auth.js');
+    if (!(await exigir(req, res))) return;
+    const push = await import('./_lib/push.js');
+    try {
+      if (rota === 'push-chave') { res.status(200).json({ chave: push.chavePublicaPush(), configurado: push.pushConfigurado() }); return; }
+      if (rota === 'push-inscrever') {
+        await push.salvarInscricao({ inscricao: req.body?.inscricao, userId: req.headers['x-user-id'], userNome: req.body?.userNome, podeVerMensagens: req.body?.podeVerMensagens, aparelho: req.body?.aparelho });
+        res.status(200).json({ ok: true }); return;
+      }
+      if (rota === 'push-cancelar') { await push.removerInscricao(req.body?.endpoint); res.status(200).json({ ok: true }); return; }
+      if (rota === 'push-teste') {
+        const n = await push.enviarPush({ titulo: '🔔 Teste do Rafa Arts CRM', corpo: 'As notificações estão funcionando neste aparelho.', tag: 'teste', tipo: 'teste', soQuemVeMensagens: false, apenasEndpoint: req.body?.endpoint || null });
+        res.status(200).json({ ok: n > 0, enviados: n }); return;
+      }
+      res.status(404).json({ error: 'rota de push desconhecida' });
+    } catch (err) {
+      console.error('[push]', err?.message || err);
+      res.status(err?.status || 500).json({ error: err?.status ? err.message : 'Falha na notificação push.' });
     }
     return;
   }

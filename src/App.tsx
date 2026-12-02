@@ -913,7 +913,7 @@ export default function App() {
       }
       if ((document.hidden || !document.hasFocus()) && prefs.notificacaoNavegador && 'Notification' in window && Notification.permission === 'granted') {
         const titulo = '📞 Ligação recebida no WhatsApp';
-        const opcoes = { body: nome || (phone ? phone : 'Ligação de contato desconhecido'), icon: '/icon-192.png', tag: `ligacao-${r.id}`, data: { phone: phone || null } };
+        const opcoes = { body: nome || (phone ? phone : 'Ligação de contato desconhecido'), icon: '/icon-192.png', tag: `ligacao-${idLigacao}`, data: { phone: phone || null } };
         try {
           const reg = 'serviceWorker' in navigator ? await navigator.serviceWorker.getRegistration() : null;
           if (reg) await reg.showNotification(titulo, opcoes); else new Notification(titulo, opcoes);
@@ -1808,6 +1808,16 @@ export default function App() {
     navigator.serviceWorker.addEventListener('message', onSwMessage);
     return () => navigator.serviceWorker.removeEventListener('message', onSwMessage);
   }, []);
+  // CRM aberto pelo toque numa notificação push com o CRM fechado (public/sw.js abre /?conversa=telefone).
+  useEffect(() => {
+    if (!user?.id) return;
+    const params = new URLSearchParams(window.location.search);
+    const tel = params.get('conversa');
+    if (!tel) return;
+    params.delete('conversa');
+    window.history.replaceState(null, '', `${window.location.pathname}${params.toString() ? `?${params}` : ''}${window.location.hash}`);
+    setTimeout(() => openNotificationLead(tel, null), 800);
+  }, [user?.id]);
 
   const notifyIncomingMessage = async (row: any) => {
     // Ligação tem aviso próprio (cartão + som), a partir de robozinho_knowledge tipo 'ligacao' (avisarLigacao).

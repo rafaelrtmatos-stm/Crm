@@ -141,6 +141,15 @@ export async function tratarLigacao(dados) {
           }).catch((err) => console.warn('[CRM WEBHOOK] ligação → conversa:', err?.message || err));
         }
         console.log(`[CRM WEBHOOK] ligação recebida ${phone ? `phone=***${phone.slice(-4)}` : '(número oculto)'}`);
+        // Push: avisa no celular/PC mesmo com o CRM fechado (mesma tag do aviso do CRM aberto: não duplica).
+        let nome = '';
+        if (phone) {
+          const l = await rest(`leads?company_id=eq.${COMPANY_ID}&phone=eq.${phone}&select=contact_name,full_name,whatsapp_name&limit=1`).catch(() => null);
+          nome = String(l?.[0]?.contact_name || l?.[0]?.full_name || l?.[0]?.whatsapp_name || '').trim();
+        }
+        const { enviarPush } = await import('./push.js');
+        await enviarPush({ titulo: '📞 Ligação recebida no WhatsApp', corpo: nome || (phone ? `+${phone}` : 'Ligação de contato desconhecido'),
+          tag: `ligacao-${c.id}`, phone, tipo: 'ligacao' });
       } else if (registro && FIM.has(status) && registro.campos?.status !== 'encerrada') {
         // Parou de tocar: o cartão some. O texto continua "Ligação recebida".
         await rest(`robozinho_knowledge?id=eq.${registro.id}`, { method: 'PATCH', headers: { Prefer: 'return=minimal' },
