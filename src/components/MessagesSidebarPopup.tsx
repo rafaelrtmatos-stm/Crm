@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom';
 import { collection, query, where, orderBy, onSnapshot, getDocs, doc, writeBatch, addDoc, Timestamp } from 'firebase/firestore';
 import { db } from '../firebase';
 import { supabase } from '../supabase';
+import { useLeadsCompartilhados, recarregarLeads } from '../lib/leadsStore';
 import { AppContext } from '../AppContext';
 import { Lead, Company, AppUser } from '../types';
 import { cn, Button, AvatarPhoto } from './SharedUI';
@@ -51,34 +52,6 @@ const getChannelStyle = (channel?: string) => CHANNEL_STYLE[channel || 'WhatsApp
 // que muda com qualquer edicao (etapa, nome, silenciar, arquivar...). Quem mantem esse campo:
 // api/whatsapp-webhook.js, api/whatsapp-send.js e src/App.tsx (ver add_last_message_at_to_leads.sql).
 // ---------------------------------------------------------------------------------------------
-const PAGINA_LEADS = 1000;
-const MAX_LEADS_INICIAL = 1500; // teto seguro para performance: as 1500 conversas mais recentes
-
-// Seleciona apenas os campos estritamente necessários para a lista de conversas,
-// evitando trafegar megabytes de dados pesados (histórico raw, notas internas, etc.)
-const COLUNAS_LEADS_MENSAGENS = 'id,company_id,full_name,contact_name,whatsapp_name,phone,source_type,last_message_text,last_message_direction,last_message_at,last_client_message_text,last_client_message_at,waiting_since,funnel_id,funnel_stage_id,priority,status,archived,unread,muted,created_at,updated_at,photo_url,estimated_value';
-
-const buscarLeadsPaginado = async (ordenar: (q: any) => any): Promise<{ rows: any[] | null }> => {
-  const todos: any[] = [];
-  for (let de = 0; ; de += PAGINA_LEADS) {
-    const { data, error } = await ordenar(supabase.from('leads').select(COLUNAS_LEADS_MENSAGENS).eq('company_id', 'rafa-arts')).range(de, de + PAGINA_LEADS - 1);
-    if (error) return { rows: null };
-    todos.push(...(data || []));
-    if (!data || data.length < PAGINA_LEADS || todos.length >= MAX_LEADS_INICIAL) break;
-  }
-  return { rows: todos };
-};
-
-const buscarLeadsDaLista = async (): Promise<any[]> => {
-  const porUltimaMensagem = await buscarLeadsPaginado(q => q.order('last_message_at', { ascending: false, nullsFirst: false }).order('id', { ascending: true }));
-  if (porUltimaMensagem.rows) return porUltimaMensagem.rows;
-  // Coluna last_message_at ainda nao existe neste banco (supabase/add_last_message_at_to_leads.sql nao
-  // rodou) ou a consulta falhou: carrega so com ordem estavel por id -- NUNCA por updated_at. A posicao
-  // na lista e sempre definida no navegador pela ultima mensagem (leadSortTime). Nao e o caminho normal.
-  const legado = await buscarLeadsPaginado(q => q.order('id', { ascending: true }));
-  return legado.rows || [];
-};
-
 const mapearLeadDaLista = (r: any): Lead => ({
   id: r.id, companyId: r.company_id, fullName: r.full_name, contactName: r.contact_name, whatsappName: r.whatsapp_name,
   phone: r.phone, sourceType: r.source_type, lastMessageText: r.last_message_text, lastMessageDirection: r.last_message_direction,
@@ -431,49 +404,17 @@ export const MessagesSidebarPopup: React.FC<MessagesSidebarPopupProps> = ({
       reconciliandoRef.current = false;
     }
   };
+  // LISTA: espelho da lista compartilhada de leads (src/lib/leadsStore.ts) -- a mesma do Funil e de Conversas.
+  // Carregada uma vez no CRM e atualizada so no lead que mudou (antes: rebaixava tudo e relia 400 mensagens a cada abertura).
+  const leadsCompartilhados = useLeadsCompartilhados();
   useEffect(() => {
-    if (!currentCompany || !isOpen) return;
-    const loadLeads = async () => {
-      const minhaRequisicao = ++ultimaRequisicaoRef.current;
-      const rows = await buscarLeadsDaLista();
-      if (minhaRequisicao !== ultimaRequisicaoRef.current) return; // chegou uma recarga mais nova: descarta esta
-      const lista = prepararListaDeConversas(rows);
-      setLeads(lista);
-      reconciliarUltimaMensagem(lista);
-    };
-    recarregarListaRef.current = loadLeads;
-    loadLeads();
-
-    // Realtime inteligente e cirúrgico: atualiza o estado local em memória diretamente sem refazer queries pesadas ao banco
-    let agendado: ReturnType<typeof setTimeout> | null = null;
-    const recarregarLogo = () => { if (agendado) clearTimeout(agendado); agendado = setTimeout(loadLeads, 1000); };
-    const channel = supabase.channel('sidebar-popup-leads').on('postgres_changes', { event: '*', schema: 'public', table: 'leads', filter: `company_id=eq.rafa-arts` }, (payload: any) => {
-      const row = payload.new;
-      if (payload.eventType === 'UPDATE' && row?.id) {
-        setLeads(prev => {
-          const idx = prev.findIndex(l => l.id === row.id);
-          if (idx < 0) return prev;
-          const atualizado = {
-            ...prev[idx],
-            ...mapearLeadDaLista(row),
-          };
-          return ordenarEDeduplicarConversas(prev.map((l, i) => (i === idx ? atualizado : l)));
-        });
-        return;
-      }
-      if (payload.eventType === 'DELETE' && payload.old?.id) {
-        setLeads(prev => prev.filter(l => l.id !== payload.old.id));
-        return;
-      }
-      if (payload.eventType === 'INSERT' && row?.id) {
-        const novoLead = mapearLeadDaLista(row);
-        setLeads(prev => ordenarEDeduplicarConversas([novoLead, ...prev]));
-        return;
-      }
-      recarregarLogo();
-    }).subscribe();
-    return () => { if (agendado) clearTimeout(agendado); supabase.removeChannel(channel); };
-  }, [currentCompany, isOpen]);
+    if (!currentCompany || !isOpen || !leadsCompartilhados.carregado) return;
+    ++ultimaRequisicaoRef.current;
+    setLeads(prepararListaDeConversas(leadsCompartilhados.linhas));
+  }, [currentCompany, isOpen, leadsCompartilhados]);
+  useEffect(() => {
+    recarregarListaRef.current = () => { void recarregarLeads(); };
+  }, []);
 
   // REALTIME DE crm_messages: INSERT => a conversa atualiza a previa/horario, sobe pro topo e conta como
   // nao lida (mensagem recebida) na hora, sem esperar o lead ser gravado no banco nem recarregar a
@@ -557,13 +498,12 @@ export const MessagesSidebarPopup: React.FC<MessagesSidebarPopupProps> = ({
       setGruposSilenciados(new Set(await carregarGruposSilenciados(true).catch(() => new Set<string>())));
     };
     loadGroupPhones();
-    const channel = supabase.channel('sidebar-popup-groups').on('postgres_changes', { event: '*', schema: 'public', table: 'whatsapp_groups', filter: `company_id=eq.rafa-arts` }, loadGroupPhones).subscribe();
-    // Fallback por polling: whatsapp_groups só recebe eventos em tempo real depois
-    // que supabase/fix_realtime_whatsapp_groups.sql for rodado no projeto Supabase.
-    // Enquanto isso não acontecer (ou se a conexão realtime cair), esse polling a
-    // cada 15s garante que um grupo liberado/novo apareça na aba Grupos mesmo assim.
-    const pollId = setInterval(loadGroupPhones, 15000);
-    return () => { supabase.removeChannel(channel); clearInterval(pollId); };
+    // Tempo real (whatsapp_groups e os acessos user_whatsapp_groups ja estao na publicacao) -- sem consulta a cada 15 s.
+    const channel = supabase.channel('sidebar-popup-groups')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'whatsapp_groups', filter: `company_id=eq.rafa-arts` }, loadGroupPhones)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'user_whatsapp_groups' }, loadGroupPhones)
+      .subscribe();
+    return () => { supabase.removeChannel(channel); };
   }, [currentCompany, isOpen, user?.id, user?.isAdmin]);
 
   // Botão "Atualizar": força uma nova busca manual além do listener em tempo
@@ -576,14 +516,13 @@ export const MessagesSidebarPopup: React.FC<MessagesSidebarPopupProps> = ({
     if (!currentCompany || isRefreshing) return;
     setIsRefreshing(true);
     try {
-      const [rows, infoGrupos] = await Promise.all([
-        buscarLeadsDaLista(),
+      // Botao "Atualizar": recarrega a lista compartilhada (as outras telas atualizam junto) e confere
+      // a ultima mensagem real de cada conversa.
+      const [, infoGrupos] = await Promise.all([
+        recarregarLeads(),
         carregarInfoGrupos(user),
       ]);
-      ++ultimaRequisicaoRef.current; // esta recarga manual vence qualquer uma em andamento
-      const lista = prepararListaDeConversas(rows);
-      setLeads(lista);
-      reconciliarUltimaMensagem(lista, true);
+      reconciliarUltimaMensagem(leadsRef.current, true);
       aplicarInfoGrupos(infoGrupos);
     } finally {
       setTimeout(() => setIsRefreshing(false), 500);
@@ -631,6 +570,8 @@ export const MessagesSidebarPopup: React.FC<MessagesSidebarPopupProps> = ({
   };
 
   const baseList = activeLeads;
+  // Mostra as 50 conversas mais recentes; "Carregar mais" mostra mais 50.
+  const [limiteConversas, setLimiteConversas] = useState(50);
 
   const filteredLeads = sortLeads(
     baseList
@@ -1121,9 +1062,22 @@ export const MessagesSidebarPopup: React.FC<MessagesSidebarPopupProps> = ({
           <div className="flex-1 min-h-0 relative bg-black pb-[calc(env(safe-area-inset-bottom,0px)+0.5rem)]">
             <Virtuoso
               className="absolute inset-0 custom-scrollbar divide-y-0"
-              data={filteredLeads}
+              data={filteredLeads.slice(0, limiteConversas)}
               computeItemKey={(_, l) => l.id}
               increaseViewportBy={400}
+              components={{
+                Footer: () => filteredLeads.length > limiteConversas ? (
+                  <div className="px-3 py-2">
+                    <button
+                      type="button"
+                      onClick={() => setLimiteConversas(n => n + 50)}
+                      className="w-full py-2 rounded-xl border border-white/10 bg-white/[0.04] hover:bg-white/[0.08] text-[11px] font-bold text-white/70 hover:text-white transition-colors"
+                    >
+                      Carregar mais ({filteredLeads.length - limiteConversas})
+                    </button>
+                  </div>
+                ) : null,
+              }}
               itemContent={(_, l) => {
                 const isOutgoing = l.lastMessageDirection === 'outgoing';
                 const text = (l.lastMessageText || l.lastClientMessageText || '').trim();

@@ -3,11 +3,9 @@
 //  - o status da conexao muda (evento CONNECTION_UPDATE) — usado pelo IntegracoesModule.tsx
 //    pra saber quando o QR Code foi escaneado com sucesso
 //
-// Grava a mensagem em crm_messages. NAO cria o lead aqui — isso ja acontece sozinho no
-// front-end (src/App.tsx, useEffect que escuta INSERT em crm_messages com direction='incoming'),
-// pra nao duplicar essa logica em dois lugares. O que este arquivo faz com o lead que JA EXISTE
-// e manter a ULTIMA MENSAGEM em dia (last_message_at/direction/text, com o horario original da
-// mensagem) -- e' isso que ordena a lista de conversas da aba Mensagens.
+// Grava a mensagem em crm_messages e cuida do lead (cria contato novo, ultima mensagem, aguardando,
+// nao lida, volta do Concluido) -- tudo em api/_lib/lead-chegada.js, num lugar so. Os CRMs abertos
+// nao gravam mais o lead: so recebem a mudanca pelo tempo real.
 //
 // Configura essa URL (https://seu-dominio.vercel.app/api/whatsapp-webhook) como "Webhook URL"
 // dentro da propria Evolution API (na criacao/config da instancia).
@@ -28,6 +26,9 @@ import { sinalizarMensagemNova } from './_lib/realtime-signal.js';
 import { espelharFotoNoStorage } from './_lib/foto-perfil-storage.js';
 import { normalizarStatusEntrega, statusesSubstituiveis } from './_lib/wa-status.js';
 import { analisarMensagemParaAprendizado } from './_lib/aprendizado.js';
+import { criarLeadChegada } from './_lib/lead-chegada.js';
+
+const leadChegada = criarLeadChegada({ url: SUPABASE_URL, chave: SUPABASE_ANON_KEY, empresa: COMPANY_ID });
 
 // A transcrição de áudio roda em segundo plano (waitUntil) depois da resposta ao webhook;
 // dá tempo pra ela terminar (download + transcrição + 1 retry) sem cortar a função.
@@ -179,148 +180,6 @@ async function mensagemJaExiste(whatsappMessageId) {
 // Busca o nome/assunto real do grupo direto na Evolution API (metadata do grupo).
 // Sem isso o grupo ficava cadastrado com nome=null e a tela de Grupos (WhatsAppGroupsModule.tsx)
 // caia sempre no fallback `g.nome || g.group_jid`, mostrando o JID cru pro admin.
-// Atualiza a previa da conversa (barra lateral) quando uma mensagem MINHA (fromMe) chega
-// pelo webhook -- ou seja, foi mandada direto no WhatsApp do celular/computador, fora do
-// CRM. Quando o envio e feito pelo proprio botao do CRM (ver handleSendMessage em
-// Modules.tsx), essa mesma atualizacao ja acontece na hora, direto do front-end -- essa
-// funcao aqui so cobre o caminho que faltava. So atualiza lead que JA EXISTE (nunca cria
-// lead a partir de mensagem enviada por mim, só de mensagem recebida do cliente).
-async function atualizarPreviaLeadOutgoing(phone, text, createdAt) {
-  try {
-    await fetch(`${SUPABASE_URL}/rest/v1/leads?company_id=eq.${COMPANY_ID}&${filtroTelefoneLead(phone)}`, {
-      method: 'PATCH',
-      headers: {
-        apikey: SUPABASE_ANON_KEY,
-        Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
-        'Content-Type': 'application/json',
-        Prefer: 'return=minimal',
-      },
-      body: JSON.stringify({
-        last_message_text: text,
-        last_message_direction: 'outgoing',
-        waiting_since: null,
-        updated_at: new Date().toISOString(),
-      }),
-    });
-  } catch (err) {
-    console.error('Falha ao atualizar previa do lead pra mensagem enviada fora do CRM (nao impede o resto):', err);
-  }
-  // Horario da ultima mensagem (ordem da lista) -- sempre o ORIGINAL, e so se for mais nova.
-  await atualizarLeadUltimaMensagem(phone, createdAt || new Date().toISOString(), {
-    last_message_direction: 'outgoing',
-    last_message_text: text,
-    waiting_since: null,
-  });
-}
-
-// ORDEM DA LISTA DE CONVERSAS (aba Mensagens): a posicao da conversa depende so da ULTIMA MENSAGEM
-// REAL, gravada em leads.last_message_at (ver supabase/add_last_message_at_to_leads.sql) -- nunca do
-// updated_at do cadastro. Sempre com o horario ORIGINAL da mensagem (messageTimestamp), nao o de
-// quando o webhook processou (senao um historico reimportado/reenviado subia a conversa pro topo).
-// O PATCH so acontece se a mensagem e MAIS NOVA que a ultima ja registrada (ou se o lead ainda nao
-// tem last_message_at): reenvio do mesmo webhook ou mensagem antiga nunca faz a conversa voltar
-// no tempo. So atualiza lead que JA EXISTE -- quem cria o lead continua sendo o front (App.tsx).
-// Falha aqui nunca derruba o webhook: a mensagem ja esta salva em crm_messages.
-async function atualizarLeadUltimaMensagem(phone, quando, campos) {
-  try {
-    const filtroMaisNova = encodeURIComponent(`(last_message_at.is.null,last_message_at.lt.${quando})`);
-    const r = await fetch(`${SUPABASE_URL}/rest/v1/leads?company_id=eq.${COMPANY_ID}&${filtroTelefoneLead(phone)}&or=${filtroMaisNova}`, {
-      method: 'PATCH',
-      headers: {
-        apikey: SUPABASE_ANON_KEY,
-        Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
-        'Content-Type': 'application/json',
-        Prefer: 'return=representation',
-      },
-      body: JSON.stringify({ last_message_at: quando, ...campos }),
-    });
-    if (!r.ok) {
-      const corpo = await r.text().catch(() => '');
-      console.error('Falha ao atualizar a ultima mensagem do lead (rodou add_last_message_at_to_leads.sql?):', r.status, corpo);
-    } else {
-      const linhas = await r.json().catch(() => []);
-      console.log(`[CRM WEBHOOK] lead atualizado: ${Array.isArray(linhas) ? linhas.length : 0} (0 = lead ainda nao existe ou ja tem mensagem mais nova; o CRM/sincronizador cria/corrige)`);
-    }
-  } catch (err) {
-    console.error('Falha ao atualizar a ultima mensagem do lead (nao impede o resto):', err);
-  }
-}
-
-// Mensagem RECEBIDA do cliente: a conversa sobe pro topo com a previa dela. Nao cria notificacao
-// aqui -- isso ja e' feito pelo gatilho do banco (crm_notify_incoming_message) no INSERT em
-// crm_messages. `waiting_since` volta a marcar o cliente como aguardando resposta.
-async function atualizarLeadMensagemRecebida(phone, previa, createdAt, textoPuro) {
-  const quando = createdAt || new Date().toISOString();
-  await atualizarLeadUltimaMensagem(phone, quando, {
-    last_message_direction: 'incoming',
-    last_message_text: previa,
-    last_client_message_at: quando,
-    last_client_message_text: textoPuro ?? previa,
-    waiting_since: quando,
-    unread: true,
-  });
-  // Ultima mensagem DO CLIENTE: independente da ultima da conversa. Se o atendente ja respondeu depois
-  // (last_message_at mais novo) o PATCH acima nao entra, mas last_client_message_* ainda precisa avancar.
-  // So avanca (mensagem antiga/reenviada nunca faz voltar no tempo).
-  try {
-    const filtro = encodeURIComponent(`(last_client_message_at.is.null,last_client_message_at.lt.${quando})`);
-    const r = await fetch(`${SUPABASE_URL}/rest/v1/leads?company_id=eq.${COMPANY_ID}&${filtroTelefoneLead(phone)}&or=${filtro}`, {
-      method: 'PATCH',
-      headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${SUPABASE_ANON_KEY}`, 'Content-Type': 'application/json', Prefer: 'return=minimal' },
-      body: JSON.stringify({ last_client_message_at: quando, last_client_message_text: textoPuro ?? previa }),
-    });
-    if (!r.ok) console.error('Falha ao atualizar a ultima mensagem do cliente no lead:', r.status, await r.text().catch(() => ''));
-  } catch (err) {
-    console.error('Falha ao atualizar a ultima mensagem do cliente no lead (nao impede o resto):', err);
-  }
-}
-
-// REGRA DO CONCLUÍDO (só para concluídos): lead na etapa "Concluído" que recebe mensagem NOVA do cliente
-// volta sozinho para a PRIMEIRA etapa do funil dele (archived=false, status ENTRADA). O serviço anterior
-// vai para tracking.historicoServicos, igual ao que o App.tsx já fazia — mas aqui roda no servidor, então
-// funciona mesmo com o CRM fechado. Outras etapas (e leads excluídos) não mudam.
-async function reabrirLeadConcluido(phone) {
-  const h = { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${SUPABASE_ANON_KEY}`, 'Content-Type': 'application/json' };
-  try {
-    const rl = await fetch(`${SUPABASE_URL}/rest/v1/leads?company_id=eq.${COMPANY_ID}&${filtroTelefoneLead(phone)}&status=neq.EXCLUIDO&select=id,funnel_id,funnel_stage_id,order_summary,service_name,estimated_value,tracking,concluido_em:updated_at`, { headers: h });
-    const leads = rl.ok ? await rl.json() : [];
-    if (!Array.isArray(leads) || !leads.length) return;
-    const idsEtapa = [...new Set(leads.map(l => l.funnel_stage_id).filter(Boolean))];
-    if (!idsEtapa.length) return;
-    const re = await fetch(`${SUPABASE_URL}/rest/v1/funnel_stages?id=in.(${idsEtapa.join(',')})&select=id,name,funnel_id`, { headers: h });
-    const etapas = re.ok ? await re.json() : [];
-    const concluidas = new Map((etapas || []).filter(e => String(e.name || '').toLowerCase().includes('conclu')).map(e => [e.id, e]));
-    for (const lead of leads) {
-      const etapa = concluidas.get(lead.funnel_stage_id);
-      if (!etapa) continue;
-      const funil = lead.funnel_id || etapa.funnel_id;
-      const rp = await fetch(`${SUPABASE_URL}/rest/v1/funnel_stages?funnel_id=eq.${funil}&select=id,name,order,is_active&order=order.asc`, { headers: h });
-      const todas = rp.ok ? await rp.json() : [];
-      const primeira = (todas || []).find(e => e.is_active !== false && !String(e.name || '').toLowerCase().includes('conclu'));
-      if (!primeira) continue;
-      const tracking = (lead.tracking && typeof lead.tracking === 'object') ? lead.tracking : {};
-      const historico = Array.isArray(tracking.historicoServicos) ? tracking.historicoServicos : [];
-      const servico = String(lead.order_summary || lead.service_name || tracking.orderSummary || '').trim();
-      const novoHistorico = servico
-        ? [{ servico, valor: lead.estimated_value != null ? Number(lead.estimated_value) : null, concluidoEm: lead.concluido_em || new Date().toISOString() }, ...historico]
-        : historico;
-      const r = await fetch(`${SUPABASE_URL}/rest/v1/leads?id=eq.${lead.id}&funnel_stage_id=eq.${etapa.id}`, {
-        method: 'PATCH', headers: { ...h, Prefer: 'return=minimal' },
-        body: JSON.stringify({
-          funnel_id: funil, funnel_stage_id: primeira.id, archived: false, status: 'ENTRADA',
-          order_summary: null, service_name: null, estimated_value: null,
-          tracking: { ...tracking, orderSummary: null, historicoServicos: novoHistorico },
-          updated_at: new Date().toISOString(),
-        }),
-      });
-      if (!r.ok) console.error('[CONCLUIDO] falha ao reabrir lead:', r.status, await r.text().catch(() => ''));
-      else console.log(`[CONCLUIDO] lead ${lead.id} voltou para a etapa "${primeira.name}"`);
-    }
-  } catch (err) {
-    console.error('[CONCLUIDO] erro ao reabrir lead concluído (não impede o resto):', err);
-  }
-}
-
 async function buscarNomeGrupo(groupJid, evoHeaders) {
   if (!EVOLUTION_API_URL || !EVOLUTION_API_KEY || !evoHeaders) return null;
   try {
@@ -827,9 +686,10 @@ export default async function handler(req, res) {
         // represado, visivel=false) mas NUNCA descarta a mensagem. A permissao/liberacao controla so a
         // VISUALIZACAO (aba Mensagens, notificacoes e tela de Grupos filtram por whatsapp_groups.visivel);
         // crm_messages continua sendo a fonte de verdade e guarda tudo, inclusive de grupo ainda nao liberado.
+        let grupoCadastrado = null;
         if (phoneRaw.endsWith('@g.us')) {
           try {
-            await garantirGrupoExiste(phoneRaw, null, evoHeaders);
+            grupoCadastrado = await garantirGrupoExiste(phoneRaw, null, evoHeaders);
           } catch (err) {
             console.error('[CRM WEBHOOK] falha ao cadastrar/consultar grupo (a mensagem e gravada mesmo assim):', err);
           }
@@ -933,14 +793,25 @@ export default async function handler(req, res) {
             waitUntil(processarTranscricao({ whatsappMessageId }));
           }
           // Busca de foto de perfil e so faz sentido pro CONTATO (nao pro meu proprio numero)
-          if (!jaExiste && !ehMinhaMensagem && evoHeaders) {
-            garantirFotoLead(phone, evoHeaders, ehGrupoMsg ? phoneRaw : undefined); // nao usa await de proposito — nao atrasa a resposta do webhook
-          }
-          // Mensagem RECEBIDA: atualiza last_message_at/previa do lead (com o horario original)
+          // Mensagem RECEBIDA: o servidor cuida do lead sozinho (cria se for contato novo, ultima mensagem,
+          // aguardando, nao lida, nome, volta do Concluido) -- 1 leitura + 1 gravacao (api/_lib/lead-chegada.js).
+          let leadAtual = null;
           if (!ehMinhaMensagem) {
-            // Em grupo a previa mostra quem falou ("Maria: texto")
-            await atualizarLeadMensagemRecebida(phone, ehGrupoMsg && senderName ? `${senderName}: ${text}` : text, createdAt, text);
-            if (!jaExiste && !ehGrupoMsg) await reabrirLeadConcluido(phone);
+            try {
+              const res = await leadChegada.mensagemRecebida({
+                phone,
+                // Em grupo a previa mostra quem falou ("Maria: texto")
+                previa: ehGrupoMsg && senderName ? `${senderName}: ${text}` : text,
+                textoPuro: text, createdAt, senderName: ehGrupoMsg ? '' : senderName,
+                ehGrupo: ehGrupoMsg, nomeGrupo: grupoCadastrado?.nome || null, novaMensagem: !jaExiste,
+              });
+              leadAtual = res?.lead || null;
+            } catch (err) {
+              console.error('[CRM WEBHOOK] falha ao atualizar o lead (a mensagem ja esta salva):', err);
+            }
+          }
+          if (!jaExiste && !ehMinhaMensagem && evoHeaders && !leadAtual?.photo_url) {
+            garantirFotoLead(phone, evoHeaders, ehGrupoMsg ? phoneRaw : undefined); // nao usa await de proposito — nao atrasa a resposta do webhook
           }
           // Aprendizado automático do Robozinho Rafa (FASE 1): so mensagem NOVA, recebida de
           // cliente INDIVIDUAL (nunca de grupo, nunca eco de mensagem minha). Roda em segundo
@@ -972,7 +843,8 @@ export default async function handler(req, res) {
           // Mensagem minha mandada fora do CRM (direto no celular) -- atualiza a previa da
           // conversa na lista, que senao so e atualizada quando o envio parte do proprio CRM.
           if (ehMinhaMensagem) {
-            await atualizarPreviaLeadOutgoing(phone, text, createdAt); // com await: no serverless, o que fica pendente apos a resposta pode ser cortado
+            // com await: no serverless, o que fica pendente apos a resposta pode ser cortado
+            await leadChegada.mensagemEnviada({ phone, text, createdAt }).catch(err => console.error('[CRM WEBHOOK] falha ao atualizar previa (enviada):', err));
           }
         }
       }

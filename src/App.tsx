@@ -1412,11 +1412,14 @@ export default function App() {
       const chaveCheckpoint = 'crm_sync_conversas_ate_rafa-arts';
       try {
         if (!retomada) {
-          let corteMs = 0;
+          // O servidor (webhook) ja cuida do lead a cada mensagem; isto e so uma rede de seguranca leve.
+          // Le no maximo o ultimo dia (antes: historico inteiro na 1a vez e 2 dias de folga a cada rodada).
+          const UM_DIA = 24 * 60 * 60 * 1000;
+          let corteMs = Date.now() - UM_DIA;
           try {
             const salvo = Date.parse(localStorage.getItem(chaveCheckpoint) || '');
-            if (Number.isFinite(salvo)) corteMs = salvo - 2 * 24 * 60 * 60 * 1000;
-          } catch { /* sem localStorage: roda o historico completo */ }
+            if (Number.isFinite(salvo)) corteMs = Math.max(corteMs, salvo - 15 * 60 * 1000);
+          } catch { /* sem localStorage: so o ultimo dia */ }
           retomada = { de: 0, vistas: new Set<string>(), atualizadas: 0, aguardando: 0, corteIso: corteMs > 0 ? new Date(corteMs).toISOString() : null, inicio: new Date().toISOString() };
         }
         const estado = retomada; // 1a ocorrencia de cada telefone (vistas) = mensagem mais recente dele
@@ -1543,33 +1546,12 @@ export default function App() {
       { event: 'INSERT', schema: 'public', table: 'crm_messages', filter: `company_id=eq.rafa-arts` },
       (payload: any) => {
         const row = payload.new;
-        // Mensagem ENVIADA (pelo CRM ou direto no celular): so mantem o indice da conversa em dia
-        // (leads.last_message_*), com o horario original e so se for mais nova -- sem notificacao nem lead novo.
-        if (row.direction === 'outgoing' && !row.is_note && row.phone && Number.isFinite(Date.parse(row.created_at))) {
-          console.log('[CRM REALTIME] nova mensagem enviada recebida');
-          supabase.from('leads').update({
-            last_message_at: row.created_at,
-            last_message_text: row.text || '',
-            last_message_direction: 'outgoing',
-            waiting_since: null,
-          }).eq('company_id', 'rafa-arts').eq('phone', row.phone)
-            .or(`last_message_at.is.null,last_message_at.lt.${new Date(row.created_at).toISOString()}`)
-            .then(({ error }: any) => { if (error) console.warn('CRM Realtime: falha ao atualizar indice da conversa (enviada)', error); });
-          return;
-        }
+        // O LEAD e atualizado so pelo servidor (api/_lib/lead-chegada.js), uma vez por mensagem. Antes cada
+        // CRM aberto (PC, celular, colaboradores) regravava o mesmo lead aqui -- e cada gravacao fazia todas
+        // as telas recarregarem a lista. Aqui fica so o aviso (som/notificacao) de mensagem nova.
         if (row.direction !== 'incoming' || row.id === lastMessageIdRef.current) return;
         lastMessageIdRef.current = row.id;
         console.log('[CRM REALTIME] nova mensagem recebida');
-        processIncomingMessage({
-          phone: row.phone,
-          text: row.text,
-          direction: row.direction,
-          senderName: row.sender_name,
-          channel: row.channel,
-          // Horario ORIGINAL da mensagem (crm_messages.created_at) -- so alimenta leads.last_message_at
-          // (ordem da lista de conversas). Nao muda `quando` (waiting_since/updated_at seguem como antes).
-          mensagemEm: row.created_at,
-        }).catch((e: any) => console.error('CRM Realtime: falha ao processar mensagem recebida (o sincronizador recupera):', e));
         // Som + notificação nativa (estilo WhatsApp Web) pra QUALQUER mensagem nova de
         // cliente, em qualquer lugar do app — antes isso só existia dentro do useEffect
         // de MessagesModule (Modules.tsx), então só tocava/avisava com a aba "Mensagens"
@@ -1593,12 +1575,10 @@ export default function App() {
 
     // Inicia sozinha ao carregar o CRM (nao depende do Realtime conectar, de botao nem da aba Mensagens).
     sincronizarConversasEmSegundoPlano();
-    // Rede de seguranca: Realtime = atualizacao imediata; a sincronizacao = recuperacao. Se o Realtime
-    // perder um evento sem avisar, a proxima rodada (5 min) encontra a mensagem em crm_messages.
-    const intervaloSincronizacao = setInterval(() => { if (!document.hidden) sincronizarConversasEmSegundoPlano(); }, 5 * 60 * 1000);
+    // Sem rodada a cada 5 min: o servidor ja grava o lead. A rede de seguranca roda ao abrir, ao reconectar
+    // o tempo real e ao voltar pra aba depois de 1 min fora.
 
     return () => {
-      clearInterval(intervaloSincronizacao);
       document.removeEventListener('visibilitychange', onVisibilidade);
       if (timerRetentativa) clearTimeout(timerRetentativa);
       supabase.removeChannel(channel);
