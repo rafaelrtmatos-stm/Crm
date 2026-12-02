@@ -866,8 +866,8 @@ export default function App() {
   }, [ligacaoAtiva?.id]);
   useEffect(() => {
     if (!ligacaoAtiva) return;
-    // Some em 90s se o aviso de fim da ligação nunca chegar.
-    const t = setTimeout(() => setLigacaoAtiva(null), 90000);
+    // Some em 60s se o aviso de fim da ligação nunca chegar (o WhatsApp para de tocar antes disso).
+    const t = setTimeout(() => setLigacaoAtiva(null), 60000);
     return () => clearTimeout(t);
   }, [ligacaoAtiva?.id]);
   // Ligação recebida (api/_lib/ligacao.js grava robozinho_knowledge tipo 'ligacao'), inclusive de número
@@ -876,11 +876,19 @@ export default function App() {
     if (!user?.id) return;
     // O WhatsApp manda vários eventos da MESMA ligação ao mesmo tempo: avisa uma vez por ligação (titulo = id dela).
     const jaAvisadas = new Set<string>();
+    // Ligações que já pararam de tocar: um "tocando" atrasado (cópia fora de ordem) não reabre o cartão.
+    const encerradas = new Set<string>();
+    const encerrar = (r: any) => {
+      const idLigacao = String(r?.titulo || r?.id);
+      encerradas.add(idLigacao);
+      setLigacaoAtiva(l => l && l.id === idLigacao ? null : l);
+    };
     const avisar = async (r: any) => {
       const c = r?.campos || {};
+      if (c.status === 'encerrada') { encerrar(r); return; }
       if (c.status !== 'tocando') return;
       const idLigacao = String(r.titulo || r.id);
-      if (jaAvisadas.has(idLigacao)) return;
+      if (jaAvisadas.has(idLigacao) || encerradas.has(idLigacao)) return;
       jaAvisadas.add(idLigacao);
       if (Date.now() - (Date.parse(c.em) || Date.now()) > 120000) return; // evento atrasado: não toca
       const phone = String(c.phone || '');
@@ -899,6 +907,7 @@ export default function App() {
           .eq('company_id', 'rafa-arts').eq('tipo', 'ligacao').eq(`campos->>${chave}`, valor).gte('created_at', inicioDoDia.toISOString());
         vezesHoje = count || 1;
       }
+      if (encerradas.has(idLigacao)) return; // parou de tocar enquanto buscava o nome (toque rápido)
       setLigacaoAtiva({ id: idLigacao, phone, nome, foto: null, video: !!c.video, inicio: Date.parse(c.em) || Date.now(), vezesHoje });
       const prefs = getNotificationPrefs();
       if (prefs.som) {
@@ -924,7 +933,7 @@ export default function App() {
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'robozinho_knowledge', filter: 'company_id=eq.rafa-arts' },
         (p: any) => { if (p.new?.tipo === 'ligacao') avisar(p.new); })
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'robozinho_knowledge', filter: 'company_id=eq.rafa-arts' },
-        (p: any) => { if (p.new?.tipo === 'ligacao' && p.new?.campos?.status === 'encerrada') setLigacaoAtiva(l => l && l.id === String(p.new.titulo) ? null : l); })
+        (p: any) => { if (p.new?.tipo === 'ligacao' && p.new?.campos?.status === 'encerrada') encerrar(p.new); })
       .subscribe();
     return () => { supabase.removeChannel(canal); };
   }, [user?.id]);
