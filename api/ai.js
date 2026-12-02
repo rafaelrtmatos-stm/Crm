@@ -43,6 +43,7 @@ import { exigirUsuarioAutorizado } from './_lib/auth.js';
 import { gerarTextoGroq, chaveGroqTexto, ERRO_SEM_CHAVE } from './_lib/groq-chat.js';
 import { carregarConhecimentoExtra, carregarConfigRobozinho, montarBlocoConhecimento } from './_lib/conhecimento.js';
 import { historicoCompras } from './_lib/historico-compras.js';
+import { buscarReferencias, montarBlocoReferencias } from './_lib/referencias.js';
 
 // IA de texto: Groq (api/_lib/groq-chat.js), com troca automática de modelo se um falhar.
 
@@ -119,40 +120,68 @@ REGRAS ABSOLUTAS:
 1. NUNCA responda como se você fosse o cliente. Você é SEMPRE o atendente/empresa respondendo.
 2. NUNCA se passe pelo cliente e NUNCA coloque palavras na boca do cliente.
 3. Se o nome do cliente for informado, cumprimente o cliente pelo nome dele (ex: "Olá, [Nome do Cliente]!"). NUNCA diga que o seu nome é o nome do cliente!
-4. Fale na primeira pessoa ("eu" ou "nós"), em tom cordial, prestativo e profissional, representando a Rafa Arts.
+4. Fale na primeira pessoa ("eu" ou "nós"), de forma prestativa, representando a Rafa Arts (o tom está na regra 9).
 5. Responda diretamente à última mensagem que o cliente enviou pra cá, aproveitando o contexto do histórico.
 6. Não invente preços, prazos ou promoções fora do contexto. Se faltar informação técnica, pergunte com gentileza ao cliente ou avise que vai verificar.
 7. As respostas devem ser em português brasileiro natural para WhatsApp.
-8. Gere exatamente 3 opções de resposta para o atendente escolher:
-   - Opção 1: Direta e cordial.
-   - Opção 2: Comercial e resolutiva.
-   - Opção 3: Mais consultiva ou com pergunta para dar continuidade.
-9. Responda SOMENTE em JSON, no formato exato: {"suggestions": ["...", "...", "..."]}`;
+__REGRAS_FORMATO__`;
 
+// Aba "Sugestões" do Robozinho (robozinho_config.whatsapp_qr_integration.agente.sugestoes).
+export const SUGESTOES_PADRAO = { tamanho: 'curta', quantidade: 3, tom: 'equilibrado', instrucoesAcao: {} };
+export function lerConfigSugestoes(agente) {
+  const s = (agente && typeof agente.sugestoes === 'object' && agente.sugestoes) || {};
+  const quantidade = [1, 2, 3].includes(Number(s.quantidade)) ? Number(s.quantidade) : SUGESTOES_PADRAO.quantidade;
+  return {
+    tamanho: ['curta', 'media', 'longa'].includes(s.tamanho) ? s.tamanho : SUGESTOES_PADRAO.tamanho,
+    quantidade,
+    tom: ['informal', 'equilibrado', 'formal'].includes(s.tom) ? s.tom : SUGESTOES_PADRAO.tom,
+    instrucoesAcao: (s.instrucoesAcao && typeof s.instrucoesAcao === 'object') ? s.instrucoesAcao : {},
+  };
+}
+const TAMANHOS = {
+  curta: 'TAMANHO: CURTA — no máximo 1 ou 2 frases curtas, como uma pessoa digitando rápido no WhatsApp. Sem listas, sem repetir condições que o cliente não perguntou.',
+  media: 'TAMANHO: MÉDIA — até 3 ou 4 frases. Direto ao ponto.',
+  longa: 'TAMANHO: LONGA — pode detalhar (até um parágrafo), quando o assunto pedir.',
+};
+const TONS = {
+  informal: 'TOM: informal e próximo, como conversa entre conhecidos (sem gírias pesadas).',
+  equilibrado: 'TOM: cordial e natural, nem formal demais nem informal demais.',
+  formal: 'TOM: formal e profissional.',
+};
+const ESTILOS_OPCOES = ['Direta e cordial', 'Comercial e resolutiva', 'Mais consultiva ou com uma pergunta para dar continuidade'];
+function regrasFormato(cfg) {
+  const n = cfg.quantidade;
+  const opcoes = ESTILOS_OPCOES.slice(0, n).map((e, i) => `   - Opção ${i + 1}: ${e}.`).join('\n');
+  const exemplo = JSON.stringify({ suggestions: Array.from({ length: n }, () => '...') });
+  return `8. ${TAMANHOS[cfg.tamanho]}
+9. ${TONS[cfg.tom]}
+10. Gere exatamente ${n} ${n === 1 ? 'opção' : 'opções'} de resposta para o atendente escolher:
+${opcoes}
+11. Responda SOMENTE em JSON, no formato exato: ${exemplo}`;
+}
+
+// Padrão de cada botão (o mesmo texto aparece como exemplo na aba Sugestões: src/lib/robozinhoAgente.ts).
+// Personalizado na aba, o texto de lá vale no lugar deste.
 const SUGGEST_ACTION_INSTRUCTIONS = {
-  followup: `🎯 FOCO OBRIGATÓRIO DESTA AÇÃO: FOLLOW-UP DE ORÇAMENTO / RETOMADA DE CONTATO
-- Retome o contato de maneira atenciosa, cordial e comercialmente resolutiva.
-- Pergunte gentilmente se o cliente pôde avaliar o orçamento/proposta enviada anteriormente ou se ficou alguma dúvida técnica ou financeira.
-- Deixe claro que a produção da Rafa Arts está pronta para rodar o pedido com qualidade e agilidade assim que confirmado.
-- Ofereça opções práticas: tirar dúvidas, ajustar tamanhos/quantidades ou confirmar o pedido com sinal de 50%.`,
+  followup: `🎯 FOCO OBRIGATÓRIO DESTA AÇÃO: FOLLOW-UP / RETOMADA DE CONTATO
+Retome o contato de forma atenciosa. Pergunte se o cliente pôde avaliar o orçamento ou se ficou alguma dúvida. Ofereça ajustar tamanho/quantidade ou confirmar o pedido com sinal de 50%.`,
 
-  quote: `🎯 FOCO OBRIGATÓRIO DESTA AÇÃO: APRESENTAÇÃO / DETALHAMENTO DE ORÇAMENTO E VALORES
-- Apresente ou detalhe valores, produtos e serviços solicitados com clareza profissional.
-- Relembre as condições comerciais oficiais da Rafa Arts: entrada/sinal de 50% via PIX para início imediato da produção e o restante na entrega/retirada.
-- Destaque o acabamento, durabilidade dos materiais e convide o cliente a confirmar ou enviar a arte/medidas para darmos andamento.`,
+  quote: `🎯 FOCO OBRIGATÓRIO DESTA AÇÃO: ORÇAMENTO E VALORES
+Apresente os valores e o que está incluso com clareza. Lembre a entrada de 50% via PIX para começar a produção e convide o cliente a confirmar ou mandar a arte/medidas.`,
 
   thanks: `🎯 FOCO OBRIGATÓRIO DESTA AÇÃO: AGRADECIMENTO & PÓS-VENDA
-- Agradeça sinceramente pela confiança e pela parceria com a Rafa Arts.
-- Pergunte se o serviço/material atendeu perfeitamente às expectativas e se o cliente ficou satisfeito com o resultado.
-- Reforce que estamos sempre à total disposição para novas demandas, projetos ou materiais gráficos e de comunicação visual.`,
+Agradeça pela confiança, pergunte se ficou satisfeito com o resultado e se coloque à disposição para os próximos pedidos.`,
 
-  general: `🎯 FOCO OBRIGATÓRIO DESTA AÇÃO: RESPOSTA GERAL & ESCLARECER DÚVIDAS
-- Responda diretamente e com precisão à última dúvida ou mensagem do cliente.
-- Forneça informações objetivas sobre prazos, arte, acabamentos, localização ou pagamento, com tom simpático e comercial.`
+  general: `🎯 FOCO OBRIGATÓRIO DESTA AÇÃO: RESPOSTA GERAL
+Responda direto à última mensagem do cliente, com informações objetivas (prazo, arte, acabamento, localização ou pagamento).`
 };
 
-function montarPromptSuggest({ clientMessage, history, clientName, attendantName, memoryBlocks, products, companyInfo, positiveScript, negativeScript, action, blocoExtra }) {
-  const acaoInstrucao = SUGGEST_ACTION_INSTRUCTIONS[action] || SUGGEST_ACTION_INSTRUCTIONS.general;
+export function montarPromptSuggest({ clientMessage, history, clientName, attendantName, memoryBlocks, products, companyInfo, positiveScript, negativeScript, action, blocoExtra, cfg = lerConfigSugestoes(null) }) {
+  // Instrução do botão: a escrita na aba Sugestões vale no lugar da padrão.
+  const acaoPersonalizada = String(cfg.instrucoesAcao?.[action] || '').trim();
+  const acaoInstrucao = acaoPersonalizada
+    ? `🎯 FOCO OBRIGATÓRIO DESTA AÇÃO:\n${acaoPersonalizada}`
+    : (SUGGEST_ACTION_INSTRUCTIONS[action] || SUGGEST_ACTION_INSTRUCTIONS.general);
   const historicoTexto = (history || [])
     .slice(-SUGGEST_MAX_HISTORICO)
     .map((m) => {
@@ -183,7 +212,7 @@ function montarPromptSuggest({ clientMessage, history, clientName, attendantName
   const scriptPositivoTexto = (positiveScript || '').trim() || 'Seja cordial, prestativo e comercial. Valorize os acabamentos premium e convide o cliente a enviar arte ou medidas.';
   const scriptNegativoTexto = (negativeScript || '').trim() || 'NUNCA prometa prazos de entrega urgentes sem falar com a produção. NUNCA dê descontos não autorizados. NUNCA diga apenas "não fazemos".';
 
-  return `${SUGGEST_INSTRUCAO}
+  return `${SUGGEST_INSTRUCAO.replace('__REGRAS_FORMATO__', regrasFormato(cfg))}
 
 PAPÉIS NO ATENDIMENTO:
 - Quem está respondendo agora (Daqui pra lá): ${attendantName || 'Atendente'} (Rafa Arts)
@@ -218,12 +247,12 @@ IMPORTANTE:
 1. Respeite RIGOROSAMENTE o Script Negativo (não cometa nenhuma das proibições listadas).
 2. Siga as orientações do Script Positivo e as Informações da Empresa.
 3. Se a pergunta do cliente envolver produtos, serviços, orçamentos (ex: capacetes, cartões, banners, lonas, adesivos) ou dados da empresa (ex: horários, pagamentos, sinal de 50%), CONSULTE a Base de Memória e o Catálogo acima e já forneça os valores e condições corretos!
-4. Certifique-se de que as 3 sugestões atendam diretamente ao FOCO OBRIGATÓRIO DESTA AÇÃO especificado acima.
+4. Certifique-se de que ${cfg.quantidade === 1 ? 'a sugestão atenda' : `as ${cfg.quantidade} sugestões atendam`} diretamente ao FOCO OBRIGATÓRIO DESTA AÇÃO especificado acima, sem passar do TAMANHO pedido (o foco diz o assunto, não obriga a falar de tudo de uma vez).
 
-Gere as 3 sugestões de resposta que VOCÊ (atendente) vai enviar PARA O CLIENTE:`;
+Gere ${cfg.quantidade === 1 ? 'a sugestão' : `as ${cfg.quantidade} sugestões`} de resposta que VOCÊ (atendente) vai enviar PARA O CLIENTE:`;
 }
 
-function extrairSugestoes(texto) {
+function extrairSugestoes(texto, max = 3) {
   if (!texto) return null;
   const limpo = texto.replace(/```json/gi, '').replace(/```/g, '').trim();
   try {
@@ -231,7 +260,7 @@ function extrairSugestoes(texto) {
     const suggestions = Array.isArray(json?.suggestions)
       ? json.suggestions.filter((s) => typeof s === 'string' && s.trim())
       : null;
-    if (suggestions && suggestions.length > 0) return suggestions.slice(0, 3);
+    if (suggestions && suggestions.length > 0) return suggestions.slice(0, max);
   } catch {
     // continua para regex
   }
@@ -241,7 +270,7 @@ function extrairSugestoes(texto) {
     try {
       const parsed = JSON.parse(`[${match[1]}]`);
       if (Array.isArray(parsed) && parsed.length > 0) {
-        return parsed.map(String).filter((s) => s.trim()).slice(0, 3);
+        return parsed.map(String).filter((s) => s.trim()).slice(0, max);
       }
     } catch {
       // continua para fallback de linhas
@@ -254,8 +283,8 @@ function extrairSugestoes(texto) {
     .map((l) => l.replace(/^(\d+[\.\-\)]|\-|\*)\s*/, '').trim())
     .filter((l) => l.length > 5 && !l.toLowerCase().startsWith('sugest'));
 
-  if (linhas.length >= 2) {
-    return linhas.slice(0, 3);
+  if (linhas.length >= Math.min(2, max)) {
+    return linhas.slice(0, max);
   }
 
   return null;
@@ -289,20 +318,26 @@ async function handleSuggestReply(req, res) {
   // Instruções — lidos aqui no servidor. Se a consulta falhar, segue só com o que veio do navegador.
   const clientPhone = String(req.body?.clientPhone || '').replace(/\D/g, '').slice(0, 20);
   const [extra, configRobo, compras] = await Promise.all([carregarConhecimentoExtra(), carregarConfigRobozinho(), clientPhone ? historicoCompras(clientPhone) : Promise.resolve('')]);
-  const blocoExtra = montarBlocoConhecimento(extra, configRobo.qr?.agente?.instrucoes || {})
-    + (compras ? `\n\n🧾 HISTÓRICO DE COMPRAS DESTE CLIENTE NO PDV (use pra contextualizar: o que já comprou, pedido em produção, valor em aberto; não invente nada além disso):\n${compras}` : '');
+  const instrucoesRobo = configRobo.qr?.agente?.instrucoes || {};
+  const cfg = lerConfigSugestoes(configRobo.qr?.agente);
+  // O que a loja respondeu recentemente sobre o mesmo assunto em OUTRAS conversas (preço praticado hoje etc.).
+  const textosCliente = [clientMessage, ...history.filter((m) => m?.direction === 'incoming' && m?.text).map((m) => String(m.text)).reverse().slice(0, 3)];
+  const referencias = instrucoesRobo.consultarRespostasRecentes === false ? '' : montarBlocoReferencias(await buscarReferencias(textosCliente, clientPhone).catch(() => []));
+  const blocoExtra = montarBlocoConhecimento(extra, instrucoesRobo)
+    + (compras ? `\n\n🧾 HISTÓRICO DE COMPRAS DESTE CLIENTE NO PDV (use pra contextualizar: o que já comprou, pedido em produção, valor em aberto; não invente nada além disso):\n${compras}` : '')
+    + (referencias ? `\n\n${referencias}` : '');
   // Sugestões funcionam sempre (independentes da chave geral e da resposta automática).
 
   let suggestions = null;
   const resultado = await gerarTextoGroq({
-    prompt: montarPromptSuggest({ clientMessage, history, clientName, attendantName, memoryBlocks, products, companyInfo, positiveScript, negativeScript, action, blocoExtra }),
+    prompt: montarPromptSuggest({ clientMessage, history, clientName, attendantName, memoryBlocks, products, companyInfo, positiveScript, negativeScript, action, blocoExtra, cfg }),
     temperature: 0.6,
-    maxTokens: 700,
+    maxTokens: cfg.tamanho === 'longa' ? 900 : 700,
     json: true,
     timeoutMs: 10 * 1000,
     tag: 'ai/suggest-reply',
     validar: (texto) => {
-      suggestions = extrairSugestoes(texto);
+      suggestions = extrairSugestoes(texto, cfg.quantidade);
       return Boolean(suggestions && suggestions.length > 0);
     },
   });

@@ -40,11 +40,32 @@ export const MODOS_CONVERSA: { id: ModoConversa; titulo: string; descricao: stri
   { id: 'agente', titulo: 'Agente de IA', descricao: 'A IA escreve e envia mensagens para você' },
 ];
 
+export type TamanhoSugestao = 'curta' | 'media' | 'longa';
+export type TomSugestao = 'informal' | 'equilibrado' | 'formal';
+export type AcaoSugestao = 'followup' | 'quote' | 'thanks' | 'general';
+// Texto padrão de cada botão de sugestão (o mesmo do servidor, api/ai.js) -- aparece como exemplo na aba Sugestões.
+export const INSTRUCOES_ACAO_PADRAO: Record<AcaoSugestao, string> = {
+  followup: 'Retome o contato de forma atenciosa. Pergunte se o cliente pôde avaliar o orçamento ou se ficou alguma dúvida. Ofereça ajustar tamanho/quantidade ou confirmar o pedido com sinal de 50%.',
+  quote: 'Apresente os valores e o que está incluso com clareza. Lembre a entrada de 50% via PIX para começar a produção e convide o cliente a confirmar ou mandar a arte/medidas.',
+  thanks: 'Agradeça pela confiança, pergunte se ficou satisfeito com o resultado e se coloque à disposição para os próximos pedidos.',
+  general: 'Responda direto à última mensagem do cliente, com informações objetivas (prazo, arte, acabamento, localização ou pagamento).',
+};
+
 export interface AgenteConfig {
   instrucoes: {
     usarEmojis: boolean;
     compartilharPrecos: boolean;
     acompanhamento23h: boolean;
+    // Antes de responder, consulta o que a loja respondeu recentemente sobre o mesmo assunto em outras conversas.
+    consultarRespostasRecentes: boolean;
+  };
+  // Aba Sugestões: como as sugestões do chat são escritas.
+  sugestoes: {
+    tamanho: TamanhoSugestao;
+    quantidade: 1 | 2 | 3;
+    tom: TomSugestao;
+    // Texto de cada botão (Follow-up, Orçamento, Agradecer, Geral). Vazio = usa o padrão.
+    instrucoesAcao: Partial<Record<AcaoSugestao, string>>;
   };
   acoes: {
     pedirInformacoes: { ativo: boolean; quando: string; campos: string[] };
@@ -67,7 +88,8 @@ export interface AgenteConfig {
 }
 
 export const DEFAULT_AGENTE: AgenteConfig = {
-  instrucoes: { usarEmojis: true, compartilharPrecos: true, acompanhamento23h: false },
+  instrucoes: { usarEmojis: true, compartilharPrecos: true, acompanhamento23h: false, consultarRespostasRecentes: true },
+  sugestoes: { tamanho: 'curta', quantidade: 3, tom: 'equilibrado', instrucoesAcao: {} },
   acoes: {
     pedirInformacoes: { ativo: false, quando: 'Quando o cliente está pronto para fazer o pedido', campos: ['Nome', 'Serviço', 'Medidas', 'Quantidade'] },
     agendamentos: { ativo: false, tipos: [] },
@@ -107,6 +129,11 @@ export function mesclarAgente(salvo: any): AgenteConfig {
   const ra = s.respostaAutomatica || {};
   return {
     instrucoes: { ...d.instrucoes, ...(s.instrucoes || {}) },
+    sugestoes: {
+      ...d.sugestoes,
+      ...(s.sugestoes || {}),
+      instrucoesAcao: { ...((s.sugestoes && s.sugestoes.instrucoesAcao) || {}) },
+    },
     acoes: {
       pedirInformacoes: { ...d.acoes.pedirInformacoes, ...(s.acoes?.pedirInformacoes || {}) },
       agendamentos: { ...d.acoes.agendamentos, ...(s.acoes?.agendamentos || {}) },

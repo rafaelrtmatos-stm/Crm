@@ -26,6 +26,7 @@ import {
   RotateCcw,
   Copy,
   Check,
+  MessageSquareText,
 } from 'lucide-react';
 import { supabase } from '../supabase';
 import { Company, AppUser } from '../types';
@@ -34,6 +35,7 @@ import { showAlert, showConfirm } from '../lib/notify';
 import { ConhecimentoExtras } from './robozinho/ConhecimentoExtras';
 import { InstrucoesExtras } from './robozinho/InstrucoesExtras';
 import { AcoesTab } from './robozinho/AcoesTab';
+import { SugestoesTab } from './robozinho/SugestoesTab';
 import { RespostaAutomaticaTab } from './robozinho/RespostaAutomaticaTab';
 import { useAgente } from './robozinho/useAgente';
 import { SimuladorAgente } from './robozinho/SimuladorAgente';
@@ -56,7 +58,7 @@ import {
 } from '../lib/robozinhoMemoryStorage';
 
 // Robozinho Rafa — assistente de IA de atendimento da gráfica.
-// Abas: Conhecimento (o que ele sabe), Instruções (como ele responde), O que a IA pode fazer (ações),
+// Abas: Conhecimento (o que ele sabe), Instruções (como ele responde), Sugestões (como as sugestões do chat são escritas), O que a IA pode fazer (ações),
 // Resposta automática (agente que responde sozinho, nasce desligado) e Testar.
 // As sugestões do chat continuam sempre no clique do atendente (ver Modules.tsx).
 //
@@ -64,14 +66,14 @@ import {
 // projeto (ex.: tabela `configuracoes`, company_id fixo 'rafa-arts').
 const COMPANY_ID = 'rafa-arts';
 
-const SUB_TABS = ['conhecimento', 'instrucoes', 'acoes', 'resposta', 'testes'] as const;
+const SUB_TABS = ['conhecimento', 'instrucoes', 'sugestoes', 'acoes', 'resposta', 'testes'] as const;
 type SubTab = typeof SUB_TABS[number];
 
 export const RobozinhoRafaModule = ({ currentCompany, user }: { currentCompany: Company | null; user: AppUser | null }) => {
   const [subTab, setSubTab] = useState<SubTab>(() => {
     if (typeof window !== 'undefined') {
       const saved = localStorage.getItem('rpro_robozinho_subtab');
-      if (saved === 'memoria' || saved === 'sugestoes') return 'conhecimento';
+      if (saved === 'memoria') return 'conhecimento';
       if (saved === 'scripts') return 'instrucoes';
       if (saved === 'configuracoes') return 'resposta';
       if (saved && (SUB_TABS as readonly string[]).includes(saved)) return saved as SubTab;
@@ -348,6 +350,7 @@ export const RobozinhoRafaModule = ({ currentCompany, user }: { currentCompany: 
   const TABS: { id: SubTab; label: string; icon: any; badge?: number }[] = [
     { id: 'conhecimento', label: 'Conhecimento', icon: Brain, badge: memoryBlocks.length },
     { id: 'instrucoes', label: 'Instruções', icon: FileText },
+    { id: 'sugestoes', label: 'Sugestões', icon: MessageSquareText },
     { id: 'acoes', label: 'O que a IA pode fazer', icon: Wand2 },
     { id: 'resposta', label: 'Resposta automática', icon: Settings2 },
     { id: 'testes', label: 'Testar Robozinho', icon: Sparkles },
@@ -1068,6 +1071,7 @@ export const RobozinhoRafaModule = ({ currentCompany, user }: { currentCompany: 
             </div>
           )}
 
+          {subTab === 'sugestoes' && <SugestoesTab />}
           {subTab === 'acoes' && <AcoesTab />}
 
           {subTab === 'resposta' && (
