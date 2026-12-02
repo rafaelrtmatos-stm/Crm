@@ -32742,7 +32742,7 @@ export const SettingsModule = ({ currentCompany, user }: { currentCompany: Compa
 
       if (editingUser.id === 'admin-rafael') {
         // Admin master continua no Firebase
-        await comLimite(updateDoc(doc(db, 'users', editingUser.id), {
+        const dadosAdmin = {
           name: editedName,
           email: editedEmail,
           ...(editedPassword ? { password: editedPassword } : {}),
@@ -32752,8 +32752,24 @@ export const SettingsModule = ({ currentCompany, user }: { currentCompany: Compa
           allowedFinanceiroTabs: editedFinanceiroTabs,
           allowedActions: syncedActions,
           modulePermissions: syncedModulePermissions,
-          updatedAt: Timestamp.now()
-        }));
+        };
+        // Admin master: o app entra pela cópia salva no aparelho (rpro_cached_user), então grava ali na hora.
+        // O Firebase recebe em segundo plano (o SDK guarda e envia quando conectar) -- não trava o botão.
+        try {
+          const raw = localStorage.getItem('rpro_cached_user');
+          const atual = raw ? JSON.parse(raw) : null;
+          if (atual?.id === editingUser.id) {
+            localStorage.setItem('rpro_cached_user', JSON.stringify({ ...atual, ...dadosAdmin, updatedAt: new Date().toISOString() }));
+          }
+        } catch { /* localStorage bloqueado: segue só com o Firebase */ }
+        updateDoc(doc(db, 'users', editingUser.id), { ...dadosAdmin, updatedAt: Timestamp.now() })
+          .catch(err => console.warn('Firebase admin (vai sincronizar depois):', err));
+        if (editingUser.id === user?.id) {
+          showAlert('Seus dados foram salvos! O app vai recarregar para mostrar o nome novo.');
+          setEditingUser(null);
+          setTimeout(() => window.location.reload(), 1500);
+          return;
+        }
       } else {
         const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(editingUser.id);
 
