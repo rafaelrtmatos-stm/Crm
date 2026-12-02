@@ -1,6 +1,7 @@
 import { ModoConversaSelector } from './robozinho/ModoConversaSelector';
 import { lerConversaFechada, fecharConversa } from '../lib/conversa';
 import { RegrasEtapaModal } from './funil/RegrasEtapaModal';
+import { ResultadoBuscaFunil } from './funil/ResultadoBuscaFunil';
 import { useBotsRodando } from '../lib/botsRodando';
 import { BotsRodandoChip } from './bots/BotsRodandoChip';
 import { useGravadorAudio, formatarDuracao } from '../lib/gravadorAudio';
@@ -10913,7 +10914,7 @@ const LEAD_SORT_OPTIONS: { key: LeadSortKey; label: string; defaultDir: 'asc' | 
 const LEAD_SORT_STORAGE_KEY = 'crm_lead_sort';
 
 export const CRMModule = ({ currentCompany, user }: { currentCompany: Company | null, user: AppUser | null }) => {
-  const { pendingOpenLeadId, setPendingOpenLeadId, pendingWhatsAppShare, setPendingWhatsAppShare, notificacoesPendentes } = React.useContext(AppContext)!;
+  const { pendingOpenLeadId, setPendingOpenLeadId, pendingWhatsAppShare, setPendingWhatsAppShare, notificacoesPendentes, setPendingOpenMessageId } = React.useContext(AppContext)!;
   const [leads, setLeads] = useState<Lead[]>([]);
   const [funnels, setFunnels] = useState<Funnel[]>([]);
   // Funis que TEM etapas: ir pra um funil vazio (ex.: o padrao cadastrado) deixa as colunas do Kanban em branco.
@@ -11382,6 +11383,8 @@ export const CRMModule = ({ currentCompany, user }: { currentCompany: Company | 
 
   // Pesquisa e Filtros no Funil (busca por texto, filtro de data, origem e status)
   const [funnelSearchTerm, setFunnelSearchTerm] = useState('');
+  // Com texto na pesquisa, o funil vira UMA lista: Contatos + Mensagens (components/funil/ResultadoBuscaFunil.tsx).
+  const buscaFunilAtiva = funnelSearchTerm.trim().length > 0;
   const filteredLeads = useMemo(() => {
     const termo = funnelSearchTerm.trim().toLocaleLowerCase('pt-BR');
     const termoDigitos = termo.replace(/\D/g, '');
@@ -12151,6 +12154,11 @@ export const CRMModule = ({ currentCompany, user }: { currentCompany: Company | 
           </div>
         )}
 
+        {buscaFunilAtiva ? (
+          <ResultadoBuscaFunil termo={funnelSearchTerm} etapas={stages as any} compacto={!!selectedLead}
+            leads={leads.filter(l => !gruposDigitos.has((l.phone || '').replace(/\D/g, ''))) as any}
+            onAbrir={(l, messageId) => { setOpenedViaJump(false); if (messageId) setPendingOpenMessageId(messageId); setSelectedLead(leads.find(x => x.id === l.id) || (l as any)); }} />
+        ) : (
         <DndContext
           sensors={sensors}
           collisionDetection={closestCorners}
@@ -12269,6 +12277,7 @@ export const CRMModule = ({ currentCompany, user }: { currentCompany: Company | 
             ) : null}
           </DragOverlay>
         </DndContext>
+        )}
           </>
         ) : (
           <>
@@ -12752,6 +12761,11 @@ export const CRMModule = ({ currentCompany, user }: { currentCompany: Company | 
         )}
 
         {/* DEPOIS: Lista de contatos da etapa selecionada */}
+        {buscaFunilAtiva ? (
+          <ResultadoBuscaFunil termo={funnelSearchTerm} etapas={stages as any} compacto={!!selectedLead}
+            leads={leads.filter(l => !gruposDigitos.has((l.phone || '').replace(/\D/g, ''))) as any}
+            onAbrir={(l, messageId) => { setOpenedViaJump(false); if (messageId) setPendingOpenMessageId(messageId); setSelectedLead(leads.find(x => x.id === l.id) || (l as any)); }} />
+        ) : (
         <DndContext
           sensors={sensors}
           collisionDetection={closestCorners}
@@ -12834,6 +12848,7 @@ export const CRMModule = ({ currentCompany, user }: { currentCompany: Company | 
             ) : null}
           </DragOverlay>
         </DndContext>
+        )}
           </>
         )}
       </div>
