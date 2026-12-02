@@ -304,28 +304,30 @@ export const EnviarCobrancaModal: React.FC<Props> = ({ order, telefoneInicial, p
           <Input value={telefone} onChange={e => setTelefone(e.target.value)} placeholder="(93) 99999-9999" />
         </div>
 
-        <div className="flex flex-wrap justify-end gap-2 pt-2 border-t border-white/10">
-          <button type="button" className="px-4 py-2 rounded-xl text-xs font-bold text-white/60 hover:text-white hover:bg-white/5" onClick={onClose}>
-            Cancelar
+        {/* Botões sempre visíveis (grudados embaixo da janela) e grandes no celular: antes ficavam no fim da
+            rolagem, colados na borda/barrinha do iPhone. */}
+        <div className="sticky bottom-0 z-10 -mx-1 px-1 bg-[#1a2333] grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:justify-end pt-2.5 pb-1 border-t border-white/10">
+          <button
+            type="button"
+            disabled={enviando || (aplicarDesconto && !!erroDesconto)}
+            onClick={modo === 'mensagem' ? enviarMensagem : enviarLink}
+            className="col-span-2 sm:order-last min-h-11 px-4 py-2 rounded-xl text-xs font-bold uppercase tracking-wider bg-primary-500/20 hover:bg-primary-500/30 text-primary-300 border border-primary-500/40 flex items-center justify-center gap-1.5 disabled:opacity-50"
+          >
+            <MessageSquare size={15} />
+            <span>{enviando ? (modo === 'mensagem' ? 'Preparando...' : 'Criando link...') : (modo === 'mensagem' ? 'Colocar na conversa' : 'Colocar link na conversa')}</span>
           </button>
           {modo === 'link' && (
             <button
               type="button"
               disabled={enviando || (aplicarDesconto && !!erroDesconto)}
               onClick={copiarLink}
-              className="px-4 py-2 rounded-xl text-xs font-bold uppercase tracking-wider bg-white/5 hover:bg-white/10 text-white/80 border border-white/10 disabled:opacity-50"
+              className="min-h-11 px-4 py-2 rounded-xl text-xs font-bold uppercase tracking-wider bg-white/5 hover:bg-white/10 text-white/80 border border-white/10 disabled:opacity-50"
             >
               Copiar link
             </button>
           )}
-          <button
-            type="button"
-            disabled={enviando || (aplicarDesconto && !!erroDesconto)}
-            onClick={modo === 'mensagem' ? enviarMensagem : enviarLink}
-            className="px-4 py-2 rounded-xl text-xs font-bold uppercase tracking-wider bg-primary-500/20 hover:bg-primary-500/30 text-primary-300 border border-primary-500/40 flex items-center gap-1.5 disabled:opacity-50"
-          >
-            <MessageSquare size={15} />
-            <span>{enviando ? (modo === 'mensagem' ? 'Preparando...' : 'Criando link...') : (modo === 'mensagem' ? 'Colocar na conversa' : 'Colocar link na conversa')}</span>
+          <button type="button" className={`min-h-11 px-4 py-2 rounded-xl text-xs font-bold text-white/60 hover:text-white hover:bg-white/5 border border-white/10 sm:border-transparent sm:order-first ${modo === 'link' ? '' : 'col-span-2'}`} onClick={onClose}>
+            Cancelar
           </button>
         </div>
       </div>

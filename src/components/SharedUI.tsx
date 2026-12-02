@@ -378,7 +378,8 @@ export const Modal = ({ isOpen, onClose, title, children, size = 'md', className
   return (
     <AnimatePresence>
       {isOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 overflow-hidden" style={zIndex ? { zIndex } : undefined}>
+        // area-segura-modal: no iPhone a janela não encosta no notch nem na barrinha de baixo (src/index.css)
+        <div className="fixed inset-0 z-50 flex items-center justify-center area-segura-modal overflow-hidden" style={zIndex ? { zIndex } : undefined}>
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
@@ -391,7 +392,7 @@ export const Modal = ({ isOpen, onClose, title, children, size = 'md', className
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.95, y: 15 }}
             className={cn(
-              "relative w-fit max-w-full max-h-[98vh] h-auto bg-[#1a2333]/95 backdrop-blur-2xl border border-white/10 rounded-2xl sm:rounded-[32px] shadow-2xl flex flex-col p-4 sm:p-6 transition-all duration-300 overflow-hidden my-auto",
+              "relative w-fit max-w-full max-h-full h-auto bg-[#1a2333]/95 backdrop-blur-2xl border border-white/10 rounded-2xl sm:rounded-[32px] shadow-2xl flex flex-col p-4 sm:p-6 transition-all duration-300 overflow-hidden my-auto",
               minWidths[size] || minWidths.md,
               sizeClass,
               classeSemLarguraNemBorda

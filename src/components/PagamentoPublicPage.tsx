@@ -268,8 +268,8 @@ export default function PagamentoPublicPage() {
     return moldura(
       <>
         {cabecalho}
+        {/* Ordem: texto → mão apontando para BAIXO → botão com o valor (o cliente segue a mão até o botão). */}
         <div className="flex flex-col items-center gap-1 pt-1 text-center">
-          <Pointer size={44} strokeWidth={1.6} className="text-[#2de3a0]" />
           <h2 className="text-[26px] font-black uppercase leading-[1.05] text-white">Escolha quanto<br /><span className="text-[#2de3a0]">deseja pagar</span></h2>
           <p className="text-[15px] font-semibold text-slate-300">Toque no botão abaixo para ver<br />as opções de pagamento.</p>
         </div>
@@ -279,6 +279,9 @@ export default function PagamentoPublicPage() {
             Desconto de {fmt(descontoDe(unica))} no Pix<br />de {fmt(originalDe(unica))} por {fmt(unica.valor_centavos)}
           </p>
         )}
+        <div className="flex justify-center -mb-1" aria-hidden="true">
+          <Pointer size={44} strokeWidth={1.6} className="text-[#2de3a0] rotate-180 animate-bounce" />
+        </div>
         {unica
           ? botaoGrande('Pagar', fmt(unica.valor_centavos), () => { setSelecionada(unica); setVerOpcoes(true); })
           : botaoGrande('Ver opções', `a partir de ${fmt(menor)}`, () => setVerOpcoes(true), false, true)}

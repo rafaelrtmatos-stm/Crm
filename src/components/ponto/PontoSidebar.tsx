@@ -77,7 +77,7 @@ export function PontoSidebar({
 
       {/* Gaveta / Popup Lateral Flutuante */}
       <aside
-        className={`fixed top-0 bottom-0 left-0 z-50 w-72 max-w-[85vw] bg-slate-900/98 border-r border-white/15 text-white flex flex-col justify-between transition-all duration-300 ease-in-out shrink-0 select-none backdrop-blur-2xl shadow-2xl shadow-black/80 ${
+        className={`fixed top-0 bottom-0 left-0 z-50 pt-area-segura pb-area-segura w-72 max-w-[85vw] bg-slate-900/98 border-r border-white/15 text-white flex flex-col justify-between transition-all duration-300 ease-in-out shrink-0 select-none backdrop-blur-2xl shadow-2xl shadow-black/80 ${
           isOpen ? 'translate-x-0 opacity-100 pointer-events-auto' : '-translate-x-full opacity-0 pointer-events-none'
         }`}
       >
