@@ -7449,6 +7449,7 @@ export const ChatPanel = ({
 
   const LIMITE_FOTO_MB = 16;
   const LIMITE_DOCUMENTO_MB = 100;
+  const LIMITE_VIDEO_MB = 64; // vídeo maior que isso vai como documento (até 100 MB)
   // Mensagem rápida com imagem: envia a imagem com o texto como legenda, numa única mensagem.
   const enviarMensagemRapidaComImagem = async (tpl: { text?: string; imageUrl?: string }) => {
     if (!tpl.imageUrl) return;
@@ -7467,7 +7468,7 @@ export const ChatPanel = ({
   };
 
   // `aoConcluir(ok)`: roda quando o envio TERMINA (ok=true so se o servidor confirmou o envio); permite encadear uma 2a mensagem em ordem.
-  const handleSendFile = async (arquivo: File | null | undefined, escolhido: 'image' | 'document' | 'audio', legendaFixa?: string, aoConcluir?: (ok: boolean) => void | Promise<void>) => {
+  const handleSendFile = async (arquivo: File | null | undefined, escolhido: 'image' | 'document' | 'audio' | 'video', legendaFixa?: string, aoConcluir?: (ok: boolean) => void | Promise<void>) => {
     if (!arquivo || !conversation || !currentCompany) return;
     const canal = (conversation.sourceType || conversation.channel || 'WhatsApp');
     if (canal !== 'WhatsApp' || !conversation.phone) {
@@ -7476,8 +7477,12 @@ export const ChatPanel = ({
     }
     if (arquivo.size === 0) { showAlert('Esse arquivo está vazio.'); return; }
     const fotoValida = /^image\/(jpeg|png|webp|gif|bmp)$/i.test(arquivo.type) || arquivo.type.startsWith('image/');
-    const tipo: 'image' | 'document' | 'audio' = escolhido === 'audio' ? 'audio' : escolhido === 'image' && fotoValida && arquivo.size <= LIMITE_FOTO_MB * 1024 * 1024 ? 'image' : 'document';
-    const limiteMb = tipo === 'image' ? LIMITE_FOTO_MB : LIMITE_DOCUMENTO_MB;
+    const videoValido = arquivo.type.startsWith('video/') || /\.(mp4|mov|m4v|3gp|webm)$/i.test(arquivo.name);
+    const tipo: 'image' | 'document' | 'audio' | 'video' = escolhido === 'audio' ? 'audio'
+      : escolhido === 'image' && fotoValida && arquivo.size <= LIMITE_FOTO_MB * 1024 * 1024 ? 'image'
+      : escolhido === 'video' && videoValido && arquivo.size <= LIMITE_VIDEO_MB * 1024 * 1024 ? 'video'
+      : 'document';
+    const limiteMb = tipo === 'image' ? LIMITE_FOTO_MB : tipo === 'video' ? LIMITE_VIDEO_MB : LIMITE_DOCUMENTO_MB;
     if (arquivo.size > limiteMb * 1024 * 1024) {
       showAlert(`O arquivo tem ${(arquivo.size / 1024 / 1024).toFixed(1)} MB e o limite é ${limiteMb} MB (mesmo padrão do WhatsApp). Reduza o tamanho e tente de novo.`);
       return;
@@ -7492,9 +7497,9 @@ export const ChatPanel = ({
     const senderDisplay = user?.name ? `${user.name} (${senderRole})` : senderRole;
 
     const optId = `temp-upload-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    const localBlobUrl = tipo === 'image' ? URL.createObjectURL(arquivo) : undefined;
+    const localBlobUrl = tipo === 'image' || tipo === 'video' ? URL.createObjectURL(arquivo) : undefined;
     const isAudioArquivo = (arquivo.type && arquivo.type.startsWith('audio/')) || /\.(m4a|mp3|ogg|opus|wav)$/i.test(arquivo.name);
-    const textoMsg = legenda || (tipo === 'image' ? '📷 Foto' : isAudioArquivo ? '🎤 Áudio' : arquivo.name);
+    const textoMsg = legenda || (tipo === 'image' ? '📷 Foto' : tipo === 'video' ? '🎥 Vídeo' : isAudioArquivo ? '🎤 Áudio' : arquivo.name);
 
     const executeUpload = async () => {
       setEnviandoArquivo(true);
@@ -7505,7 +7510,7 @@ export const ChatPanel = ({
         const digitos = conversation.phone.replace(/\D/g, '');
         const nomeSeguro = (arquivo.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9._-]+/g, '_').slice(-120)) || 'arquivo';
         const caminho = `enviados/${digitos}/${Date.now()}-${nomeSeguro}`;
-        const mimeType = arquivo.type || (tipo === 'image' ? 'image/png' : 'application/octet-stream');
+        const mimeType = arquivo.type || (tipo === 'image' ? 'image/png' : tipo === 'video' ? 'video/mp4' : 'application/octet-stream');
 
         // 1) Sobe com monitoramento de progresso real via XMLHttpRequest
         let mediaUrl: string | undefined;
@@ -7528,13 +7533,13 @@ export const ChatPanel = ({
         setOptimisticMediaMessages(prev => prev.map(m => m.id === optId ? { ...m, mediaUrl, uploadProgress: 100 } : m));
 
         // 2) Manda o servidor disparar pro WhatsApp
-        const resp = await fetch('/api/whatsapp-send', {
+        const disparar = (mediaType: string) => fetch('/api/whatsapp-send', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'x-user-id': user?.id || '' },
           body: JSON.stringify({
             phone: conversation.phone,
             mediaUrl,
-            mediaType: tipo,
+            mediaType,
             fileName: arquivo.name,
             mimeType,
             text: legenda || undefined,
@@ -7542,6 +7547,9 @@ export const ChatPanel = ({
             leadId: conversation.id || null,
           }),
         });
+        let resp = await disparar(tipo);
+        // Vídeo que o WhatsApp não aceitou como vídeo (ex.: formato do iPhone): manda como arquivo.
+        if (!resp.ok && tipo === 'video') resp = await disparar('document');
 
         const respData = await resp.json().catch(() => ({}));
         if (!resp.ok) {
@@ -9891,7 +9899,12 @@ export const ChatPanel = ({
                     {/* Botões [📎] [🖼] [🙂] */}
                       <div className="flex items-center gap-0.5 shrink-0">
                         <input ref={documentoInputRef} type="file" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; handleSendFile(f, 'document'); }} />
-                        <input ref={fotoInputRef} type="file" accept="image/*" multiple className="hidden" onChange={(e) => { const fs = Array.from(e.target.files || []) as File[]; e.target.value = ''; adicionarImagensPendentes(fs); }} />
+                        <input ref={fotoInputRef} type="file" accept="image/*,video/*" multiple className="hidden" onChange={(e) => {
+                          const fs = Array.from(e.target.files || []) as File[]; e.target.value = '';
+                          // Fotos vão para a prévia (legenda na caixa); vídeos são enviados direto, um por um.
+                          adicionarImagensPendentes(fs.filter(f => f.type.startsWith('image/')));
+                          fs.filter(f => f.type.startsWith('video/') || /\.(mp4|mov|m4v|3gp|webm)$/i.test(f.name)).forEach(v => handleSendFile(v, 'video'));
+                        }} />
                         <button
                           type="button"
                           title="Enviar documento (até 100 MB)"
@@ -9903,7 +9916,7 @@ export const ChatPanel = ({
                         </button>
                         <button
                           type="button"
-                          title="Enviar foto (até 16 MB)"
+                          title="Enviar foto ou vídeo da galeria (foto até 16 MB, vídeo até 64 MB)"
                           disabled={enviandoArquivo}
                           onClick={() => fotoInputRef.current?.click()}
                           className="w-8 h-8 rounded-xl flex items-center justify-center text-white/50 hover:text-white hover:bg-white/10 transition-colors disabled:opacity-30 active:scale-95 cursor-pointer"
