@@ -280,6 +280,7 @@ import {
 import { collection, query, where, onSnapshot, orderBy, Timestamp, addDoc, doc, updateDoc, getDocs, setDoc, limit, deleteDoc } from 'firebase/firestore';
 import { db } from '../firebase';
 import { supabase } from '../supabase';
+import { useLeadsCompartilhados, atualizarLeadLocal } from '../lib/leadsStore';
 import { showAlert, showConfirm, showPrompt, showSelect } from '../lib/notify';
 import { textoComLinks } from '../lib/linkify';
 import { SEM_CRM_MESSAGES } from '../lib/flags';
@@ -1629,11 +1630,13 @@ export const DashboardModule = ({ user, currentCompany, companies = [], pendingO
       }
     };
 
+    // O aviso local ja traz o total. NAO busca de novo aqui: a busca grava o cache, o cache dispara este
+    // mesmo aviso e virava um laco sem fim (dezenas de milhares de consultas com o Painel aberto).
+    // Mudanca feita em outro aparelho chega pelo tempo real (canal abaixo).
     const handleUpdate = (e: any) => {
       if (typeof e?.detail?.totalMensal === 'number') {
         setDespesasFixasBaseMensal(e.detail.totalMensal);
       }
-      loadDespesasFixasAtualizadas();
     };
 
     loadDespesasFixasAtualizadas();
@@ -4745,6 +4748,8 @@ export const ChatPanel = ({
   const [enviandoNotaImagem, setEnviandoNotaImagem] = useState(false);
 
   const [messages, setMessages] = useState<any[]>([]);
+  const mensagensAtuaisRef = useRef<any[]>([]);
+  mensagensAtuaisRef.current = messages;
   const [erroHistorico, setErroHistorico] = useState<string | null>(null);
 
   // Ticker de tempo ao vivo para mensagem aguardando resposta (atualiza a cada 5s)
@@ -6190,6 +6195,11 @@ export const ChatPanel = ({
   // Aponta pro loadMessages do useEffect do chat (mais abaixo), pra recarregar a lista logo depois
   // de criar/editar/apagar uma nota -- no WhatsApp a lista vem da Evolution + notas de crm_messages.
   const recarregarMensagensRef = useRef<(() => void) | null>(null);
+  // "Carregar mensagens anteriores": o chat abre com as 50 ultimas; o botao no topo busca mais 50 por vez.
+  const carregarAnterioresRef = useRef<(() => Promise<void>) | null>(null);
+  const [temMaisAntigas, setTemMaisAntigas] = useState(false);
+  const [carregandoAntigas, setCarregandoAntigas] = useState(false);
+  const pularRolagemFimRef = useRef(false);
   const [isFetchingOlderHistory, setIsFetchingOlderHistory] = useState(false);
   const historyPageRef = useRef<number>(1);
   const hasMoreHistoryRef = useRef<boolean>(true);
@@ -6977,6 +6987,7 @@ export const ChatPanel = ({
     // handleSimulateClientMessage). Sem essa checagem, abrir uma conversa desses canais
     // chamaria a Evolution API pra um número que não existe lá e voltaria vazio.
     const ehWhatsapp = (conversation.sourceType || conversation.channel || 'WhatsApp') === 'WhatsApp';
+    let primeiraCargaFeita = false;
 
     // FASE 3 passo 2 (chat ao vivo, só WhatsApp): texto/mídia vêm direto da Evolution API
     // (api/whatsapp-messages.js) em vez de crm_messages. FASE 4: a transcrição de áudio agora
@@ -7098,7 +7109,17 @@ export const ChatPanel = ({
         }
 
         if (cancelado || minhaBusca !== ultimaBusca) return true; // superada/cancelada: nao dispara a fonte reserva
-        setMessages(mapped);
+        // Mantem as mensagens mais antigas que o usuario ja carregou ("Carregar mensagens anteriores") desta conversa.
+        const fonesConversa = new Set(variantesTelefoneBR(conversation.phone));
+        const idsNovos = new Set(mapped.map((m: any) => m.id));
+        const inicioNovos = mapped.length ? Date.parse(mapped[0].createdAt) : NaN;
+        setMessages((prev: any[]) => {
+          const antigas = Number.isFinite(inicioNovos)
+            ? prev.filter((m: any) => !idsNovos.has(m.id) && fonesConversa.has(String(m.phone || '')) && Date.parse(m.createdAt) < inicioNovos)
+            : [];
+          return [...antigas, ...mapped];
+        });
+        if (!primeiraCargaFeita) { primeiraCargaFeita = true; setTemMaisAntigas((data || []).length >= 50); }
         // Mensagens enviadas ANTES dos tiques existirem nao tem status: pede ao servidor pra buscar na Evolution
         // (1 vez por conversa). Ao gravar, o Realtime de crm_messages recarrega a lista sozinho.
         if (conversation.phone && !tiquesBackfillFeitoPhones.has(conversation.phone)
@@ -7172,7 +7193,81 @@ export const ChatPanel = ({
     };
     const loadMessages = ehWhatsapp ? loadMessagesWhatsappComReserva : loadMessagesOutroCanal;
     recarregarMensagensRef.current = loadMessages;
+    setTemMaisAntigas(false);
     loadMessages();
+
+    // Mudanca numa mensagem DESTA conversa (nova, tique de entrega/leitura, edicao, reacao): aplica so ela.
+    // Antes cada aviso (e cada mensagem tem varios tiques) rebaixava as 50 mensagens da conversa inteira.
+    const aplicarMudancaMensagem = (payload: any) => {
+      if (cancelado) return;
+      const tipo = payload?.eventType;
+      if (tipo === 'DELETE') {
+        const id = payload.old?.id;
+        if (id) setMessages((prev: any[]) => prev.filter((m: any) => m.id !== id));
+        return;
+      }
+      const row = payload?.new;
+      if (!row?.id) { loadMessages(); return; }
+      if (row.company_id && row.company_id !== 'rafa-arts') return;
+      if (!variantesTelefoneBR(conversation.phone).includes(String(row.phone || ''))) return;
+      const nova = ehWhatsapp ? { ...mapCrmMessageRow(row), whatsappMessageId: row.whatsapp_message_id || undefined } : mapCrmMessageRow(row);
+      setMessages((prev: any[]) => {
+        const idx = prev.findIndex((m: any) => m.id === row.id);
+        if (idx >= 0) {
+          const atual = prev[idx];
+          const copia = [...prev];
+          // A transcricao mora em wa_transcricao_fila: nao deixa o aviso da mensagem apagar o que ja foi mesclado.
+          // So sobrescreve o que veio preenchido (colunas grandes que nao mudaram podem nao vir no aviso).
+          const definidos = Object.fromEntries(Object.entries(nova).filter(([, v]) => v !== undefined));
+          copia[idx] = { ...atual, ...definidos, transcription: atual.transcription ?? nova.transcription, transcriptionStatus: atual.transcriptionStatus ?? nova.transcriptionStatus, transcriptionError: atual.transcriptionError ?? nova.transcriptionError };
+          return copia;
+        }
+        if (tipo !== 'INSERT') return prev;
+        const lista = [...prev, nova];
+        const t = (m: any) => { const v = Date.parse(m.createdAt); return Number.isFinite(v) ? v : Infinity; };
+        return lista.sort((a: any, b: any) => t(a) - t(b));
+      });
+    };
+
+    carregarAnterioresRef.current = async () => {
+      const fones = variantesTelefoneBR(conversation.phone);
+      let maisAntiga = Infinity;
+      for (const m of mensagensAtuaisRef.current) {
+        const v = Date.parse(m.createdAt);
+        if (fones.includes(String(m.phone || '')) && Number.isFinite(v) && v < maisAntiga) maisAntiga = v;
+      }
+      if (!Number.isFinite(maisAntiga)) { setTemMaisAntigas(false); return; }
+      const { data, error } = await supabase.from('crm_messages').select('*')
+        .eq('company_id', 'rafa-arts')
+        .in('phone', fones)
+        .lt('created_at', new Date(maisAntiga).toISOString())
+        .order('created_at', { ascending: false })
+        .limit(50);
+      if (cancelado) return;
+      if (error) { console.warn('[CRM] Falha ao carregar mensagens anteriores:', error); return; }
+      let antigas: any[] = (data || []).reverse().map((r: any) => ehWhatsapp ? { ...mapCrmMessageRow(r), whatsappMessageId: r.whatsapp_message_id || undefined } : mapCrmMessageRow(r));
+      const idsWa = antigas.map((m: any) => m.whatsappMessageId).filter(Boolean);
+      if (ehWhatsapp && idsWa.length) {
+        const { data: transcricoes } = await supabase.from('wa_transcricao_fila')
+          .select('whatsapp_message_id, transcription, transcription_status, transcription_error')
+          .eq('company_id', 'rafa-arts')
+          .in('whatsapp_message_id', idsWa);
+        const porId = new Map((transcricoes || []).map((t: any) => [t.whatsapp_message_id, t]));
+        antigas = antigas.map((m: any) => {
+          const t: any = m.whatsappMessageId ? porId.get(m.whatsappMessageId) : undefined;
+          return t ? { ...m, transcription: t.transcription || m.transcription, transcriptionStatus: t.transcription_status || m.transcriptionStatus, transcriptionError: t.transcription_error || m.transcriptionError } : m;
+        });
+      }
+      if (cancelado) return;
+      setTemMaisAntigas((data || []).length >= 50);
+      if (!antigas.length) return;
+      pularRolagemFimRef.current = true; // fica onde o usuario esta lendo (nao pula pro fim)
+      setMessages((prev: any[]) => {
+        const ids = new Set(prev.map((m: any) => m.id));
+        return [...antigas.filter((m: any) => !ids.has(m.id)), ...prev];
+      });
+      setTimeout(() => { virtuosoRef.current?.scrollToIndex({ index: antigas.length, align: 'start', behavior: 'auto' }); }, 50);
+    };
 
     const channel = usarEvolutionAoVivo
       ? supabase.channel(`chat-signal-${conversation.phone}`)
@@ -7187,7 +7282,7 @@ export const ChatPanel = ({
         .subscribe()
       : (() => {
         const canalCrm = supabase.channel(`chat-messages-${conversation.phone}`)
-          .on('postgres_changes', { event: '*', schema: 'public', table: 'crm_messages', filter: `phone=in.(${variantesTelefoneBR(conversation.phone).join(',')})` }, loadMessages);
+          .on('postgres_changes', { event: '*', schema: 'public', table: 'crm_messages', filter: `phone=in.(${variantesTelefoneBR(conversation.phone).join(',')})` }, aplicarMudancaMensagem);
         // WhatsApp: a transcricao de audio termina em segundo plano em wa_transcricao_fila (UPDATE).
         if (ehWhatsapp) canalCrm.on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'wa_transcricao_fila', filter: `phone=in.(${variantesTelefoneBR(conversation.phone).join(',')})` }, loadMessages);
         return canalCrm.subscribe();
@@ -7195,6 +7290,7 @@ export const ChatPanel = ({
     return () => {
       cancelado = true;
       if (recarregarMensagensRef.current === loadMessages) recarregarMensagensRef.current = null;
+      carregarAnterioresRef.current = null;
       supabase.removeChannel(channel);
     };
     // Dependencias PRIMITIVAS de proposito: o Funil (CRMModule) passa `conversation={{ ...selectedLead, ... }}`,
@@ -7259,6 +7355,26 @@ export const ChatPanel = ({
   const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null);
   const messagesScrollRef = useRef<HTMLDivElement>(null);
   const virtuosoRef = useRef<VirtuosoHandle>(null);
+  // Topo da lista do chat: botao "Carregar mensagens anteriores" (50 por vez) quando ha mais no banco.
+  const componentesListaChat = useMemo(() => ({
+    Header: () => temMaisAntigas ? (
+      <div className="flex justify-center pt-3 pb-1">
+        <button
+          type="button"
+          disabled={carregandoAntigas}
+          onClick={async () => {
+            if (!carregarAnterioresRef.current) return;
+            setCarregandoAntigas(true);
+            try { await carregarAnterioresRef.current(); } finally { setCarregandoAntigas(false); }
+          }}
+          className="px-3 py-1.5 rounded-full border border-white/15 bg-slate-900/80 hover:bg-slate-800 text-[11px] font-bold text-white/70 hover:text-white transition-colors disabled:opacity-50"
+        >
+          {carregandoAntigas ? 'Carregando…' : 'Carregar mensagens anteriores'}
+        </button>
+      </div>
+    ) : <ChatListSpacer />,
+    Footer: ChatListSpacer,
+  }), [temMaisAntigas, carregandoAntigas]);
   const ultimoTotalMensagensRef = useRef(0);
   const pendingOpenMessageIdRef = useRef<string | null>(pendingOpenMessageId);
   pendingOpenMessageIdRef.current = pendingOpenMessageId;
@@ -7360,6 +7476,8 @@ export const ChatPanel = ({
     if (highlightedMessageIdRef.current || (alvo && messages.some(m => String(m.id) === String(alvo)))) return;
     const total = chatMessages.length;
     if (total === 0) return;
+    // Carregou mensagens ANTERIORES (botao no topo): fica onde o usuario esta lendo.
+    if (pularRolagemFimRef.current) { pularRolagemFimRef.current = false; ultimoTotalMensagensRef.current = total; return; }
     // Abriu a conversa / carregou o historico (salto grande): vai direto, sem animar por milhares de mensagens.
     const saltou = Math.abs(total - ultimoTotalMensagensRef.current) > 5;
     const eraZero = ultimoTotalMensagensRef.current === 0;
@@ -8895,7 +9013,7 @@ export const ChatPanel = ({
                    initialTopMostItemIndex={{ index: 'LAST', align: 'end' }}
                    followOutput={(isAtBottom) => isAtBottom ? 'auto' : false}
                    increaseViewportBy={{ top: 600, bottom: 600 }}
-                   components={{ Header: ChatListSpacer, Footer: ChatListSpacer }}
+                   components={componentesListaChat}
                    atBottomThreshold={60}
                    atBottomStateChange={(atBottom) => {
                      setIsAtBottom(atBottom);
@@ -11184,35 +11302,23 @@ export const CRMModule = ({ currentCompany, user }: { currentCompany: Company | 
       const inicial = funnelData.find(f => comEtapas.has(f.id)) || funnelData[0];
       setSelectedFunnelId(prev => prev || (inicial ? inicial.id : prev));
     };
-    // Cada busca pega um numero; so a mais recente atualiza a tela (resposta antiga nao sobrescreve a nova).
-    let ultimaBuscaLeads = 0;
-    const loadLeads = async () => {
-      const minha = ++ultimaBuscaLeads;
-      const { data, error } = await supabase.from('leads').select('*').eq('company_id', 'rafa-arts').order('last_message_at', { ascending: false, nullsFirst: false }).order('created_at', { ascending: false });
-      if (error || !data) { if (error) console.warn('[CRM] Falha ao recarregar leads (mantendo a lista atual):', error); return; }
-      if (!ativo || minha !== ultimaBuscaLeads) return;
-      setLeads(data.filter((r: any) => r.status !== 'EXCLUIDO').map(mapLeadRow)); // lead excluído não volta pro funil na recarga
-    };
-    // O webhook atualiza um lead a cada mensagem (inclusive de grupos): sem agrupar, cada evento
-    // recarregava TODOS os leads. Agrupa rajadas de eventos numa unica recarga.
-    let timerLeads: ReturnType<typeof setTimeout> | null = null;
-    const agendarLoadLeads = () => {
-      if (timerLeads) clearTimeout(timerLeads);
-      timerLeads = setTimeout(() => { timerLeads = null; loadLeads(); }, 500);
-    };
     loadFunnels();
-    loadLeads();
 
     const funnelsChannel = supabase.channel('crm-funnels').on('postgres_changes', { event: '*', schema: 'public', table: 'funnels', filter: `company_id=eq.${currentCompany.id}` }, loadFunnels).subscribe();
-    const leadsChannel = supabase.channel('crm-leads').on('postgres_changes', { event: '*', schema: 'public', table: 'leads', filter: `company_id=eq.${currentCompany.id}` }, agendarLoadLeads).subscribe();
 
     return () => {
       ativo = false;
-      if (timerLeads) clearTimeout(timerLeads);
       supabase.removeChannel(funnelsChannel);
-      supabase.removeChannel(leadsChannel);
     };
   }, [currentCompany]);
+
+  // LEADS: espelho da lista compartilhada (src/lib/leadsStore.ts) -- carregada uma vez e atualizada so no
+  // lead que mudou. Antes este funil rebaixava TODOS os leads a cada mensagem que chegava.
+  const leadsCompartilhados = useLeadsCompartilhados();
+  useEffect(() => {
+    if (!leadsCompartilhados.carregado) return;
+    setLeads(leadsCompartilhados.linhas.filter((r: any) => r.status !== 'EXCLUIDO').map(mapLeadRow)); // lead excluído não aparece no funil
+  }, [leadsCompartilhados]);
 
   useEffect(() => {
     if (!selectedFunnelId) return;
@@ -11287,6 +11393,7 @@ export const CRMModule = ({ currentCompany, user }: { currentCompany: Company | 
       // useEffect acima) devolver a mudanca, e na pratica parecia que o card
       // "voltava" sozinho depois do drop, so corrigindo com um refresh manual.
       setLeads(prev => prev.map(l => l.id === leadId ? { ...l, funnelStageId: overStageId } : l));
+      atualizarLeadLocal(leadId, { funnel_stage_id: overStageId }); // espelho: as outras telas mudam junto
       setSelectedLead(prev => prev && prev.id === leadId ? { ...prev, funnelStageId: overStageId } : prev);
 
       try {
@@ -11304,6 +11411,7 @@ export const CRMModule = ({ currentCompany, user }: { currentCompany: Company | 
         // Deu erro no servidor -- desfaz a atualizacao otimista pra nao deixar o
         // card mostrando uma coluna que na verdade nao foi salva.
         setLeads(prev => prev.map(l => l.id === leadId ? { ...l, funnelStageId: stageAnterior } : l));
+        atualizarLeadLocal(leadId, { funnel_stage_id: stageAnterior });
         setSelectedLead(prev => prev && prev.id === leadId ? { ...prev, funnelStageId: stageAnterior } : prev);
       }
     }
@@ -11348,8 +11456,11 @@ export const CRMModule = ({ currentCompany, user }: { currentCompany: Company | 
       if (ativo && data) setGruposDigitos(new Set(data.map((g: any) => (g.group_jid || '').replace('@g.us', '').replace(/\D/g, '')).filter(Boolean)));
     };
     carregarGrupos();
-    const t = setInterval(carregarGrupos, 30000);
-    return () => { ativo = false; clearInterval(t); };
+    // Tempo real em vez de consultar a cada 30 s.
+    const canal = supabase.channel('crm-funil-grupos')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'whatsapp_groups', filter: 'company_id=eq.rafa-arts' }, carregarGrupos)
+      .subscribe();
+    return () => { ativo = false; supabase.removeChannel(canal); };
   }, []);
 
   const sortedLeads = useMemo(() => {
@@ -13193,7 +13304,10 @@ const KanbanColumnLegacy = ({
 }) => {
   const { setNodeRef } = useSortable({ id: stage.id, data: { type: 'column', stageId: stage.id } });
   const [showColorPicker, setShowColorPicker] = useState(false);
-  const filteredStageLeads = leads;
+  // Mostra 50 por coluna; "Carregar mais" mostra mais 50 (o numero no topo continua sendo o total da etapa).
+  const [limite, setLimite] = useState(50);
+  const filteredStageLeads = leads.slice(0, limite);
+  const restantes = Math.max(0, leads.length - limite);
   const stageWaitingCount = leads.filter(l => Boolean(l.waitingSince) || (l.lastMessageDirection === 'incoming' && Boolean(l.lastClientMessageAt || l.lastMessageAt))).length;
 
   return (
@@ -13318,6 +13432,16 @@ const KanbanColumnLegacy = ({
           ))}
         </SortableContext>
         
+        {restantes > 0 && (
+          <button
+            type="button"
+            onClick={() => setLimite(n => n + 50)}
+            className="shrink-0 w-full py-2 rounded-lg border border-white/10 bg-white/[0.04] hover:bg-white/[0.08] text-[10px] font-black uppercase tracking-wider text-white/60 hover:text-white transition-colors"
+          >
+            Carregar mais ({restantes})
+          </button>
+        )}
+
         {filteredStageLeads.length === 0 && (
           <div className="flex flex-col items-center justify-center py-16 opacity-20">
              <Layers size={28} className="text-white/40 mb-2" />
@@ -13557,6 +13681,10 @@ const KanbanColumn = ({
   onCollapse?: () => void,
   hideHeader?: boolean,
 }) => {
+  // Mostra 50 por coluna; "Carregar mais" mostra mais 50 (o numero no topo continua sendo o total da etapa).
+  const [limite, setLimite] = useState(50);
+  const leadsVisiveis = leads.slice(0, limite);
+  const restantes = Math.max(0, leads.length - limite);
   const { setNodeRef } = useSortable({ id: stage.id, data: { type: 'column', stageId: stage.id } });
   const [showColorPicker, setShowColorPicker] = useState(false);
 
@@ -13662,8 +13790,8 @@ const KanbanColumn = ({
         className="bg-white/[0.02] border border-white/5 rounded-xl p-1.5 flex flex-col gap-1.5 grow min-h-0 shadow-inner overflow-y-auto custom-scrollbar transition-all"
         style={stage.color ? { borderTopColor: stage.color, borderTopWidth: "3px" } : undefined}
       >
-        <SortableContext items={leads.map(l => l.id)} strategy={verticalListSortingStrategy}>
-          {leads.map(lead => (
+        <SortableContext items={leadsVisiveis.map(l => l.id)} strategy={verticalListSortingStrategy}>
+          {leadsVisiveis.map(lead => (
             <KanbanCard 
               key={lead.id} 
               lead={lead} 
@@ -13677,6 +13805,16 @@ const KanbanColumn = ({
           ))}
         </SortableContext>
         
+        {restantes > 0 && (
+          <button
+            type="button"
+            onClick={() => setLimite(n => n + 50)}
+            className="shrink-0 w-full py-2 rounded-lg border border-white/10 bg-white/[0.04] hover:bg-white/[0.08] text-[10px] font-black uppercase tracking-wider text-white/60 hover:text-white transition-colors"
+          >
+            Carregar mais ({restantes})
+          </button>
+        )}
+
         {leads.length === 0 && (
           <div className="flex flex-col items-center justify-center py-16 opacity-20">
              <Layers size={28} className="text-white/40 mb-2" />
@@ -13920,6 +14058,8 @@ export const MessagesModule = ({ currentCompany, user, preselectedLeadId }: { cu
   const [leads, setLeads] = useState<Lead[]>([]);
   const [filter, setFilter] = useState('');
   const [viewFilter, setViewFilter] = useState<'all' | 'unreplied'>('all');
+  // Lista de conversas: mostra as 50 mais recentes; "Carregar mais" mostra mais 50.
+  const [limiteConversas, setLimiteConversas] = useState(50);
   const [infoGrupos, setInfoGrupos] = useState<InfoGrupos | null>(null); // grupos do WhatsApp: quais existem e quais ESTE usuario pode ver
   const [syncStatus, setSyncStatus] = useState<'idle' | 'syncing' | 'completed'>('idle');
   const [syncMessage, setSyncMessage] = useState('');
@@ -14203,13 +14343,50 @@ export const MessagesModule = ({ currentCompany, user, preselectedLeadId }: { cu
     }
   };
 
+  // LEADS: espelho da lista compartilhada (src/lib/leadsStore.ts) -- a mesma do Funil e do popup de Mensagens.
+  // Antes esta aba rebaixava TODOS os leads (e 300 mensagens) a cada mudanca em qualquer lead.
+  const leadsCompartilhados = useLeadsCompartilhados();
+  useEffect(() => {
+    if (!leadsCompartilhados.carregado) return;
+    setLeads(leadsCompartilhados.linhas.filter((r: any) => r.status !== 'EXCLUIDO').map(mapLeadRow));
+  }, [leadsCompartilhados]);
+
+  // Na 1a vez que a lista fica pronta: abre a conversa pedida (compartilhar no WhatsApp / vindo do popup).
+  const preSelecaoFeitaRef = useRef(false);
+  useEffect(() => {
+    if (!leadsCompartilhados.carregado || preSelecaoFeitaRef.current) return;
+    preSelecaoFeitaRef.current = true;
+    const fetchedLeads = leadsCompartilhados.linhas.filter((r: any) => r.status !== 'EXCLUIDO').map(mapLeadRow);
+    if (pendingWhatsAppShare) {
+      const target = fetchedLeads.find(l => l.id === pendingWhatsAppShare.leadId);
+      if (target) {
+        const clientName = (target.contactName || target.fullName || target.whatsappName || target.phone || 'Cliente').trim();
+        setSelectedChat({ ...target, name: clientName });
+        setChatInitialDraft(pendingWhatsAppShare.prefillMessage);
+        setPendingWhatsAppShare(null);
+        return;
+      }
+    }
+
+    // Pré-seleciona lead se vindo do popup de mensagens
+    if (preselectedLeadId) {
+      const target = fetchedLeads.find(l => l.id === preselectedLeadId);
+      if (target) {
+        const clientName = (target.contactName || target.fullName || target.whatsappName || target.phone || 'Cliente').trim();
+        setSelectedChat({ ...target, name: clientName });
+        return;
+      }
+    }
+    // Não abre nenhuma conversa automaticamente ao entrar na aba -- só mostra a lista.
+    // A conversa só abre quando o usuário clica numa mensagem específica.
+    // (a criacao automatica de conversas de exemplo foi removida — a lista fica vazia
+    // de verdade ate a integracao real do WhatsApp comecar a trazer conversas)
+  }, [leadsCompartilhados.carregado]);
+
   useEffect(() => {
     if (!currentCompany) return;
-    const loadLeads = async () => {
-      const { data } = await supabase.from('leads').select('*').eq('company_id', 'rafa-arts').order('last_message_at', { ascending: false, nullsFirst: false }).order('created_at', { ascending: false });
-      const fetchedLeads = (data || []).filter((r: any) => r.status !== 'EXCLUIDO').map(mapLeadRow);
-      setLeads(fetchedLeads);
-
+    // Status real de entrega/visualizacao das mensagens recentes: uma vez ao abrir; depois o tempo real atualiza.
+    (async () => {
       // Carrega status real de entrega e visualização das mensagens recentes
       try {
         const { data: recentMsgs } = await supabase
@@ -14236,33 +14413,7 @@ export const MessagesModule = ({ currentCompany, user, preselectedLeadId }: { cu
         console.warn('Erro ao carregar status de entrega de crm_messages:', errStatus);
       }
 
-      if (pendingWhatsAppShare) {
-        const target = fetchedLeads.find(l => l.id === pendingWhatsAppShare.leadId);
-        if (target) {
-          const clientName = (target.contactName || target.fullName || target.whatsappName || target.phone || 'Cliente').trim();
-          setSelectedChat({ ...target, name: clientName });
-          setChatInitialDraft(pendingWhatsAppShare.prefillMessage);
-          setPendingWhatsAppShare(null);
-          return;
-        }
-      }
-
-      // Pré-seleciona lead se vindo do popup de mensagens
-      if (preselectedLeadId) {
-        const target = fetchedLeads.find(l => l.id === preselectedLeadId);
-        if (target) {
-          const clientName = (target.contactName || target.fullName || target.whatsappName || target.phone || 'Cliente').trim();
-          setSelectedChat({ ...target, name: clientName });
-          return;
-        }
-      }
-      // Não abre nenhuma conversa automaticamente ao entrar na aba -- só mostra a lista.
-      // A conversa só abre quando o usuário clica numa mensagem específica.
-      // (a criacao automatica de conversas de exemplo foi removida — a lista fica vazia
-      // de verdade ate a integracao real do WhatsApp comecar a trazer conversas)
-    };
-    loadLeads();
-    const channel = supabase.channel('messages-leads').on('postgres_changes', { event: '*', schema: 'public', table: 'leads', filter: `company_id=eq.rafa-arts` }, loadLeads).subscribe();
+    })();
     const msgStatusChannel = supabase
       .channel('messages-leads-msg-status')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'crm_messages', filter: 'company_id=eq.rafa-arts' }, (payload: any) => {
@@ -14284,7 +14435,6 @@ export const MessagesModule = ({ currentCompany, user, preselectedLeadId }: { cu
       .subscribe();
 
     return () => {
-      supabase.removeChannel(channel);
       supabase.removeChannel(msgStatusChannel);
     };
   }, [currentCompany]);
@@ -14318,8 +14468,12 @@ export const MessagesModule = ({ currentCompany, user, preselectedLeadId }: { cu
     let ativo = true;
     const carregar = () => carregarInfoGrupos(user).then(info => { if (ativo && info) setInfoGrupos(info); }).catch(() => {});
     carregar();
-    const timer = setInterval(carregar, 60000);
-    return () => { ativo = false; clearInterval(timer); };
+    // Tempo real (grupos e acessos) em vez de consultar a cada 60 s.
+    const canal = supabase.channel('conversas-grupos')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'whatsapp_groups', filter: 'company_id=eq.rafa-arts' }, carregar)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'user_whatsapp_groups' }, carregar)
+      .subscribe();
+    return () => { ativo = false; supabase.removeChannel(canal); };
   }, [user?.id, user?.isAdmin]);
   const conversaVisivel = (l: Lead): boolean => {
     const d = digitosDoGrupo(l.phone);
@@ -14488,7 +14642,7 @@ export const MessagesModule = ({ currentCompany, user, preselectedLeadId }: { cu
             </div>
           )}
 
-          {filteredLeads.map(l => {
+          {filteredLeads.slice(0, limiteConversas).map(l => {
             const timeStr = formatListTime(leadLastMessageDate(l));
             const isSelected = selectedChat?.id === l.id;
 
@@ -14628,6 +14782,15 @@ export const MessagesModule = ({ currentCompany, user, preselectedLeadId }: { cu
               </div>
             );
           })}
+          {filteredLeads.length > limiteConversas && (
+            <button
+              type="button"
+              onClick={() => setLimiteConversas(n => n + 50)}
+              className="mx-3 my-2 py-2 rounded-xl border border-white/10 bg-white/[0.04] hover:bg-white/[0.08] text-[10px] font-black uppercase tracking-wider text-white/60 hover:text-white transition-colors"
+            >
+              Carregar mais ({filteredLeads.length - limiteConversas})
+            </button>
+          )}
         </div>
       </GlassCard>
       

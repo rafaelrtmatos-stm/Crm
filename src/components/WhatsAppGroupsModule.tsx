@@ -56,14 +56,10 @@ export const WhatsAppGroupsModule = () => {
     const channel = supabase
       .channel('whatsapp-groups-admin')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'whatsapp_groups' }, carregarTudo)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'user_whatsapp_groups' }, carregarTudo)
       .subscribe();
-    // Fallback por polling: whatsapp_groups só emite evento em tempo real depois de
-    // rodar supabase/fix_realtime_whatsapp_groups.sql no projeto Supabase (a tabela
-    // não fazia parte da publication supabase_realtime). Enquanto isso, ou se o
-    // realtime cair, esse polling garante que um grupo novo chegando pelo webhook
-    // apareça aqui sem precisar recarregar a página manualmente.
-    const pollId = setInterval(carregarTudo, 15000);
-    return () => { supabase.removeChannel(channel); clearInterval(pollId); };
+    // Sem consulta a cada 15 s: o tempo real de whatsapp_groups ja avisa (e o botao "Atualizar" continua).
+    return () => { supabase.removeChannel(channel); };
   }, []);
 
   // Botão "Atualizar" manual — mesma ideia do botão da MessagesSidebarPopup.tsx:

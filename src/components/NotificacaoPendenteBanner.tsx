@@ -279,8 +279,17 @@ export const usuarioPodeVerMensagens = (user?: AppUser | null): boolean =>
  * uuid de `usuarios`). As duas escolhas sao feitas na tela Grupos do WhatsApp. Em caso de erro devolve
  * vazio (esconde, nunca vaza).
  */
+// Guarda por 60 s: cada mensagem de grupo que chega consultava isto de novo (milhares de consultas por dia).
+let cachePermitidos: { chave: string; em: number; set: Set<string> } | null = null;
 export const carregarGruposPermitidos = async (userId?: string | null, isAdmin = false): Promise<Set<string>> => {
   if (!userId) return new Set();
+  const chave = `${userId}|${isAdmin ? 1 : 0}`;
+  if (cachePermitidos && cachePermitidos.chave === chave && Date.now() - cachePermitidos.em < 60 * 1000) return cachePermitidos.set;
+  const set = await carregarGruposPermitidosDoBanco(userId, isAdmin);
+  cachePermitidos = { chave, em: Date.now(), set };
+  return set;
+};
+const carregarGruposPermitidosDoBanco = async (userId: string, isAdmin: boolean): Promise<Set<string>> => {
   try {
     if (isAdmin) {
       const { data, error } = await supabase.from('whatsapp_groups').select('id').eq('company_id', 'rafa-arts').eq('visivel', true).eq('admin_ve', true);
@@ -417,7 +426,8 @@ export function useNotificacoesPendentes(user?: AppUser | null) {
       .channel('notificacoes-pendentes-globais')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'crm_notifications', filter: 'company_id=eq.rafa-arts' }, recarregarSemAtropelar)
       .subscribe((status: string) => { if (status === 'SUBSCRIBED') recarregarSemAtropelar(); });
-    const timer = setInterval(recarregarSemAtropelar, 60000);
+    // Rede de seguranca (o tempo real ja avisa na hora): confere a cada 5 min.
+    const timer = setInterval(recarregarSemAtropelar, 5 * 60 * 1000);
     // Aba/celular em segundo plano: o navegador segura timers e pausa a conexao em tempo real, entao os avisos
     // "chegavam atrasados". Ao voltar pra tela (ou a internet voltar), le na hora.
     const aoVoltar = () => { if (document.visibilityState === 'visible') recarregarSemAtropelar(); };

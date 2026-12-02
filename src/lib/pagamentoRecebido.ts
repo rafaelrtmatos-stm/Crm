@@ -230,7 +230,8 @@ export function usePagamentosRecebidos(
       })
       // Conexao caiu e voltou: recupera por releitura o que foi visualizado/recebido enquanto estava fora.
       .subscribe((status: string) => { if (status === 'SUBSCRIBED') void recarregar(); });
-    const timer = setInterval(() => { void recarregar(); }, 60000);
+    // Rede de seguranca (o tempo real ja avisa na hora): confere a cada 5 min.
+    const timer = setInterval(() => { void recarregar(); }, 5 * 60 * 1000);
     const aoVoltar = () => { if (document.visibilityState === 'visible') void recarregar(); };
     document.addEventListener('visibilitychange', aoVoltar);
     window.addEventListener('online', aoVoltar);
