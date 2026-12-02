@@ -10174,16 +10174,18 @@ export const ChatPanel = ({
                   </div>
 
                   {/* Modal de Agendamento de Mensagem */}
-                  {isScheduleModalOpen && (
-                    <div className="fixed inset-0 z-[350] flex items-center justify-center p-4 bg-black/80 backdrop-blur-xs animate-in fade-in">
-                      <div className="w-full max-w-sm bg-slate-900 border border-purple-500/30 rounded-2xl p-5 shadow-2xl space-y-4">
+                  {/* Vai por portal pro <body>: dentro do chat (que tem animação/transform) o "fixed" ficava preso
+                      na área da conversa e, no celular, o botão de confirmar sumia atrás da caixa de texto/teclado. */}
+                  {isScheduleModalOpen && createPortal(
+                    <div className="tela-visivel z-[350] flex items-center justify-center area-segura-modal bg-black/80 backdrop-blur-xs animate-in fade-in" onClick={() => setIsScheduleModalOpen(false)}>
+                      <div className="w-full max-w-sm max-h-full overflow-y-auto bg-slate-900 border border-purple-500/30 rounded-2xl p-4 sm:p-5 shadow-2xl space-y-4" onClick={(e) => e.stopPropagation()}>
                         <div className="flex items-center justify-between border-b border-white/10 pb-3">
                           <div className="flex items-center gap-2 text-purple-300 font-black text-xs uppercase tracking-wider">
                             <CalendarClock size={16} />
                             <span>Agendar Envio de Mensagem</span>
                           </div>
-                          <button onClick={() => setIsScheduleModalOpen(false)} className="text-white/40 hover:text-white cursor-pointer">
-                            <X size={16} />
+                          <button type="button" onClick={() => setIsScheduleModalOpen(false)} className="w-9 h-9 -mr-1 rounded-xl flex items-center justify-center text-white/50 hover:text-white hover:bg-white/10 cursor-pointer" aria-label="Fechar">
+                            <X size={18} />
                           </button>
                         </div>
 
@@ -10198,7 +10200,7 @@ export const ChatPanel = ({
                               type="date"
                               value={scheduleDate}
                               onChange={(e) => setScheduleDate(e.target.value)}
-                              className="w-full h-9 bg-slate-950 border border-white/15 rounded-xl px-2 text-xs text-white outline-none focus:border-purple-500"
+                              className="w-full h-11 sm:h-9 bg-slate-950 border border-white/15 rounded-xl px-2 text-xs text-white outline-none focus:border-purple-500"
                             />
                           </div>
                           <div>
@@ -10207,16 +10209,16 @@ export const ChatPanel = ({
                               type="time"
                               value={scheduleTime}
                               onChange={(e) => setScheduleTime(e.target.value)}
-                              className="w-full h-9 bg-slate-950 border border-white/15 rounded-xl px-2 text-xs text-white outline-none focus:border-purple-500"
+                              className="w-full h-11 sm:h-9 bg-slate-950 border border-white/15 rounded-xl px-2 text-xs text-white outline-none focus:border-purple-500"
                             />
                           </div>
                         </div>
 
-                        <div className="flex items-center justify-end gap-2 pt-2 border-t border-white/10">
+                        <div className="grid grid-cols-[1fr_2fr] sm:flex sm:items-center sm:justify-end gap-2 pt-3 border-t border-white/10">
                           <button
                             type="button"
                             onClick={() => setIsScheduleModalOpen(false)}
-                            className="px-3 py-1.5 text-xs text-white/50 hover:text-white cursor-pointer"
+                            className="min-h-11 sm:min-h-0 px-3 py-1.5 rounded-xl bg-white/5 sm:bg-transparent text-xs font-bold text-white/60 hover:text-white cursor-pointer"
                           >
                             Cancelar
                           </button>
@@ -10224,13 +10226,14 @@ export const ChatPanel = ({
                             type="button"
                             disabled={isSavingSchedule}
                             onClick={handleScheduleMessage}
-                            className="px-4 py-1.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-black text-xs uppercase tracking-wider shadow-md transition-all active:scale-95 cursor-pointer disabled:opacity-50"
+                            className="min-h-11 sm:min-h-0 px-4 py-1.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-black text-xs uppercase tracking-wider shadow-md transition-all active:scale-95 cursor-pointer disabled:opacity-50"
                           >
                             {isSavingSchedule ? 'Agendando...' : 'Confirmar Agendamento'}
                           </button>
                         </div>
                       </div>
-                    </div>
+                    </div>,
+                    document.body
                   )}
                 </div>
                 </>)}
