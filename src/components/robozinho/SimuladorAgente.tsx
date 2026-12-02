@@ -15,7 +15,7 @@ type Msg = {
   id: string;
   de: 'cliente' | 'ia';
   texto: string;
-  info?: { encaminharHumano?: boolean; dadosCliente?: Record<string, any>; agendamento?: any; linkPagamento?: boolean; modelo?: string | null };
+  info?: { encaminharHumano?: boolean; dadosCliente?: Record<string, any>; agendamento?: any; linkPagamento?: boolean; modelo?: string | null; referencias?: { texto: string; data?: string }[] };
   exemploId?: string;   // exemplo salvo a partir desta resposta
   editada?: boolean;
 };
@@ -166,6 +166,12 @@ export const SimuladorAgente = ({ userId, userName }: { userId?: string; userNam
                 {m.info?.linkPagamento && <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-200 border border-sky-500/30">Mandaria link de pagamento</span>}
                 {m.info?.agendamento && <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-violet-500/15 text-violet-200 border border-violet-500/30">Agendaria: {m.info.agendamento.tipo || ''} {m.info.agendamento.inicio || ''}</span>}
                 {m.info?.dadosCliente && Object.keys(m.info.dadosCliente).length > 0 && <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-white/5 text-white/60 border border-white/10" title={JSON.stringify(m.info.dadosCliente)}>Anotou dados do cliente</span>}
+                {m.info?.referencias && m.info.referencias.length > 0 && (
+                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-primary-500/10 text-primary-200 border border-primary-500/30 cursor-help"
+                    title={m.info.referencias.map(r => `${r.data ? r.data + ': ' : ''}${r.texto}`).join('\n\n')}>
+                    Consultou {m.info.referencias.length} resposta{m.info.referencias.length > 1 ? 's' : ''} recente{m.info.referencias.length > 1 ? 's' : ''} da loja
+                  </span>
+                )}
                 {m.editada && <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-200 border border-emerald-500/30">Corrigida{m.exemploId ? ' · salva como exemplo' : ''}</span>}
                 {editando !== m.id && (
                   <>

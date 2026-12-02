@@ -16,6 +16,7 @@ import { SUPABASE_URL, COMPANY_ID, supabaseHeaders, EVOLUTION_API_URL, EVOLUTION
 import { carregarConfigRobozinho, carregarConhecimentoExtra, montarBlocoConhecimento } from './conhecimento.js';
 import { gerarTextoGroq } from './groq-chat.js';
 import { historicoCompras } from './historico-compras.js';
+import { buscarReferencias, montarBlocoReferencias } from './referencias.js';
 
 const FUSO = 'America/Belem'; // mesmo horário de Santarém (UTC-3, sem horário de verão)
 const ESPERA_AGRUPAR_MS = Number(process.env.AGENTE_ESPERA_MS ?? 8000); // cliente costuma mandar várias mensagens seguidas: responde uma vez só
@@ -41,7 +42,7 @@ export function lerAgente(qr) {
   const s = qr?.agente || {};
   const ra = s.respostaAutomatica || {};
   return {
-    instrucoes: { usarEmojis: true, compartilharPrecos: true, acompanhamento23h: false, ...(s.instrucoes || {}) },
+    instrucoes: { usarEmojis: true, compartilharPrecos: true, acompanhamento23h: false, consultarRespostasRecentes: true, ...(s.instrucoes || {}) },
     acoes: {
       pedirInformacoes: { ativo: false, quando: '', campos: [], ...(s.acoes?.pedirInformacoes || {}) },
       agendamentos: { ativo: false, tipos: [], ...(s.acoes?.agendamentos || {}) },
@@ -203,6 +204,15 @@ async function ehContato(phone) {
 }
 
 // ---------- IA ----------
+// Textos do cliente para achar o assunto: a mensagem nova primeiro, depois as anteriores dele (mais novas antes).
+function textosDoCliente(mensagem, conversa) {
+  const anteriores = String(conversa || '').split('\n').filter((l) => l.startsWith('Cliente: ')).map((l) => l.slice(9)).reverse().slice(0, 3);
+  return [mensagem, ...anteriores];
+}
+async function referenciasRecentes(agente, mensagem, conversa, phone) {
+  if (agente.instrucoes.consultarRespostasRecentes === false) return '';
+  return montarBlocoReferencias(await buscarReferencias(textosDoCliente(mensagem, conversa), phone).catch(() => []));
+}
 async function historico(phone) {
   const linhas = await rest(`crm_messages?company_id=eq.${COMPANY_ID}&phone=eq.${encodeURIComponent(phone)}&select=direction,text&order=created_at.desc&limit=12`).catch(() => null);
   return (linhas || []).reverse().filter((m) => m.text)
@@ -220,7 +230,7 @@ async function linkPagamentoAberto(phone) {
   return linhas?.[0]?.token ? `${URL_PUBLICA}/pagar/${linhas[0].token}` : null;
 }
 
-function montarPrompt({ agente, qr, extra, conversa, mensagem, nome, produtos, dadosCliente, compras, horario, aberto }) {
+function montarPrompt({ agente, qr, extra, conversa, mensagem, nome, produtos, dadosCliente, compras, horario, aberto, referencias = '' }) {
   const abertoAgora = typeof aberto === 'boolean' ? aberto : (horario ? estaAberto(horario, new Date()) : true);
   const { acoes } = agente;
   const blocos = (Array.isArray(qr.memory_blocks) ? qr.memory_blocks : []).slice(0, 20).map((b) => `- [${b.title}]: ${b.content}`).join('\n');
@@ -262,7 +272,7 @@ ${compras || '(nenhuma compra encontrada)'}
 
 🔧 O QUE VOCÊ PODE FAZER:
 ${capacidades.join('\n')}
-
+${referencias ? `\n${referencias}\n` : ''}
 CONVERSA ATÉ AGORA:
 ${conversa || '(primeira mensagem)'}
 
@@ -329,9 +339,10 @@ export async function responderComoAgente({ phone, text, msg, senderName }) {
       produtosTexto(agente.acoes.pedidosEstoque.ativo),
       historicoCompras(phone),
     ]);
+    const referencias = await referenciasRecentes(agente, text, conversa, phone);
     let saida = null;
     const resultado = await gerarTextoGroq({
-      prompt: montarPrompt({ agente, qr, extra, conversa, mensagem: text, nome: senderName, produtos, dadosCliente: estado?.campos?.dadosCliente, compras, horario: ra.horario }),
+      prompt: montarPrompt({ agente, qr, extra, conversa, mensagem: text, nome: senderName, produtos, dadosCliente: estado?.campos?.dadosCliente, compras, horario: ra.horario, referencias }),
       temperature: 0.4, maxTokens: 600, json: true, timeoutMs: 15000, tag: 'agente',
       validar: (t) => { try { saida = JSON.parse(t.replace(/```json|```/gi, '').trim()); return typeof saida === 'object' && saida !== null; } catch { return false; } },
     });
@@ -426,9 +437,11 @@ export async function simularAgente({ conversa = [], mensagem, nome = '', fechad
   const [extra, produtos] = await Promise.all([carregarConhecimentoExtra(), produtosTexto(agente.acoes.pedidosEstoque.ativo)]);
   const historicoTexto = (Array.isArray(conversa) ? conversa : []).slice(-12).filter((m) => m?.texto)
     .map((m) => `${m.de === 'cliente' ? 'Cliente' : 'Rafa Arts'}: ${String(m.texto).slice(0, 600)}`).join('\n');
+  const refs = agente.instrucoes.consultarRespostasRecentes === false ? [] : await buscarReferencias(textosDoCliente(String(mensagem || ''), historicoTexto), '').catch(() => []);
+  const referencias = montarBlocoReferencias(refs);
   let saida = null;
   const resultado = await gerarTextoGroq({
-    prompt: montarPrompt({ agente, qr, extra, conversa: historicoTexto, mensagem: String(mensagem || '').slice(0, 1500), nome, produtos, dadosCliente: {}, compras: '', horario: agente.respostaAutomatica.horario, aberto: fechado ? false : undefined }),
+    prompt: montarPrompt({ agente, qr, extra, conversa: historicoTexto, mensagem: String(mensagem || '').slice(0, 1500), nome, produtos, dadosCliente: {}, compras: '', horario: agente.respostaAutomatica.horario, aberto: fechado ? false : undefined, referencias }),
     temperature: 0.4, maxTokens: 600, json: true, timeoutMs: 20000, tag: 'agente-simulador',
     validar: (t) => { try { saida = JSON.parse(t.replace(/```json|```/gi, '').trim()); return typeof saida === 'object' && saida !== null; } catch { return false; } },
   });
@@ -440,5 +453,7 @@ export async function simularAgente({ conversa = [], mensagem, nome = '', fechad
     agendamento: saida.agendamento && typeof saida.agendamento === 'object' ? saida.agendamento : null,
     linkPagamento: !!saida.enviar_link_pagamento,
     modelo: resultado?.modelo || null,
+    // O que a IA consultou das outras conversas (mostrado no teste para você conferir).
+    referencias: refs,
   };
 }
