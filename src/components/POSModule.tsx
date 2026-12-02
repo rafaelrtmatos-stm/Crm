@@ -929,6 +929,7 @@ export const POSModule = ({ currentCompany, addPendingOrder }: POSModuleProps) =
         cliente_id: selectedCustomer?.id || null,
         customer_name: selectedCustomer?.name || 'Cliente de Balcão',
         customer_phone: selectedCustomer?.phone || null,
+        seller_name: user?.name || null,
         items: cart,
         total: total,
         discount_value: saleDiscountValue || 0,
@@ -1021,6 +1022,7 @@ export const POSModule = ({ currentCompany, addPendingOrder }: POSModuleProps) =
         scheduledFor: scheduledFor ? new Date(scheduledFor).toISOString() : undefined,
         observacoes: orderObservacoes || undefined,
         createdAt: dataNotaIso,
+        sellerName: user?.name || undefined,
       };
 
       // Sem internet (ou a gravacao falhou por REDE): a venda nao pode ser barrada nem perdida. Vai para

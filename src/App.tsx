@@ -2470,7 +2470,8 @@ export default function App() {
 
         let adminData: AppUser = {
           id: 'admin-rafael',
-          name: remoteAdminData?.name || cachedAdmin?.name || 'Rafael Matos (ADM)',
+          // Nome editado neste aparelho vale primeiro (o Firebase às vezes não recebe a tempo); o setDoc abaixo leva ele pro Firebase.
+          name: cachedAdmin?.name || remoteAdminData?.name || 'Rafael Matos (ADM)',
           email: 'rafaelrtmatos@gmail.com',
           password: trimmedPassword,
           role: 'admin',

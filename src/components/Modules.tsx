@@ -1,4 +1,5 @@
 import { ModoConversaSelector } from './robozinho/ModoConversaSelector';
+import { VisualizadorArquivo } from './VisualizadorArquivo';
 import { useIaAtendendo, CampoIaAtendendo } from './robozinho/IaAtendendo';
 import { lerConversaFechada, fecharConversa } from '../lib/conversa';
 import { RegrasEtapaModal } from './funil/RegrasEtapaModal';
@@ -1171,6 +1172,7 @@ const mapVendaRow = (row: any): SaleOrder => ({
   etapaServico: row.etapa_servico || row.etapaServico || undefined,
   statusHistory: Array.isArray(row.status_history) ? row.status_history : (Array.isArray(row.statusHistory) ? row.statusHistory : []),
   responsavel: row.responsavel || undefined,
+  sellerName: row.seller_name || row.sellerName || undefined,
   orcamentoId: row.orcamento_id || row.orcamentoId || undefined,
   contratoId: row.contrato_id || row.contratoId || undefined,
   extraCosts: deduplicateExtraCosts(row.custos_extras || row.extraCosts),
@@ -4896,6 +4898,8 @@ export const ChatPanel = ({
   };
   const cancelarGravacao = () => { gravador.parar(true); };
   const [audiosComErro, setAudiosComErro] = useState<Record<string, boolean>>({});
+  // Arquivo (PDF etc.) aberto no visualizador do app -- só no celular/tablet
+  const [arquivoAberto, setArquivoAberto] = useState<{ url: string; nome?: string } | null>(null);
   const isUserAdmin = Boolean(user?.isAdmin || (user?.role as any) === 'admin' || (user?.role as any) === 'master');
   const [showQuickReplies, setShowQuickReplies] = useState(false);
   const [isQuickRepliesModalOpen, setIsQuickRepliesModalOpen] = useState(false);
@@ -7336,7 +7340,9 @@ export const ChatPanel = ({
   // desse chat na Evolution API toda vez que a conversa abre (sem isso a Evolution/
   // Baileys nem manda o evento PRESENCE_UPDATE pra esse numero), depois escuta a
   // tabela whatsapp_presence em tempo real.
-  const [presence, setPresence] = useState<{ status: string; lastSeenAt?: string } | null>(null);
+  const [presence, setPresence] = useState<{ status: string; lastSeenAt?: string; updatedAt?: string } | null>(null);
+  // Relógio para o "digitando..." expirar sozinho (ver presenceLabel)
+  const [agoraPresenca, setAgoraPresenca] = useState(() => Date.now());
   useEffect(() => {
     if (!conversation?.phone || conversation?.channel !== 'WhatsApp' && conversation?.sourceType !== 'WhatsApp') {
       setPresence(null);
@@ -7352,9 +7358,10 @@ export const ChatPanel = ({
     }).catch((err) => console.warn('Falha ao assinar presença (não impede o resto):', err));
 
     const loadPresence = async () => {
-      const { data } = await supabase.from('whatsapp_presence').select('status,last_seen_at')
+      const { data } = await supabase.from('whatsapp_presence').select('status,last_seen_at,updated_at')
         .eq('company_id', 'rafa-arts').eq('phone', phoneDigits).maybeSingle();
-      setPresence(data ? { status: data.status, lastSeenAt: data.last_seen_at || undefined } : null);
+      setPresence(data ? { status: data.status, lastSeenAt: data.last_seen_at || undefined, updatedAt: data.updated_at || undefined } : null);
+      setAgoraPresenca(Date.now());
     };
     loadPresence();
     const presenceChannel = supabase.channel(`chat-presence-${phoneDigits}`).on(
@@ -7365,11 +7372,22 @@ export const ChatPanel = ({
     return () => { supabase.removeChannel(presenceChannel); };
   }, [conversation?.phone, conversation?.channel, conversation?.sourceType]);
 
+  // "digitando..."/"gravando..." sem novo aviso em 25 s já acabou (o WhatsApp às vezes não manda o "parou").
+  const PRESENCA_ATIVA_MS = 25000;
+  const presencaDigitando = presence?.status === 'composing' || presence?.status === 'recording';
+  useEffect(() => {
+    if (!presencaDigitando) return;
+    const t = setInterval(() => setAgoraPresenca(Date.now()), 5000);
+    return () => clearInterval(t);
+  }, [presencaDigitando]);
   const presenceLabel = (() => {
     if (!presence) return null;
-    if (presence.status === 'composing') return 'digitando...';
-    if (presence.status === 'recording') return 'gravando áudio...';
-    if (presence.status === 'available') return 'online';
+    const atualizadoMs = presence.updatedAt ? new Date(presence.updatedAt).getTime() : 0;
+    const expirou = !atualizadoMs || agoraPresenca - atualizadoMs > PRESENCA_ATIVA_MS;
+    if (presence.status === 'composing' && !expirou) return 'digitando...';
+    if (presence.status === 'recording' && !expirou) return 'gravando áudio...';
+    // "online" também vence: sem aviso há mais de 5 min, não mostra nada (pode ter saído sem avisar)
+    if ((presence.status === 'available' || presencaDigitando) && agoraPresenca - atualizadoMs < 5 * 60000) return 'online';
     if (presence.lastSeenAt) {
       const d = new Date(presence.lastSeenAt);
       const hoje = d.toDateString() === new Date().toDateString();
@@ -8505,7 +8523,7 @@ export const ChatPanel = ({
                     {presenceLabel ? (
                       <span className={cn(
                         "font-semibold uppercase tracking-wider shrink-0",
-                        (presence?.status === 'composing' || presence?.status === 'recording') ? "text-primary-400 animate-pulse"
+                        (presenceLabel === 'digitando...' || presenceLabel === 'gravando áudio...') ? "text-primary-400 animate-pulse"
                           : presence?.status === 'available' ? "text-emerald-400"
                           : "text-white/40"
                       )}>
@@ -9341,6 +9359,14 @@ export const ChatPanel = ({
                                   target="_blank"
                                   rel="noopener noreferrer"
                                   download={m.fileName || undefined}
+                                  onClick={(e) => {
+                                    // Celular/tablet: abre no visualizador do app (com Fechar). No iPhone com o app na tela
+                                    // inicial, a "nova aba" ficava presa sem botão de voltar.
+                                    if (window.matchMedia?.('(pointer: coarse)').matches) {
+                                      e.preventDefault();
+                                      setArquivoAberto({ url: m.mediaUrl!, nome: m.fileName || undefined });
+                                    }
+                                  }}
                                   className="flex items-center gap-2.5 min-w-[200px] max-w-[260px] group/doc"
                                 >
                                    <div className="w-9 h-9 rounded-lg bg-primary-50 border border-primary-100 flex items-center justify-center text-primary-600 shrink-0">
@@ -11049,6 +11075,7 @@ export const ChatPanel = ({
           }}
         />
       )}
+      {arquivoAberto && <VisualizadorArquivo url={arquivoAberto.url} nome={arquivoAberto.nome} onFechar={() => setArquivoAberto(null)} />}
     </div>
   );
 };
@@ -21283,7 +21310,8 @@ export const POSModule = ({ currentCompany, addPendingOrder }: { currentCompany:
         status: isPartialSale ? 'pending' : 'completed',
         createdAt: new Date().toISOString(),
         scheduledFor: deliveryDate || undefined,
-        observacoes: orderObservacoes || undefined
+        observacoes: orderObservacoes || undefined,
+        sellerName: user?.name || undefined,
       };
 
       // Gravação principal da venda no Supabase
@@ -21307,6 +21335,7 @@ export const POSModule = ({ currentCompany, addPendingOrder }: { currentCompany:
           discount_value: saleDiscountValue || null,
           service_status: null,
           etapa_servico: 'pedido_recebido',
+          seller_name: user?.name || null,
           servico_etiqueta: (saleUsarEtiqueta && saleServicoEtiqueta.trim()) ? saleServicoEtiqueta.trim() : null,
         };
         let { data: insertedVendaResult, error } = await supabase.from('vendas').insert(vendaPayloadNova).select().single();
@@ -22800,6 +22829,9 @@ export const POSModule = ({ currentCompany, addPendingOrder }: { currentCompany:
                                 </button>
                                 <span className="text-white/20 shrink-0">•</span>
                                 <span className="text-white/40 shrink-0 font-medium whitespace-nowrap">{safeFormat(sale.createdAt, 'dd/MM HH:mm')}</span>
+                                {sale.sellerName && (
+                                  <span className="shrink-0 inline-flex items-center gap-0.5 text-sky-300/70 font-bold whitespace-nowrap" title="Quem lançou a venda"><User size={10} /> {sale.sellerName.split(' ')[0]}</span>
+                                )}
                                 {sale.items && sale.items.length > 0 && (() => {
                                   const summary = summarizeSaleItems(sale.items);
                                   return (
@@ -22929,6 +22961,9 @@ export const POSModule = ({ currentCompany, addPendingOrder }: { currentCompany:
                             {/* Data */}
                             <div className="min-w-0 overflow-hidden hidden sm:block" style={colFlex('data')}>
                               <span className="text-[9px] text-white/30 truncate block">{safeFormat(sale.createdAt, 'dd/MM HH:mm')}</span>
+                              {sale.sellerName && (
+                                <span className="text-[9px] text-sky-300/70 font-bold truncate flex items-center gap-0.5" title="Quem lançou a venda"><User size={9} /> {sale.sellerName.split(' ')[0]}</span>
+                              )}
                             </div>
 
                             {/* Etapa / Produção */}
@@ -23138,6 +23173,9 @@ export const POSModule = ({ currentCompany, addPendingOrder }: { currentCompany:
                                 >
                                   #{sale.id.slice(-8).toUpperCase()}
                                 </button>
+                                {sale.sellerName && (
+                                  <span className="text-[9px] text-sky-300/70 font-bold inline-flex items-center gap-0.5 whitespace-nowrap" title="Quem lançou a venda"><User size={9} /> {sale.sellerName.split(' ')[0]}</span>
+                                )}
                                 {sale.contratoId && (
                                   <button
                                     onClick={() => { setActiveTab('contratos'); setHighlightContratoId(sale.contratoId!); setTimeout(() => setHighlightContratoId(null), 4000); }}
@@ -23400,6 +23438,9 @@ export const POSModule = ({ currentCompany, addPendingOrder }: { currentCompany:
                             </button>
                             <span>•</span>
                             <span className="font-mono whitespace-nowrap">Criada {safeFormat(sale.createdAt, 'dd/MM/yyyy HH:mm')}</span>
+                            {sale.sellerName && (
+                              <span className="inline-flex items-center gap-1 text-sky-300/80 font-bold whitespace-nowrap" title="Quem lançou a venda">• <User size={10} /> {sale.sellerName}</span>
+                            )}
                             {sale.updatedAt && Math.abs(new Date(sale.updatedAt).getTime() - new Date(sale.createdAt).getTime()) > 60000 && (
                               <span className="font-mono text-primary-400 whitespace-nowrap">• Ajustada {safeFormat(sale.updatedAt, 'dd/MM/yyyy HH:mm')}</span>
                             )}
@@ -32742,7 +32783,7 @@ export const SettingsModule = ({ currentCompany, user }: { currentCompany: Compa
 
       if (editingUser.id === 'admin-rafael') {
         // Admin master continua no Firebase
-        await comLimite(updateDoc(doc(db, 'users', editingUser.id), {
+        const dadosAdmin = {
           name: editedName,
           email: editedEmail,
           ...(editedPassword ? { password: editedPassword } : {}),
@@ -32752,8 +32793,24 @@ export const SettingsModule = ({ currentCompany, user }: { currentCompany: Compa
           allowedFinanceiroTabs: editedFinanceiroTabs,
           allowedActions: syncedActions,
           modulePermissions: syncedModulePermissions,
-          updatedAt: Timestamp.now()
-        }));
+        };
+        // Admin master: o app entra pela cópia salva no aparelho (rpro_cached_user), então grava ali na hora.
+        // O Firebase recebe em segundo plano (o SDK guarda e envia quando conectar) -- não trava o botão.
+        try {
+          const raw = localStorage.getItem('rpro_cached_user');
+          const atual = raw ? JSON.parse(raw) : null;
+          if (atual?.id === editingUser.id) {
+            localStorage.setItem('rpro_cached_user', JSON.stringify({ ...atual, ...dadosAdmin, updatedAt: new Date().toISOString() }));
+          }
+        } catch { /* localStorage bloqueado: segue só com o Firebase */ }
+        updateDoc(doc(db, 'users', editingUser.id), { ...dadosAdmin, updatedAt: Timestamp.now() })
+          .catch(err => console.warn('Firebase admin (vai sincronizar depois):', err));
+        if (editingUser.id === user?.id) {
+          showAlert('Seus dados foram salvos! O app vai recarregar para mostrar o nome novo.');
+          setEditingUser(null);
+          setTimeout(() => window.location.reload(), 1500);
+          return;
+        }
       } else {
         const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(editingUser.id);
 

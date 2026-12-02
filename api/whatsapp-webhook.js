@@ -716,6 +716,9 @@ export default async function handler(req, res) {
         const text = extrairTextoMensagem(msg?.message) || avisoMensagemNaoSuportada(msg) || '';
         const whatsappMessageId = msg?.key?.id || null;
         const createdAt = timestampParaIso(msg?.messageTimestamp);
+        // Cliente mandou a mensagem = parou de digitar. O WhatsApp nem sempre avisa o "parou" (paused),
+        // e o "digitando..." ficava preso no CRM. Volta pra "online" sem esperar outro aviso de presença.
+        if (!ehMinhaMensagem && !ehGrupoMsg && phone) waitUntil(atualizarPresenca(phone, 'available'));
 
         // Nome real do contato e OBRIGATORIO pra mensagem RECEBIDA: pushName do proprio
         // evento primeiro (mais rapido e cobre 99% dos casos); se vier vazio, busca na

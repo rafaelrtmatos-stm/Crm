@@ -115,6 +115,8 @@ export interface SaleOrder {
   etapaServico?: 'pedido_recebido' | 'aguardando_arte' | 'arte_em_desenvolvimento' | 'aguardando_aprovacao' | 'producao' | 'acabamento' | 'aguardando_retirada' | 'produto_entregue';
   statusHistory?: { status: string; changedAt: string }[];
   responsavel?: string;
+  /** Nome de quem lançou a venda (usuário logado no PDV). Sai no canto inferior esquerdo da nota. */
+  sellerName?: string;
   orcamentoId?: string;
   contratoId?: string;
   createdAt: string;
