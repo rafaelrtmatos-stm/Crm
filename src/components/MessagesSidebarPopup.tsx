@@ -55,6 +55,8 @@ const getChannelStyle = (channel?: string) => CHANNEL_STYLE[channel || 'WhatsApp
 const mapearLeadDaLista = (r: any): Lead => ({
   id: r.id, companyId: r.company_id, fullName: r.full_name, contactName: r.contact_name, whatsappName: r.whatsapp_name,
   phone: r.phone, sourceType: r.source_type, lastMessageText: r.last_message_text, lastMessageDirection: r.last_message_direction,
+  // Tiques da lista (gatilho no banco: supabase/add_status_ultima_mensagem_leads.sql)
+  lastMessageDeliveryStatus: r.last_message_status || undefined, lastMessageBy: r.last_message_by || undefined,
   lastMessageAt: r.last_message_at || undefined,
   lastClientMessageText: r.last_client_message_text, lastClientMessageAt: r.last_client_message_at,
   waitingSince: r.waiting_since, funnelId: r.funnel_id, funnelStageId: r.funnel_stage_id, priority: r.priority,
@@ -1166,6 +1168,7 @@ export const MessagesSidebarPopup: React.FC<MessagesSidebarPopupProps> = ({
                             }
                             return <Check size={16} className="shrink-0 text-[#8696a0]" title="Enviada" />;
                           })()}
+                          {isOutgoing && (l as any).lastMessageBy === 'ia' && <Sparkles size={13} className="shrink-0 text-fuchsia-300" title="Respondida pelo Agente de IA" />}
                           {isAudio ? (
                             <>
                               <Mic size={15} className="shrink-0 text-[#53bdeb]" />

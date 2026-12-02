@@ -84,6 +84,17 @@ function iniciar() {
   void carregarTudo();
 }
 
+// Voltou para o app depois de mais de 1 min fora (no iPhone o tempo real para em segundo plano e pode
+// não avisar que caiu): recarrega a lista uma vez para não ficar com conversa velha.
+let saiuEm = 0;
+if (typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { saiuEm = Date.now(); return; }
+    if (canal && saiuEm && Date.now() - saiuEm > 60 * 1000) void carregarTudo();
+    saiuEm = 0;
+  });
+}
+
 function assinar(f: () => void) {
   ouvintes.add(f);
   iniciar();
