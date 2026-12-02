@@ -3,12 +3,12 @@
 // Fonte: robozinho_knowledge tipo 'ligacao' (gravadas por api/_lib/ligacao.js), últimos 30 dias —
 // inclui número oculto (agrupado pelo id escondido, "Ligação de contato desconhecido").
 import React, { useEffect, useRef, useState } from 'react';
-import { Phone, ChevronDown, MessageCircle, Loader2 } from 'lucide-react';
+import { Phone, PhoneMissed, PhoneIncoming, ChevronDown, MessageCircle, Loader2 } from 'lucide-react';
 import { supabase } from '../../supabase';
 import { cn } from '../SharedUI';
 import { fmtTel, fmtHora } from './LigacaoBanner';
 
-type Grupo = { chave: string; phone: string; nome: string; vezes: number[] }; // vezes = timestamps (mais recente primeiro)
+type Grupo = { chave: string; phone: string; nome: string; vezes: number[]; perdidas: number[] }; // vezes = timestamps (mais recente primeiro)
 const CHAVE_VISTO = 'rpro_ligacoes_vistas_em';
 
 const rotuloDia = (ms: number) => {
@@ -23,7 +23,8 @@ export const HistoricoLigacoes = ({ onAbrirConversa }: { onAbrirConversa: (phone
   const [grupos, setGrupos] = useState<Grupo[]>([]);
   const [carregando, setCarregando] = useState(false);
   const [expandido, setExpandido] = useState<string | null>(null);
-  const [novas, setNovas] = useState(0);
+  const [novas, setNovas] = useState(0);          // chamadas PERDIDAS desde a última vez que abriu
+  const [tocando, setTocando] = useState<string | null>(null); // id da ligação tocando agora
   const ref = useRef<HTMLDivElement>(null);
 
   const carregar = async () => {
@@ -40,8 +41,11 @@ export const HistoricoLigacoes = ({ onAbrirConversa }: { onAbrirConversa: (phone
         contadas.add(r.titulo);
         const phone = String(r.campos?.phone || '');
         const chave = phone || `lid:${r.campos?.lid || '?'}`;
-        const g = mapa.get(chave) || { chave, phone, nome: '', vezes: [] };
-        g.vezes.push(Date.parse(r.campos?.em || r.created_at));
+        const g = mapa.get(chave) || { chave, phone, nome: '', vezes: [], perdidas: [] };
+        const t = Date.parse(r.campos?.em || r.created_at);
+        g.vezes.push(t);
+        // Perdida = acabou sem ser atendida (o fim chega da Evolution; a que ainda toca não conta).
+        if (r.campos?.status === 'encerrada' && !r.campos?.atendida) g.perdidas.push(t);
         mapa.set(chave, g);
       }
       const phones = [...mapa.values()].map(g => g.phone).filter(Boolean);
@@ -56,7 +60,7 @@ export const HistoricoLigacoes = ({ onAbrirConversa }: { onAbrirConversa: (phone
       const lista = [...mapa.values()];
       setGrupos(lista);
       const visto = Number(localStorage.getItem(CHAVE_VISTO) || 0);
-      setNovas(lista.reduce((n, g) => n + g.vezes.filter(t => t > visto).length, 0));
+      setNovas(lista.reduce((n, g) => n + g.perdidas.filter(t => t > visto).length, 0));
     } finally { setCarregando(false); }
   };
 
@@ -65,10 +69,28 @@ export const HistoricoLigacoes = ({ onAbrirConversa }: { onAbrirConversa: (phone
     carregar();
     const canal = supabase.channel(`historico-ligacoes-${Math.random().toString(36).slice(2)}`)
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'robozinho_knowledge', filter: 'company_id=eq.rafa-arts' },
-        (p: any) => { if (p.new?.tipo === 'ligacao') carregar(); })
+        (p: any) => {
+          if (p.new?.tipo !== 'ligacao') return;
+          const c = p.new.campos || {};
+          if (c.status === 'tocando' && Date.now() - (Date.parse(c.em) || Date.now()) < 120000) setTocando(String(p.new.titulo));
+          carregar();
+        })
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'robozinho_knowledge', filter: 'company_id=eq.rafa-arts' },
+        (p: any) => {
+          if (p.new?.tipo !== 'ligacao' || p.new?.campos?.status !== 'encerrada') return;
+          setTocando(t => (t === String(p.new.titulo) ? null : t));
+          carregar();
+        })
       .subscribe();
     return () => { supabase.removeChannel(canal); };
   }, []);
+
+  // Para de "tocar" sozinho em 90 s se o fim da ligação nunca chegar.
+  useEffect(() => {
+    if (!tocando) return;
+    const t = setTimeout(() => setTocando(null), 90000);
+    return () => clearTimeout(t);
+  }, [tocando]);
 
   // Fecha ao clicar fora.
   useEffect(() => {
@@ -86,11 +108,19 @@ export const HistoricoLigacoes = ({ onAbrirConversa }: { onAbrirConversa: (phone
 
   return (
     <div className="relative" ref={ref}>
-      <button type="button" onClick={abrir} title="Ligações recebidas"
-        className="relative p-2 rounded-full bg-white/10 hover:bg-white/20 border border-white/10 text-white active:scale-95 flex items-center justify-center">
-        <Phone size={15} />
-        {novas > 0 && <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-emerald-500 text-[9px] font-black text-slate-950 flex items-center justify-center">{novas > 9 ? '9+' : novas}</span>}
+      {/* Tocando: verde pulsando e "vibrando". Depois: vermelho com o número de chamadas perdidas (até abrir). */}
+      <button type="button" onClick={abrir}
+        title={tocando ? 'Ligação tocando agora' : novas > 0 ? `${novas} chamada(s) perdida(s)` : 'Ligações recebidas'}
+        className={cn('relative p-2 rounded-full border active:scale-95 flex items-center justify-center transition-colors',
+          tocando ? 'bg-emerald-500 border-emerald-300 text-slate-950 ligacao-vibrando'
+            : novas > 0 ? 'bg-rose-500/20 border-rose-400/50 text-rose-300 hover:bg-rose-500/30'
+            : 'bg-white/10 hover:bg-white/20 border-white/10 text-white')}>
+        {tocando && <span className="absolute inset-0 rounded-full bg-emerald-400/60 animate-ping" />}
+        {tocando ? <PhoneIncoming size={15} className="relative" /> : novas > 0 ? <PhoneMissed size={15} /> : <Phone size={15} />}
+        {!tocando && novas > 0 && <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-[9px] font-black text-white flex items-center justify-center">{novas > 9 ? '9+' : novas}</span>}
       </button>
+      <style>{`@keyframes ligacaoVibra { 0%,100% { transform: rotate(0) } 10%,30%,50% { transform: rotate(-14deg) } 20%,40%,60% { transform: rotate(14deg) } 70% { transform: rotate(0) } }
+        .ligacao-vibrando { animation: ligacaoVibra 1s ease-in-out infinite; }`}</style>
       {aberto && (
         <div className="absolute right-0 mt-2 bg-[#1a2333]/95 backdrop-blur-3xl rounded-2xl shadow-2xl border border-white/10 p-2 z-[60]" style={{ width: 300, maxWidth: 'calc(100vw - 24px)' }}>
           <p className="px-2 py-1.5 text-[10px] font-black uppercase tracking-widest text-white/50">Ligações recebidas · 30 dias</p>
@@ -102,7 +132,7 @@ export const HistoricoLigacoes = ({ onAbrirConversa }: { onAbrirConversa: (phone
               return (
                 <div key={g.chave} className="rounded-xl hover:bg-white/5">
                   <button type="button" onClick={() => setExpandido(ab ? null : g.chave)} className="w-full flex items-center gap-2.5 px-2 py-2 text-left">
-                    <div className="w-8 h-8 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 flex items-center justify-center shrink-0"><Phone size={13} /></div>
+                    <div className={cn('w-8 h-8 rounded-full border flex items-center justify-center shrink-0', g.perdidas.includes(g.vezes[0]) ? 'bg-rose-500/15 border-rose-500/30 text-rose-300' : 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300')}>{g.perdidas.includes(g.vezes[0]) ? <PhoneMissed size={13} /> : <Phone size={13} />}</div>
                     <span className="flex-1 min-w-0">
                       <span className="block text-xs font-bold text-white truncate">{g.nome || (g.phone ? fmtTel(g.phone) : 'Ligação de contato desconhecido')}</span>
                       <span className="block text-[10px] text-white/45">{rotuloDia(g.vezes[0])} às {fmtHora(g.vezes[0])}</span>
@@ -112,7 +142,7 @@ export const HistoricoLigacoes = ({ onAbrirConversa }: { onAbrirConversa: (phone
                   </button>
                   {ab && (
                     <div className="pl-12 pr-2 pb-2 space-y-1">
-                      {g.vezes.map((t, i) => <p key={i} className="text-[11px] text-white/60">📞 {rotuloDia(t)} às {fmtHora(t)}</p>)}
+                      {g.vezes.map((t, i) => <p key={i} className={cn('text-[11px]', g.perdidas.includes(t) ? 'text-rose-300/80' : 'text-white/60')}>{g.perdidas.includes(t) ? '📵' : '📞'} {rotuloDia(t)} às {fmtHora(t)}{g.perdidas.includes(t) ? ' · perdida' : ''}</p>)}
                       {g.phone ? <button type="button" onClick={() => { setAberto(false); onAbrirConversa(g.phone, g.nome); }}
                         className="mt-1.5 h-7 px-2.5 rounded-lg text-[10px] font-black uppercase tracking-wider bg-emerald-500 hover:bg-emerald-400 text-slate-950 flex items-center gap-1">
                         <MessageCircle size={11} /> Abrir conversa
