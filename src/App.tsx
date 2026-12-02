@@ -862,6 +862,55 @@ export default function App() {
     const t = setTimeout(() => setLigacaoAtiva(null), 90000);
     return () => clearTimeout(t);
   }, [ligacaoAtiva?.id]);
+  // Ligação recebida (api/_lib/ligacao.js grava robozinho_knowledge tipo 'ligacao'), inclusive de número
+  // oculto e com o celular desligado: cartão no canto superior esquerdo + som 3x + notificação do aparelho.
+  useEffect(() => {
+    if (!user?.id) return;
+    const avisar = async (r: any) => {
+      const c = r?.campos || {};
+      if (c.status !== 'tocando') return;
+      if (Date.now() - (Date.parse(c.em) || Date.now()) > 120000) return; // evento atrasado: não toca
+      const phone = String(c.phone || '');
+      let nome = '';
+      let vezesHoje = 1;
+      if (phone) {
+        const { data: lead } = await supabase.from('leads').select('contact_name, full_name, whatsapp_name')
+          .eq('company_id', 'rafa-arts').eq('phone', phone).limit(1).maybeSingle();
+        nome = ((lead as any)?.contact_name || (lead as any)?.full_name || (lead as any)?.whatsapp_name || '').trim();
+      }
+      const inicioDoDia = new Date(); inicioDoDia.setHours(0, 0, 0, 0);
+      const chave = phone ? 'phone' : 'lid';
+      const valor = phone || c.lid;
+      if (valor) {
+        const { count } = await supabase.from('robozinho_knowledge').select('id', { count: 'exact', head: true })
+          .eq('company_id', 'rafa-arts').eq('tipo', 'ligacao').eq(`campos->>${chave}`, valor).gte('created_at', inicioDoDia.toISOString());
+        vezesHoje = count || 1;
+      }
+      setLigacaoAtiva({ id: String(r.id), phone, nome, foto: null, video: !!c.video, inicio: Date.parse(c.em) || Date.now(), vezesHoje });
+      const prefs = getNotificationPrefs();
+      if (prefs.som) {
+        try {
+          const audio = notifAudioRef.current || (notifAudioRef.current = new Audio('/sounds/mensagem-cliente.mp3'));
+          [0, 1600, 3200].forEach(ms => setTimeout(() => { try { audio.currentTime = 0; audio.play().catch(() => {}); } catch { /* */ } }, ms));
+        } catch { /* */ }
+      }
+      if ((document.hidden || !document.hasFocus()) && prefs.notificacaoNavegador && 'Notification' in window && Notification.permission === 'granted') {
+        const titulo = '📞 Ligação recebida no WhatsApp';
+        const opcoes = { body: nome || (phone ? phone : 'Número não identificado'), icon: '/icon-192.png', tag: `ligacao-${r.id}`, data: { phone: phone || null } };
+        try {
+          const reg = 'serviceWorker' in navigator ? await navigator.serviceWorker.getRegistration() : null;
+          if (reg) await reg.showNotification(titulo, opcoes); else new Notification(titulo, opcoes);
+        } catch { /* */ }
+      }
+    };
+    const canal = supabase.channel(`ligacoes-${Math.random().toString(36).slice(2)}`)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'robozinho_knowledge', filter: 'company_id=eq.rafa-arts' },
+        (p: any) => { if (p.new?.tipo === 'ligacao') avisar(p.new); })
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'robozinho_knowledge', filter: 'company_id=eq.rafa-arts' },
+        (p: any) => { if (p.new?.tipo === 'ligacao' && p.new?.campos?.status === 'encerrada') setLigacaoAtiva(l => l && l.id === String(p.new.id) ? null : l); })
+      .subscribe();
+    return () => { supabase.removeChannel(canal); };
+  }, [user?.id]);
   const [pendingReceiptAttachment, setPendingReceiptAttachment] = useState<{ file: File; previewUrl: string; caption: string; phone?: string; leadId?: string; pixCobranca?: { saleId: string; companyId: string; valorCentavos: number; copiaECola: string; expiraEm: string; descontoCentavos?: number; descontoTipo?: 'percentual' | 'fixo'; descontoValor?: number } } | null>(null);
 
   // Ponto único pra abrir uma conversa no WhatsApp Interno (aba Mensagens/Funil de Atendimento)
@@ -1512,16 +1561,7 @@ export default function App() {
         // aba do CRM ou com a aba do navegador em segundo plano/minimizada.
         notifyIncomingMessage(row);
       }
-    ).on(
-      'postgres_changes',
-      { event: 'UPDATE', schema: 'public', table: 'crm_messages', filter: `company_id=eq.rafa-arts` },
-      (payload: any) => {
-        // Parou de tocar (api/_lib/ligacao.js marca delivery_status='call_ended'): o cartão some;
-        // fica a notificação no sino, o registro na conversa e o histórico de ligações.
-        const row = payload.new;
-        if (row?.content_type === 'call' && row.delivery_status === 'call_ended') setLigacaoAtiva(l => l && l.id === String(row.id) ? null : l);
-      }
-    ).subscribe((status: string, err?: any) => {
+).subscribe((status: string, err?: any) => {
       // Sem isso, se o Realtime falhar (tabela fora da publicacao, filtro invalido, queda de
       // rede) nada aparece em lugar nenhum e a notificacao simplesmente "nao chega".
       if (status === 'SUBSCRIBED') {
@@ -1753,6 +1793,8 @@ export default function App() {
   }, []);
 
   const notifyIncomingMessage = async (row: any) => {
+    // Ligação tem aviso próprio (cartão + som), a partir de robozinho_knowledge tipo 'ligacao' (avisarLigacao).
+    if (row?.content_type === 'call') return;
     // UMA mensagem = UM aviso: se este ID ja foi apresentado, nao repete (marcado ANTES de qualquer
     // await, senao dois eventos seguidos passariam juntos). Mensagem nova, mesmo do mesmo cliente e
     // mesmo depois de resolvida, tem ID novo e avisa normalmente.
@@ -1805,10 +1847,6 @@ export default function App() {
       const audio = notifAudioRef.current || (notifAudioRef.current = new Audio('/sounds/mensagem-cliente.mp3'));
       audio.currentTime = 0;
       audio.play().catch((e) => console.warn('Som de mensagem bloqueado pelo navegador (precisa de 1 clique na pagina antes):', e));
-      // Ligação no WhatsApp: toca 3 vezes, como um telefone chamando.
-      if (row.content_type === 'call') {
-        [1600, 3200].forEach(ms => setTimeout(() => { try { audio.currentTime = 0; audio.play().catch(() => {}); } catch { /* */ } }, ms));
-      }
     } catch (e) { if (prefsNotif.som) console.warn('Falha ao tocar som de mensagem:', e); }
 
     try {
@@ -1844,20 +1882,6 @@ export default function App() {
 
       // Foto ATUAL buscada direto na Evolution (a guardada no banco expira); se nao vier, usa a do banco.
       const fotoAtual = await buscarFotoAtual(row.phone, usuarioAtual?.id, fotoFallback);
-
-      // Ligação no WhatsApp: cartão no canto superior esquerdo (no lugar do aviso comum). Em segundo plano
-      // também gera a notificação do navegador, logo abaixo.
-      if (row.content_type === 'call') {
-        const inicioDoDia = new Date(); inicioDoDia.setHours(0, 0, 0, 0);
-        const { count: vezesHoje } = await supabase.from('crm_messages').select('id', { count: 'exact', head: true })
-          .eq('company_id', 'rafa-arts').eq('content_type', 'call').eq('phone', row.phone).gte('created_at', inicioDoDia.toISOString());
-        setLigacaoAtiva({
-          id: String(row.id), phone: String(row.phone || ''), nome: remetente === 'Novo contato' ? '' : remetente,
-          foto: fotoAtual || null, video: /vídeo/i.test(row.text || ''),
-          inicio: Date.parse(row.created_at) || Date.now(), vezesHoje: vezesHoje || 1,
-        });
-        if (!emSegundoPlano) return;
-      }
 
       // Aba em foco: a notificacao nativa do navegador nao aparece (so quando esta em segundo
       // plano), entao mostra um aviso visual no canto inferior do proprio CRM. Clicar abre a conversa.
@@ -3374,7 +3398,7 @@ export default function App() {
     <AssistantChatWidget currentCompany={currentCompany} user={user} />
 
     <LigacaoBanner ligacao={ligacaoAtiva} onFechar={() => setLigacaoAtiva(null)}
-      onAbrir={(l) => { setLigacaoAtiva(null); openNotificationLead(l.phone, l.id); }} />
+      onAbrir={(l) => { setLigacaoAtiva(null); if (l.phone) openWhatsAppChat(l.phone, l.nome || l.phone); }} />
     <NotifyHost />
     </AppContext.Provider>
   );

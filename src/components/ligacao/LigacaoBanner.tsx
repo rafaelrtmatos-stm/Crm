@@ -40,19 +40,19 @@ export const LigacaoBanner = ({ ligacao, onAbrir, onFechar }: { ligacao: Ligacao
             <p className="text-[10px] font-black uppercase tracking-widest text-emerald-300 flex items-center gap-1.5">
               Ligação {ligacao.video ? 'de vídeo ' : ''}recebida <span className="text-white/60 font-bold">· {fmtHora(ligacao.inicio)}</span>
             </p>
-            <p className="text-sm font-bold text-white truncate">{ligacao.nome || fmtTel(ligacao.phone)}</p>
+            <p className="text-sm font-bold text-white truncate">{ligacao.nome || (ligacao.phone ? fmtTel(ligacao.phone) : 'Número não identificado')}</p>
             <p className="text-[11px] text-white/50 truncate">
-              {ligacao.nome ? fmtTel(ligacao.phone) : ''}
+              {ligacao.nome ? fmtTel(ligacao.phone) : !ligacao.phone ? 'O WhatsApp escondeu o número' : ''}
               {(ligacao.vezesHoje || 0) > 1 ? `${ligacao.nome ? ' · ' : ''}${ligacao.vezesHoje}ª ligação hoje` : ''}
             </p>
           </div>
         </div>
         <div className="flex gap-2 px-3 pb-3">
-          <button type="button" onClick={() => onAbrir(ligacao)}
+          {ligacao.phone && <button type="button" onClick={() => onAbrir(ligacao)}
             className="flex-1 h-9 rounded-xl text-[11px] font-black uppercase tracking-wider flex items-center justify-center gap-1.5 active:scale-95 bg-emerald-500 hover:bg-emerald-400 text-slate-950">
             <MessageCircle size={14} /> Abrir conversa
-          </button>
-          <button type="button" onClick={onFechar} className="h-9 px-3 rounded-xl text-[11px] font-bold text-white/70 bg-white/5 border border-white/10 hover:bg-white/10">Dispensar</button>
+          </button>}
+          <button type="button" onClick={onFechar} className={`h-9 px-3 ${ligacao.phone ? '' : 'flex-1 '}rounded-xl text-[11px] font-bold text-white/70 bg-white/5 border border-white/10 hover:bg-white/10`}>Dispensar</button>
         </div>
       </div>
     </div>
