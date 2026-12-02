@@ -5408,11 +5408,27 @@ export const ChatPanel = ({
       });
     }
     setIsGeneratingSuggestion(true);
+    let textoUltimaDoCliente = lastIncoming.text || '';
     try {
-      const history: SuggestReplyHistoryItem[] = messages
-        .filter(m => m.text)
-        .slice(-10)
-        .map(m => ({ direction: m.direction === 'incoming' ? 'incoming' : 'outgoing', text: m.text }));
+      // Áudio: a IA "ouve" pela transcrição. Os áudios do cliente nas últimas 10 mensagens que ainda não
+      // foram transcritos são transcritos agora (até 3, ao mesmo tempo) e o texto já fica salvo na conversa.
+      const ultimas = messages.filter(m => m.text || (m as any).mediaContentType === 'audio').slice(-10);
+      const ehAudio = (m: any) => m.mediaContentType === 'audio' || m.contentType === 'audio';
+      const transcritos = new Map<string, string>();
+      const semTranscricao = ultimas.filter((m: any) => m.direction === 'incoming' && ehAudio(m) && !m.transcription?.text && m.mediaUrl).slice(-3);
+      if (semTranscricao.length) {
+        const textos = await Promise.all(semTranscricao.map((m: any) => handleTranscribeAudio(m, true)));
+        semTranscricao.forEach((m: any, i) => { if (textos[i]) transcritos.set(m.id, textos[i]!); });
+      }
+      const textoParaIA = (m: any): string => {
+        const tr = transcritos.get(m.id) || m.transcription?.text;
+        return ehAudio(m) && tr ? `(mandou um áudio dizendo:) ${tr}` : (m.text || '');
+      };
+      const history: SuggestReplyHistoryItem[] = ultimas
+        .map(m => ({ direction: m.direction === 'incoming' ? 'incoming' : 'outgoing', text: textoParaIA(m) }))
+        .filter(m => m.text);
+      const ultimaDoCliente = [...ultimas].reverse().find(m => m.direction === 'incoming');
+      textoUltimaDoCliente = (ultimaDoCliente && textoParaIA(ultimaDoCliente)) || textoUltimaDoCliente;
 
       const memoryBlocks = getMemoryBlocksSync();
       let productsMapped: any[] = [];
@@ -5435,7 +5451,7 @@ export const ChatPanel = ({
 
       const scripts = getScriptsRobozinhoSync();
       const suggestions = await suggestReplies(
-        lastIncoming.text,
+        textoUltimaDoCliente,
         history,
         conversation?.name,
         user?.id,
@@ -5462,7 +5478,7 @@ export const ChatPanel = ({
           tipoItem: p.tipo_item, controlaEstoque: !!p.controla_estoque, isActive: p.is_active !== false,
         }));
         const suggestion = generateSuggestion({
-          clientMessage: lastIncoming.text,
+          clientMessage: textoUltimaDoCliente,
           clientName: conversation?.name,
           produtos,
           enabledPaymentMethods: configRow?.enabled_payment_methods || [],
@@ -6700,10 +6716,11 @@ export const ChatPanel = ({
   // api/transcrever-audio.js (Groq/Whisper) -- ver lib/audioTranscription.ts.
   const [transcribingId, setTranscribingId] = useState<string | null>(null);
   const sweptTranscriptionPhonesRef = useRef<Set<string>>(new Set());
-  const handleTranscribeAudio = async (message: any) => {
+  // silencioso: usado pelas Sugestões (transcreve os áudios antes de sugerir) -- sem alerta de erro.
+  const handleTranscribeAudio = async (message: any, silencioso = false): Promise<string | null> => {
     if (!message?.id || !message?.mediaUrl) {
-      showAlert('Esse áudio não tem um arquivo associado pra transcrever.');
-      return;
+      if (!silencioso) showAlert('Esse áudio não tem um arquivo associado pra transcrever.');
+      return null;
     }
     setTranscribingId(message.id);
     try {
@@ -6732,9 +6749,12 @@ export const ChatPanel = ({
         setMessages((prev: any[]) => prev.map((m: any) => (m.id === message.id ? { ...m, ...campos } : m)));
       } else {
         await supabase.from('crm_messages').update(campos).eq('id', message.id);
+        setMessages((prev: any[]) => prev.map((m: any) => (m.id === message.id ? { ...m, ...campos } : m)));
       }
+      return texto;
     } catch (err: any) {
-      showAlert(err?.message || 'Não foi possível transcrever esse áudio.');
+      if (!silencioso) showAlert(err?.message || 'Não foi possível transcrever esse áudio.');
+      return null;
     } finally {
       setTranscribingId(null);
     }
