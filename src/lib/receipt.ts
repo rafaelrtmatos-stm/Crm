@@ -1191,6 +1191,19 @@ export async function renderReceiptCanvas({
     ctx.fillText('ACESSE NOSSO SITE', qrX + qrSize / 2, qrY + qrSize + 11);
   }
 
+  // 5. Quem atendeu / vendeu: canto inferior esquerdo do rodapé (notas antigas não têm, então não aparece)
+  const vendedor = (order as any)?.sellerName ? String((order as any).sellerName).trim() : '';
+  if (vendedor && !isOrcamento) {
+    ctx.textAlign = 'left';
+    ctx.fillStyle = TEXT_GRAY;
+    ctx.font = `700 7.5px ${FONT}`;
+    ctx.fillText('ATENDIDO POR:', marginX + 16, currentY + footerCardH - 12);
+    const rotuloW = ctx.measureText('ATENDIDO POR: ').width;
+    ctx.fillStyle = TEXT_WHITE;
+    ctx.font = `900 8.5px ${FONT}`;
+    ctx.fillText(vendedor.toUpperCase().slice(0, 40), marginX + 16 + rotuloW, currentY + footerCardH - 12);
+  }
+
   currentY += footerCardH + 10;
 
   // =========================================================================

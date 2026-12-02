@@ -1,4 +1,5 @@
 import { ModoConversaSelector } from './robozinho/ModoConversaSelector';
+import { VisualizadorArquivo } from './VisualizadorArquivo';
 import { useIaAtendendo, CampoIaAtendendo } from './robozinho/IaAtendendo';
 import { lerConversaFechada, fecharConversa } from '../lib/conversa';
 import { RegrasEtapaModal } from './funil/RegrasEtapaModal';
@@ -1171,6 +1172,7 @@ const mapVendaRow = (row: any): SaleOrder => ({
   etapaServico: row.etapa_servico || row.etapaServico || undefined,
   statusHistory: Array.isArray(row.status_history) ? row.status_history : (Array.isArray(row.statusHistory) ? row.statusHistory : []),
   responsavel: row.responsavel || undefined,
+  sellerName: row.seller_name || row.sellerName || undefined,
   orcamentoId: row.orcamento_id || row.orcamentoId || undefined,
   contratoId: row.contrato_id || row.contratoId || undefined,
   extraCosts: deduplicateExtraCosts(row.custos_extras || row.extraCosts),
@@ -4896,6 +4898,8 @@ export const ChatPanel = ({
   };
   const cancelarGravacao = () => { gravador.parar(true); };
   const [audiosComErro, setAudiosComErro] = useState<Record<string, boolean>>({});
+  // Arquivo (PDF etc.) aberto no visualizador do app -- só no celular/tablet
+  const [arquivoAberto, setArquivoAberto] = useState<{ url: string; nome?: string } | null>(null);
   const isUserAdmin = Boolean(user?.isAdmin || (user?.role as any) === 'admin' || (user?.role as any) === 'master');
   const [showQuickReplies, setShowQuickReplies] = useState(false);
   const [isQuickRepliesModalOpen, setIsQuickRepliesModalOpen] = useState(false);
@@ -9341,6 +9345,14 @@ export const ChatPanel = ({
                                   target="_blank"
                                   rel="noopener noreferrer"
                                   download={m.fileName || undefined}
+                                  onClick={(e) => {
+                                    // Celular/tablet: abre no visualizador do app (com Fechar). No iPhone com o app na tela
+                                    // inicial, a "nova aba" ficava presa sem botão de voltar.
+                                    if (window.matchMedia?.('(pointer: coarse)').matches) {
+                                      e.preventDefault();
+                                      setArquivoAberto({ url: m.mediaUrl!, nome: m.fileName || undefined });
+                                    }
+                                  }}
                                   className="flex items-center gap-2.5 min-w-[200px] max-w-[260px] group/doc"
                                 >
                                    <div className="w-9 h-9 rounded-lg bg-primary-50 border border-primary-100 flex items-center justify-center text-primary-600 shrink-0">
@@ -11049,6 +11061,7 @@ export const ChatPanel = ({
           }}
         />
       )}
+      {arquivoAberto && <VisualizadorArquivo url={arquivoAberto.url} nome={arquivoAberto.nome} onFechar={() => setArquivoAberto(null)} />}
     </div>
   );
 };
@@ -21283,7 +21296,8 @@ export const POSModule = ({ currentCompany, addPendingOrder }: { currentCompany:
         status: isPartialSale ? 'pending' : 'completed',
         createdAt: new Date().toISOString(),
         scheduledFor: deliveryDate || undefined,
-        observacoes: orderObservacoes || undefined
+        observacoes: orderObservacoes || undefined,
+        sellerName: user?.name || undefined,
       };
 
       // Gravação principal da venda no Supabase
@@ -21307,6 +21321,7 @@ export const POSModule = ({ currentCompany, addPendingOrder }: { currentCompany:
           discount_value: saleDiscountValue || null,
           service_status: null,
           etapa_servico: 'pedido_recebido',
+          seller_name: user?.name || null,
           servico_etiqueta: (saleUsarEtiqueta && saleServicoEtiqueta.trim()) ? saleServicoEtiqueta.trim() : null,
         };
         let { data: insertedVendaResult, error } = await supabase.from('vendas').insert(vendaPayloadNova).select().single();
