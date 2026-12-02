@@ -856,6 +856,14 @@ export default function App() {
   const [pendingWhatsAppShare, setPendingWhatsAppShare] = useState<{ leadId: string; prefillMessage: string } | null>(null);
   // Ligação no WhatsApp tocando agora (cartão no canto superior esquerdo — components/ligacao/LigacaoBanner.tsx)
   const [ligacaoAtiva, setLigacaoAtiva] = useState<LigacaoAtiva | null>(null);
+  const toqueChamadaRef = useRef<HTMLAudioElement | null>(null);
+  // O toque para junto com o cartão (ligação acabou, abriu a conversa ou dispensou) e nunca passa de 45 s.
+  useEffect(() => {
+    const parar = () => { const t = toqueChamadaRef.current; if (t) { t.pause(); t.currentTime = 0; } };
+    if (!ligacaoAtiva) { parar(); return; }
+    const limite = setTimeout(parar, 45000);
+    return () => clearTimeout(limite);
+  }, [ligacaoAtiva?.id]);
   useEffect(() => {
     if (!ligacaoAtiva) return;
     // Some em 90s se o aviso de fim da ligação nunca chegar.
@@ -894,9 +902,13 @@ export default function App() {
       setLigacaoAtiva({ id: idLigacao, phone, nome, foto: null, video: !!c.video, inicio: Date.parse(c.em) || Date.now(), vezesHoje });
       const prefs = getNotificationPrefs();
       if (prefs.som) {
+        // Toque de chamada (public/sounds/chamada.mp3) em repetição até a ligação parar de tocar, o
+        // usuário abrir/dispensar o cartão, ou no máximo 45 s.
         try {
-          const audio = notifAudioRef.current || (notifAudioRef.current = new Audio('/sounds/mensagem-cliente.mp3'));
-          [0, 1600, 3200].forEach(ms => setTimeout(() => { try { audio.currentTime = 0; audio.play().catch(() => {}); } catch { /* */ } }, ms));
+          const toque = toqueChamadaRef.current || (toqueChamadaRef.current = new Audio('/sounds/chamada.mp3'));
+          toque.loop = true;
+          toque.currentTime = 0;
+          toque.play().catch((e) => console.warn('Toque de chamada bloqueado pelo navegador (precisa de 1 clique na página antes):', e));
         } catch { /* */ }
       }
       if ((document.hidden || !document.hasFocus()) && prefs.notificacaoNavegador && 'Notification' in window && Notification.permission === 'granted') {
