@@ -669,6 +669,15 @@ export default async function handler(req, res) {
         // Contato em formato @lid: versoes novas da Evolution mandam o numero real em remoteJidAlt/senderPn.
         // Sem isso o telefone gravado era o "lid" e a mensagem nunca casava com o lead do contato.
         let phoneRaw = msg?.key?.remoteJid || '';
+        // Mensagem com o telefone de verdade e o código oculto junto: aprende lid → telefone (serve para
+        // ligações e para o "digitando..." que chegam só com o código).
+        if (phoneRaw.endsWith('@s.whatsapp.net')) {
+          const lidJunto = [msg?.key?.remoteJidAlt, msg?.key?.senderLid].find((x) => String(x || '').endsWith('@lid'));
+          if (lidJunto) {
+            const tel = phoneRaw;
+            waitUntil(import('./_lib/ligacao.js').then(({ aprenderLid }) => aprenderLid(lidJunto, tel)).catch(() => null));
+          }
+        }
         if (phoneRaw.endsWith('@lid')) {
           const alt = msg?.key?.remoteJidAlt || msg?.key?.senderPn || '';
           if (alt && alt.endsWith('@s.whatsapp.net')) {
@@ -926,7 +935,23 @@ export default async function handler(req, res) {
       const dados = body?.data;
       const remoteJid = dados?.id || dados?.remoteJid || '';
       if (remoteJid && !remoteJid.endsWith('@g.us')) {
-        const phone = normalizarTelefoneBR(remoteJid.replace('@s.whatsapp.net', '').replace('@lid', '').replace(/\D/g, ''), { assumirBrasil: false });
+        // Número oculto (@lid): quase todo aviso de presença chega assim e nunca casava com o telefone do
+        // lead (por isso "digitando..." não aparecia). Usa o telefone que vier junto ou traduz o código
+        // (mapa aprendido / Evolution, com memória de 30 min). Sem tradução: ignora o aviso.
+        let jidContato = remoteJid;
+        if (remoteJid.endsWith('@lid')) {
+          const alt = [dados?.remoteJidAlt, dados?.idAlt, dados?.phoneNumber, dados?.senderPn].find((x) => String(x || '').endsWith('@s.whatsapp.net'));
+          if (alt) {
+            jidContato = alt;
+            waitUntil(import('./_lib/ligacao.js').then(({ aprenderLid }) => aprenderLid(remoteJid, alt)).catch(() => null));
+          } else {
+            const { telefoneDoLid } = await import('./_lib/ligacao.js');
+            const tel = await telefoneDoLid(remoteJid).catch(() => null);
+            jidContato = tel ? `${tel}@s.whatsapp.net` : '';
+          }
+        }
+        if (!jidContato) { res.status(200).json({ ok: true, evento, ignorado: 'presença de número oculto desconhecido' }); return; }
+        const phone = normalizarTelefoneBR(jidContato.replace('@s.whatsapp.net', '').replace('@lid', '').replace(/\D/g, ''), { assumirBrasil: false });
         const presencas = dados?.presences
           ? Object.values(dados.presences)
           : (dados?.presence ? [dados.presence] : []);
