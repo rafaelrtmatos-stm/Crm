@@ -402,6 +402,31 @@ async function conferirPendenciasCard({ prazoMs = PRAZO_CONFERENCIA_MS } = {}) {
 }
 
 /**
+ * Relógio do servidor (pg_cron, a cada minuto, junto das mensagens agendadas): confere os PIX abertos
+ * (links e card) sem depender da "campainha" do Google Apps Script nem do CRM/página aberta.
+ * Só vai ao Gmail se houver pendência aberta; pendências com mais de 2 h (link esquecido) só a cada 5 min.
+ */
+export async function conferirPagamentosRelogio() {
+  try {
+    const agoraIso = encodeURIComponent(new Date().toISOString());
+    const r = await rest(`pix_pendentes?status=eq.pendente&baixa_em=is.null&expira_em=gt.${agoraIso}&select=criado_em&order=criado_em.desc&limit=1`);
+    const pagasSemBaixa = await rest(`pix_pendentes?status=eq.pago&baixa_em=is.null&sale_id=not.is.null&pago_em=gt.${encodeURIComponent(new Date(Date.now() - 86400000).toISOString())}&select=id&limit=1`);
+    const maisNova = r.ok && Array.isArray(r.corpo) ? r.corpo[0] : null;
+    const temPagaSemBaixa = pagasSemBaixa.ok && Array.isArray(pagasSemBaixa.corpo) && pagasSemBaixa.corpo.length > 0;
+    if (!maisNova && !temPagaSemBaixa) return { conferiu: false };
+    const recente = maisNova && Date.now() - new Date(maisNova.criado_em).getTime() < 2 * 3600000;
+    if (!recente && !temPagaSemBaixa && new Date().getMinutes() % 5 !== 0) return { conferiu: false };
+    const l = await conferirLinksAbertos({ prazoMs: 3000 });
+    const c = await conferirPendenciasCard({ prazoMs: 1500 });
+    if (l.pagos + c.pagos > 0) console.log(`[pix-relogio] ${l.pagos + c.pagos} pagamento(s) confirmado(s)`);
+    return { conferiu: true, pagos: l.pagos + c.pagos };
+  } catch (err) {
+    console.error('[pix-relogio]', err?.message || err);
+    return { conferiu: false };
+  }
+}
+
+/**
  * POST /api/ai?rota=pix-aviso — "campainha" chamada pelo Google Apps Script quando chega e-mail novo do Nubank.
  * Não recebe nem confia em nenhum conteúdo do e-mail: só dispara a conferência normal (que lê o Gmail e
  * valida remetente/DKIM). Protegida por segredo compartilhado (variável PIX_WEBHOOK_SECRET, header x-pix-secret).
