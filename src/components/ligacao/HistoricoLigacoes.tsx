@@ -1,13 +1,14 @@
 // Histórico de ligações recebidas no WhatsApp: botão de telefone no topo (ao lado do sino).
 // Agrupa por contato (nome, quantas vezes, última hora); tocar no contato mostra os horários.
-// Fonte: crm_messages com content_type='call' (gravadas por api/_lib/ligacao.js), últimos 30 dias.
+// Fonte: robozinho_knowledge tipo 'ligacao' (gravadas por api/_lib/ligacao.js), últimos 30 dias —
+// inclui número oculto (agrupado pelo id escondido, "Ligação de contato desconhecido").
 import React, { useEffect, useRef, useState } from 'react';
 import { Phone, ChevronDown, MessageCircle, Loader2 } from 'lucide-react';
 import { supabase } from '../../supabase';
 import { cn } from '../SharedUI';
 import { fmtTel, fmtHora } from './LigacaoBanner';
 
-type Grupo = { phone: string; nome: string; vezes: number[] }; // vezes = timestamps (mais recente primeiro)
+type Grupo = { chave: string; phone: string; nome: string; vezes: number[] }; // vezes = timestamps (mais recente primeiro)
 const CHAVE_VISTO = 'rpro_ligacoes_vistas_em';
 
 const rotuloDia = (ms: number) => {
@@ -29,16 +30,21 @@ export const HistoricoLigacoes = ({ onAbrirConversa }: { onAbrirConversa: (phone
     setCarregando(true);
     try {
       const desde = new Date(Date.now() - 30 * 86400000).toISOString();
-      const { data } = await supabase.from('crm_messages').select('phone, created_at')
-        .eq('company_id', 'rafa-arts').eq('content_type', 'call').gte('created_at', desde)
+      const { data } = await supabase.from('robozinho_knowledge').select('titulo, campos, created_at')
+        .eq('company_id', 'rafa-arts').eq('tipo', 'ligacao').gte('created_at', desde)
         .order('created_at', { ascending: false }).limit(500);
       const mapa = new Map<string, Grupo>();
+      const contadas = new Set<string>(); // a mesma ligação pode ter mais de um registro
       for (const r of (data || []) as any[]) {
-        const g = mapa.get(r.phone) || { phone: r.phone, nome: '', vezes: [] };
-        g.vezes.push(Date.parse(r.created_at));
-        mapa.set(r.phone, g);
+        if (contadas.has(r.titulo)) continue;
+        contadas.add(r.titulo);
+        const phone = String(r.campos?.phone || '');
+        const chave = phone || `lid:${r.campos?.lid || '?'}`;
+        const g = mapa.get(chave) || { chave, phone, nome: '', vezes: [] };
+        g.vezes.push(Date.parse(r.campos?.em || r.created_at));
+        mapa.set(chave, g);
       }
-      const phones = [...mapa.keys()];
+      const phones = [...mapa.values()].map(g => g.phone).filter(Boolean);
       if (phones.length) {
         const { data: leads } = await supabase.from('leads').select('phone, contact_name, full_name, whatsapp_name')
           .eq('company_id', 'rafa-arts').in('phone', phones);
@@ -58,8 +64,8 @@ export const HistoricoLigacoes = ({ onAbrirConversa }: { onAbrirConversa: (phone
   useEffect(() => {
     carregar();
     const canal = supabase.channel(`historico-ligacoes-${Math.random().toString(36).slice(2)}`)
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'crm_messages', filter: 'company_id=eq.rafa-arts' },
-        (p: any) => { if (p.new?.content_type === 'call') carregar(); })
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'robozinho_knowledge', filter: 'company_id=eq.rafa-arts' },
+        (p: any) => { if (p.new?.tipo === 'ligacao') carregar(); })
       .subscribe();
     return () => { supabase.removeChannel(canal); };
   }, []);
@@ -92,13 +98,13 @@ export const HistoricoLigacoes = ({ onAbrirConversa }: { onAbrirConversa: (phone
             {carregando && !grupos.length && <p className="text-xs text-white/40 p-3 flex items-center gap-2"><Loader2 size={12} className="animate-spin" /> Carregando...</p>}
             {!carregando && !grupos.length && <p className="text-xs text-white/40 p-3">Nenhuma ligação ainda.</p>}
             {grupos.map(g => {
-              const ab = expandido === g.phone;
+              const ab = expandido === g.chave;
               return (
-                <div key={g.phone} className="rounded-xl hover:bg-white/5">
-                  <button type="button" onClick={() => setExpandido(ab ? null : g.phone)} className="w-full flex items-center gap-2.5 px-2 py-2 text-left">
+                <div key={g.chave} className="rounded-xl hover:bg-white/5">
+                  <button type="button" onClick={() => setExpandido(ab ? null : g.chave)} className="w-full flex items-center gap-2.5 px-2 py-2 text-left">
                     <div className="w-8 h-8 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 flex items-center justify-center shrink-0"><Phone size={13} /></div>
                     <span className="flex-1 min-w-0">
-                      <span className="block text-xs font-bold text-white truncate">{g.nome || fmtTel(g.phone)}</span>
+                      <span className="block text-xs font-bold text-white truncate">{g.nome || (g.phone ? fmtTel(g.phone) : 'Ligação de contato desconhecido')}</span>
                       <span className="block text-[10px] text-white/45">{rotuloDia(g.vezes[0])} às {fmtHora(g.vezes[0])}</span>
                     </span>
                     {g.vezes.length > 1 && <span className="text-[10px] font-black px-1.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300">{g.vezes.length}x</span>}
@@ -107,10 +113,10 @@ export const HistoricoLigacoes = ({ onAbrirConversa }: { onAbrirConversa: (phone
                   {ab && (
                     <div className="pl-12 pr-2 pb-2 space-y-1">
                       {g.vezes.map((t, i) => <p key={i} className="text-[11px] text-white/60">📞 {rotuloDia(t)} às {fmtHora(t)}</p>)}
-                      <button type="button" onClick={() => { setAberto(false); onAbrirConversa(g.phone, g.nome); }}
+                      {g.phone ? <button type="button" onClick={() => { setAberto(false); onAbrirConversa(g.phone, g.nome); }}
                         className="mt-1.5 h-7 px-2.5 rounded-lg text-[10px] font-black uppercase tracking-wider bg-emerald-500 hover:bg-emerald-400 text-slate-950 flex items-center gap-1">
                         <MessageCircle size={11} /> Abrir conversa
-                      </button>
+                      </button> : <p className="text-[10px] text-white/35 pt-1">Não foi possível saber o número desta ligação.</p>}
                     </div>
                   )}
                 </div>

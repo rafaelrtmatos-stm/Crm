@@ -812,7 +812,12 @@ export default async function handler(req, res) {
         let phoneRaw = msg?.key?.remoteJid || '';
         if (phoneRaw.endsWith('@lid')) {
           const alt = msg?.key?.remoteJidAlt || msg?.key?.senderPn || '';
-          if (alt && alt.endsWith('@s.whatsapp.net')) phoneRaw = alt;
+          if (alt && alt.endsWith('@s.whatsapp.net')) {
+            // Aprende lid → telefone (para saber quem ligou quando a ligação vem com número oculto).
+            const lidOriginal = phoneRaw;
+            waitUntil(import('./_lib/ligacao.js').then(({ aprenderLid }) => aprenderLid(lidOriginal, alt)).catch(() => null));
+            phoneRaw = alt;
+          }
         }
         const evoHeaders = (EVOLUTION_API_URL && EVOLUTION_API_KEY)
           ? { apikey: EVOLUTION_API_KEY, 'Content-Type': 'application/json' }
