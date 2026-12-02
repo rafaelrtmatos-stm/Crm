@@ -300,7 +300,7 @@ const Formulario = ({ passo, onChange, bots, etapas }: { passo: Passo; onChange:
           )}
           {d.modo === 'horario' && (
             <div className="space-y-2">
-              <p className="text-[10px] text-white/40">Segue pela faixa em que o horário atual estiver. Fora de todas, espera a próxima abrir.</p>
+              <p className="text-[10px] text-white/40">Segue pela faixa em que o horário atual estiver. Fora de todas: segue pela saída "Fora dos horários" se ela estiver ligada; senão, espera a próxima faixa abrir.</p>
               {(d.faixas || []).map((f: any, i: number) => (
                 <div key={i} className="p-2 rounded-xl bg-white/5 border border-white/10 space-y-2">
                   <div className="flex items-center gap-2">
