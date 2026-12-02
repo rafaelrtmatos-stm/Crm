@@ -40,9 +40,9 @@ export const LigacaoBanner = ({ ligacao, onAbrir, onFechar }: { ligacao: Ligacao
             <p className="text-[10px] font-black uppercase tracking-widest text-emerald-300 flex items-center gap-1.5">
               Ligação {ligacao.video ? 'de vídeo ' : ''}recebida <span className="text-white/60 font-bold">· {fmtHora(ligacao.inicio)}</span>
             </p>
-            <p className="text-sm font-bold text-white truncate">{ligacao.nome || (ligacao.phone ? fmtTel(ligacao.phone) : 'Número não identificado')}</p>
+            <p className="text-sm font-bold text-white truncate">{ligacao.nome || (ligacao.phone ? fmtTel(ligacao.phone) : 'Ligação de contato desconhecido')}</p>
             <p className="text-[11px] text-white/50 truncate">
-              {ligacao.nome ? fmtTel(ligacao.phone) : !ligacao.phone ? 'O WhatsApp escondeu o número' : ''}
+              {ligacao.nome ? fmtTel(ligacao.phone) : ''}
               {(ligacao.vezesHoje || 0) > 1 ? `${ligacao.nome ? ' · ' : ''}${ligacao.vezesHoje}ª ligação hoje` : ''}
             </p>
           </div>

@@ -2,7 +2,7 @@
 // O CRM não atende (isso só no celular); ele AVISA, mesmo com o celular desligado:
 //   - robozinho_knowledge tipo 'ligacao' (titulo = id da ligação; campos { phone, lid, video, status, em, fimEm })
 //     → o CRM aberto mostra o cartão "Ligação recebida" (App.tsx) e o histórico (HistoricoLigacoes.tsx).
-//     Vale também para número oculto (@lid), aparecendo como "Número não identificado".
+//     Vale também para número oculto (@lid), aparecendo como "Ligação de contato desconhecido".
 //   - Se o telefone for conhecido, também grava "📞 Ligação recebida" na conversa (crm_messages,
 //     content_type 'call'): sobe a conversa e cria a notificação do sino.
 // Número oculto (@lid): o WhatsApp novo esconde o telefone. Tenta descobrir pelo próprio evento ou pelo

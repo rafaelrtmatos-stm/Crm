@@ -901,7 +901,7 @@ export default function App() {
       }
       if ((document.hidden || !document.hasFocus()) && prefs.notificacaoNavegador && 'Notification' in window && Notification.permission === 'granted') {
         const titulo = '📞 Ligação recebida no WhatsApp';
-        const opcoes = { body: nome || (phone ? phone : 'Número não identificado'), icon: '/icon-192.png', tag: `ligacao-${r.id}`, data: { phone: phone || null } };
+        const opcoes = { body: nome || (phone ? phone : 'Ligação de contato desconhecido'), icon: '/icon-192.png', tag: `ligacao-${r.id}`, data: { phone: phone || null } };
         try {
           const reg = 'serviceWorker' in navigator ? await navigator.serviceWorker.getRegistration() : null;
           if (reg) await reg.showNotification(titulo, opcoes); else new Notification(titulo, opcoes);

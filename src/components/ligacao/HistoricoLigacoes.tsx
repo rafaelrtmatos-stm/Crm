@@ -1,7 +1,7 @@
 // Histórico de ligações recebidas no WhatsApp: botão de telefone no topo (ao lado do sino).
 // Agrupa por contato (nome, quantas vezes, última hora); tocar no contato mostra os horários.
 // Fonte: robozinho_knowledge tipo 'ligacao' (gravadas por api/_lib/ligacao.js), últimos 30 dias —
-// inclui número oculto (agrupado pelo id escondido, "Número não identificado").
+// inclui número oculto (agrupado pelo id escondido, "Ligação de contato desconhecido").
 import React, { useEffect, useRef, useState } from 'react';
 import { Phone, ChevronDown, MessageCircle, Loader2 } from 'lucide-react';
 import { supabase } from '../../supabase';
@@ -104,7 +104,7 @@ export const HistoricoLigacoes = ({ onAbrirConversa }: { onAbrirConversa: (phone
                   <button type="button" onClick={() => setExpandido(ab ? null : g.chave)} className="w-full flex items-center gap-2.5 px-2 py-2 text-left">
                     <div className="w-8 h-8 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 flex items-center justify-center shrink-0"><Phone size={13} /></div>
                     <span className="flex-1 min-w-0">
-                      <span className="block text-xs font-bold text-white truncate">{g.nome || (g.phone ? fmtTel(g.phone) : 'Número não identificado')}</span>
+                      <span className="block text-xs font-bold text-white truncate">{g.nome || (g.phone ? fmtTel(g.phone) : 'Ligação de contato desconhecido')}</span>
                       <span className="block text-[10px] text-white/45">{rotuloDia(g.vezes[0])} às {fmtHora(g.vezes[0])}</span>
                     </span>
                     {g.vezes.length > 1 && <span className="text-[10px] font-black px-1.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300">{g.vezes.length}x</span>}
@@ -116,7 +116,7 @@ export const HistoricoLigacoes = ({ onAbrirConversa }: { onAbrirConversa: (phone
                       {g.phone ? <button type="button" onClick={() => { setAberto(false); onAbrirConversa(g.phone, g.nome); }}
                         className="mt-1.5 h-7 px-2.5 rounded-lg text-[10px] font-black uppercase tracking-wider bg-emerald-500 hover:bg-emerald-400 text-slate-950 flex items-center gap-1">
                         <MessageCircle size={11} /> Abrir conversa
-                      </button> : <p className="text-[10px] text-white/35 pt-1">O WhatsApp escondeu o número desta ligação.</p>}
+                      </button> : <p className="text-[10px] text-white/35 pt-1">Não foi possível saber o número desta ligação.</p>}
                     </div>
                   )}
                 </div>
