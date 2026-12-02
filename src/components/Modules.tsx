@@ -32538,6 +32538,7 @@ export const SettingsModule = ({ currentCompany, user }: { currentCompany: Compa
   const [usersList, setUsersList] = useState<AppUser[]>([]);
   const { simulatedUserId, setSimulatedUserId, theme, setTheme } = React.useContext(AppContext)!;
   const [editingUser, setEditingUser] = useState<AppUser | null>(null);
+  const [salvandoUsuario, setSalvandoUsuario] = useState(false);
   
   const [editedName, setEditedName] = useState('');
   const [editedEmail, setEditedEmail] = useState('');
@@ -32645,19 +32646,6 @@ export const SettingsModule = ({ currentCompany, user }: { currentCompany: Compa
     return () => { unsubFirebase(); supabase.removeChannel(channel); };
   }, []);
 
-  const handleSave = async () => {
-    if (!currentCompany) return;
-    try {
-      await updateDoc(doc(db, 'companies', currentCompany.id), {
-        logoUrl,
-        updatedAt: Timestamp.now()
-      });
-      showAlert('Configurações salvas com sucesso!');
-    } catch (err) {
-      console.error(err);
-    }
-  };
-
   const startEditUser = (u: AppUser) => {
     setEditingUser(u);
     setEditedName(u.name);
@@ -32704,7 +32692,13 @@ export const SettingsModule = ({ currentCompany, user }: { currentCompany: Compa
   };
 
   const handleSaveUserPermissions = async () => {
-    if (!editingUser) return;
+    if (!editingUser || salvandoUsuario) return;
+    setSalvandoUsuario(true);
+    // Sem resposta do servidor em 15 s (internet do celular caiu, Firebase sem conexão): avisa em vez de ficar parado calado.
+    const comLimite = <T,>(p: PromiseLike<T>): Promise<T> => Promise.race([
+      Promise.resolve(p),
+      new Promise<T>((_, rej) => setTimeout(() => rej(new Error('o servidor não respondeu em 15 segundos. Confira a internet e tente de novo.')), 15000)),
+    ]);
     try {
       // Sincroniza abas permitidas garantindo que todos os módulos com 'view: true' fiquem visíveis
       const hasInventoryPerm = editedActions.includes('canManageInventory') ||
@@ -32748,7 +32742,7 @@ export const SettingsModule = ({ currentCompany, user }: { currentCompany: Compa
 
       if (editingUser.id === 'admin-rafael') {
         // Admin master continua no Firebase
-        await updateDoc(doc(db, 'users', editingUser.id), {
+        await comLimite(updateDoc(doc(db, 'users', editingUser.id), {
           name: editedName,
           email: editedEmail,
           ...(editedPassword ? { password: editedPassword } : {}),
@@ -32759,7 +32753,7 @@ export const SettingsModule = ({ currentCompany, user }: { currentCompany: Compa
           allowedActions: syncedActions,
           modulePermissions: syncedModulePermissions,
           updatedAt: Timestamp.now()
-        });
+        }));
       } else {
         const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(editingUser.id);
 
@@ -32801,7 +32795,7 @@ export const SettingsModule = ({ currentCompany, user }: { currentCompany: Compa
         const gravarUsuario = (dados: Record<string, any>) => isUuid
           ? supabase.from('usuarios').update(dados).eq('id', editingUser.id)
           : supabase.from('usuarios').upsert(dados, { onConflict: 'email' });
-        let { error } = await gravarUsuario(payload);
+        let { error } = await comLimite(gravarUsuario(payload));
         const { allowed_colaboradores: _semColab, ...payloadSemColab } = payload;
         if (error && /allowed_colaboradores/i.test(error.message || '')) {
           ({ error } = await gravarUsuario(payloadSemColab));
@@ -32823,6 +32817,8 @@ export const SettingsModule = ({ currentCompany, user }: { currentCompany: Compa
     } catch (err: any) {
       console.error('Erro ao salvar permissões:', err);
       showAlert(`Erro ao salvar permissões do usuário: ${err?.message || 'erro desconhecido'}`);
+    } finally {
+      setSalvandoUsuario(false);
     }
   };
 
@@ -33062,7 +33058,6 @@ export const SettingsModule = ({ currentCompany, user }: { currentCompany: Compa
       <SectionHeader 
         title="Configurações Hub" 
         subtitle="Ajustes do ecossistema Rafa Arts Graphics" 
-        actions={<Button icon={Save} onClick={handleSave}>Salvar Tudo</Button>}
       />
       <div className="grid grid-cols-1 lg:grid-cols-4 gap-4 sm:gap-6 lg:gap-8">
         <GlassCard className="p-1 sm:p-2 lg:p-0 overflow-x-auto lg:overflow-hidden h-fit border-white/5 no-scrollbar scrollbar-none">
@@ -34176,7 +34171,7 @@ export const SettingsModule = ({ currentCompany, user }: { currentCompany: Compa
                       </div>
                     </div>
 
-                    <div className="flex flex-col sm:flex-row gap-3 sm:gap-4 pt-6 sm:pt-8 border-t border-white/5">
+                    <div className="sticky bottom-0 z-20 -mx-4 px-4 pb-area-segura sm:static sm:mx-0 sm:px-0 sm:pb-0 bg-[#121a28]/95 sm:bg-transparent backdrop-blur-md sm:backdrop-blur-none grid grid-cols-[1fr_2fr] sm:flex gap-3 sm:gap-4 pt-3 sm:pt-8 border-t border-white/10 sm:border-white/5">
                       <button 
                         type="button"
                         onClick={() => setEditingUser(null)} 
@@ -34187,9 +34182,10 @@ export const SettingsModule = ({ currentCompany, user }: { currentCompany: Compa
                       <button 
                         type="button"
                         onClick={handleSaveUserPermissions} 
-                        className="w-full sm:flex-1 py-3.5 sm:py-4 bg-primary-500 hover:bg-primary-400 text-slate-950 font-black text-xs uppercase tracking-wider rounded-2xl transition-all shadow-lg font-bold border-0 cursor-pointer"
+                        disabled={salvandoUsuario}
+                        className="w-full sm:flex-1 py-3.5 sm:py-4 bg-primary-500 hover:bg-primary-400 active:scale-95 disabled:opacity-60 disabled:cursor-wait text-slate-950 font-black text-xs uppercase tracking-wider rounded-2xl transition-all shadow-lg font-bold border-0 cursor-pointer"
                       >
-                        Salvar Alterações
+                        {salvandoUsuario ? 'Salvando...' : 'Salvar Alterações'}
                       </button>
                     </div>
                   </div>
