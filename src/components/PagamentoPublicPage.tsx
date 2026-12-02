@@ -133,13 +133,16 @@ export default function PagamentoPublicPage() {
   const consultar = useCallback(async () => {
     if (!token || !pendenteId) return;
     if (timerRef.current) { clearTimeout(timerRef.current); timerRef.current = null; }
-    if (Date.now() >= expiraEm) { setExpirou(true); return; }
+    // A validade é do servidor: cada consulta com a página aberta renova a janela de 3 min
+    // (api/_lib/pagar-link.js, JANELA_LINK_MS) e reabre se o cliente voltar até 30 min depois.
     // Aba escondida: não gasta requisição; a consulta volta sozinha quando a aba reaparecer.
     if (document.visibilityState === 'hidden') { timerRef.current = setTimeout(consultar, proximoIntervalo()); return; }
     const r = await chamarApi({ acao: 'checar', token, pendenteId });
     if (r.dados?.pago) { setPago(true); return; }
+    if (r.dados?.expirou) { setExpirou(true); return; } // passou do tempo: o cliente escolhe o valor de novo
+    setExpirou(false);
     timerRef.current = setTimeout(consultar, proximoIntervalo());
-  }, [token, pendenteId, expiraEm]);
+  }, [token, pendenteId]);
 
   useEffect(() => {
     if (!pendenteId || pago) return;
@@ -385,8 +388,8 @@ export default function PagamentoPublicPage() {
 
       <p className="text-center text-[11px] font-semibold text-slate-400">
         {expirou
-          ? 'O prazo deste PIX acabou. Se já pagou, aguarde a confirmação; senão, escolha o valor de novo (se o link ainda estiver válido).'
-          : 'Aguardando o PIX — esta tela confirma sozinha assim que o pagamento chegar.'}
+          ? 'O tempo deste PIX acabou. Se você já pagou, fale com a gente pelo WhatsApp; se ainda não pagou, toque em "Trocar valor" e escolha de novo.'
+          : 'Aguardando o PIX — esta tela confirma sozinha. Depois de copiar, pague em até 3 minutos e volte aqui para ver a confirmação.'}
       </p>
       <button type="button" onClick={trocarValor} className="w-full text-center text-[12px] font-black uppercase tracking-widest text-slate-400 hover:text-white cursor-pointer bg-transparent border-0">
         Trocar valor

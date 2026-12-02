@@ -28,7 +28,16 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const INTERVALO_MINIMO_MS = 4000; // evita martelar o Gmail se alguém chamar a rota em loop
 const ultimaChecagem = new Map();
 const PRAZO_CONFERENCIA_MS = 5500; // a função da Vercel Hobby tem 10 s; não inicia nova leitura do Gmail depois disso
-const INTERVALO_MINIMO_CRM_MS = 10000; // conferência pedida pelo CRM: no máximo 1 a cada 10 s por nota
+const INTERVALO_MINIMO_CRM_MS = 10000;
+// Janela do PIX do link: o link na conversa continua valendo o prazo dele (~24 h), mas o valor escolhido
+// só fica "esperando pagamento" enquanto o cliente está com a página aberta + 3 min depois que ele sai
+// (tempo de pagar no app do banco e o e-mail do Nubank chegar). Cada consulta da página renova os 3 min.
+// Menos tempo esperando = menos chance de um PIX de outra pessoa, do mesmo valor, ser casado com o link.
+const JANELA_LINK_MS = 3 * 60 * 1000;
+// Cliente voltou para a página até 30 min depois de a janela fechar: reabre a MESMA pendência (mesmo início),
+// para achar o e-mail de quem pagou e só voltou depois para ver a confirmação.
+const REABRIR_ATE_MS = 30 * 60 * 1000;
+const fimDaJanela = (link) => new Date(Math.min(Date.now() + JANELA_LINK_MS, new Date(link.expira_em).getTime())).toISOString(); // conferência pedida pelo CRM: no máximo 1 a cada 10 s por nota
 const ultimaConferenciaCrm = new Map();
 let conferindoAgora = false;
 
@@ -496,8 +505,7 @@ export async function handlePagarLink(req, res) {
         method: 'PATCH',
         body: JSON.stringify({ status: 'expirado' }),
       });
-      // A pendência vale até o vencimento do link (nunca além dele), e não os 30 min padrão da tabela:
-      // assim o cliente pode pagar horas depois de escolher o valor e o e-mail ainda será aceito.
+      // Janela curta (JANELA_LINK_MS), renovada a cada consulta da página enquanto ela está aberta.
       const ins = await rest('pix_pendentes', {
         method: 'POST',
         headers: { Prefer: 'return=representation' },
@@ -505,7 +513,7 @@ export async function handlePagarLink(req, res) {
           company_id: link.company_id,
           sale_id: `link:${token}`,
           valor_centavos: opcao.valor_centavos,
-          expira_em: new Date(link.expira_em).toISOString(),
+          expira_em: fimDaJanela(link),
         }),
       });
       const nova = Array.isArray(ins.corpo) ? ins.corpo[0] : null;
@@ -523,7 +531,21 @@ export async function handlePagarLink(req, res) {
 
       let pago = pend.status === 'pago';
       if (!pago) {
-        if (pend.status !== 'pendente' || Date.now() >= new Date(pend.expira_em).getTime()) { res.status(200).json({ pago: false }); return; }
+        const linkValido = link.status === 'ativo' && Date.now() < new Date(link.expira_em).getTime();
+        const venceuEm = new Date(pend.expira_em).getTime();
+        const aberta = pend.status === 'pendente' && Date.now() < venceuEm;
+        const podeReabrir = !aberta && linkValido && (pend.status === 'pendente' || pend.status === 'expirado') && Date.now() - venceuEm < REABRIR_ATE_MS;
+        if (!aberta && !podeReabrir) { res.status(200).json({ pago: false, expirou: true }); return; }
+        if (podeReabrir) {
+          // Só reabre se não houver outra tentativa aberta neste link (o cliente pode ter trocado de valor).
+          const outras = await rest(`pix_pendentes?sale_id=eq.${encodeURIComponent(`link:${token}`)}&status=eq.pendente&id=neq.${pend.id}&expira_em=gt.${encodeURIComponent(new Date().toISOString())}&select=id&limit=1`);
+          if (Array.isArray(outras.corpo) && outras.corpo.length) { res.status(200).json({ pago: false, expirou: true }); return; }
+        }
+        // Página aberta = cliente ainda pagando: (re)abre a janela por mais 3 min.
+        await rest(`pix_pendentes?id=eq.${pend.id}&status=in.(pendente,expirado)`, {
+          method: 'PATCH',
+          body: JSON.stringify({ status: 'pendente', expira_em: fimDaJanela(link) }),
+        });
         const ultima = ultimaChecagem.get(pendenteId) || 0;
         if (Date.now() - ultima < INTERVALO_MINIMO_MS) { res.status(200).json({ pago: false }); return; }
         ultimaChecagem.set(pendenteId, Date.now());
