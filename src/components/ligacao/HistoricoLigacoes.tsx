@@ -30,11 +30,14 @@ export const HistoricoLigacoes = ({ onAbrirConversa }: { onAbrirConversa: (phone
     setCarregando(true);
     try {
       const desde = new Date(Date.now() - 30 * 86400000).toISOString();
-      const { data } = await supabase.from('robozinho_knowledge').select('campos, created_at')
+      const { data } = await supabase.from('robozinho_knowledge').select('titulo, campos, created_at')
         .eq('company_id', 'rafa-arts').eq('tipo', 'ligacao').gte('created_at', desde)
         .order('created_at', { ascending: false }).limit(500);
       const mapa = new Map<string, Grupo>();
+      const contadas = new Set<string>(); // a mesma ligação pode ter mais de um registro
       for (const r of (data || []) as any[]) {
+        if (contadas.has(r.titulo)) continue;
+        contadas.add(r.titulo);
         const phone = String(r.campos?.phone || '');
         const chave = phone || `lid:${r.campos?.lid || '?'}`;
         const g = mapa.get(chave) || { chave, phone, nome: '', vezes: [] };

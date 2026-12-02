@@ -866,9 +866,14 @@ export default function App() {
   // oculto e com o celular desligado: cartão no canto superior esquerdo + som 3x + notificação do aparelho.
   useEffect(() => {
     if (!user?.id) return;
+    // O WhatsApp manda vários eventos da MESMA ligação ao mesmo tempo: avisa uma vez por ligação (titulo = id dela).
+    const jaAvisadas = new Set<string>();
     const avisar = async (r: any) => {
       const c = r?.campos || {};
       if (c.status !== 'tocando') return;
+      const idLigacao = String(r.titulo || r.id);
+      if (jaAvisadas.has(idLigacao)) return;
+      jaAvisadas.add(idLigacao);
       if (Date.now() - (Date.parse(c.em) || Date.now()) > 120000) return; // evento atrasado: não toca
       const phone = String(c.phone || '');
       let nome = '';
@@ -886,7 +891,7 @@ export default function App() {
           .eq('company_id', 'rafa-arts').eq('tipo', 'ligacao').eq(`campos->>${chave}`, valor).gte('created_at', inicioDoDia.toISOString());
         vezesHoje = count || 1;
       }
-      setLigacaoAtiva({ id: String(r.id), phone, nome, foto: null, video: !!c.video, inicio: Date.parse(c.em) || Date.now(), vezesHoje });
+      setLigacaoAtiva({ id: idLigacao, phone, nome, foto: null, video: !!c.video, inicio: Date.parse(c.em) || Date.now(), vezesHoje });
       const prefs = getNotificationPrefs();
       if (prefs.som) {
         try {
@@ -907,7 +912,7 @@ export default function App() {
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'robozinho_knowledge', filter: 'company_id=eq.rafa-arts' },
         (p: any) => { if (p.new?.tipo === 'ligacao') avisar(p.new); })
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'robozinho_knowledge', filter: 'company_id=eq.rafa-arts' },
-        (p: any) => { if (p.new?.tipo === 'ligacao' && p.new?.campos?.status === 'encerrada') setLigacaoAtiva(l => l && l.id === String(p.new.id) ? null : l); })
+        (p: any) => { if (p.new?.tipo === 'ligacao' && p.new?.campos?.status === 'encerrada') setLigacaoAtiva(l => l && l.id === String(p.new.titulo) ? null : l); })
       .subscribe();
     return () => { supabase.removeChannel(canal); };
   }, [user?.id]);

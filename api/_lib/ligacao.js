@@ -7,7 +7,7 @@
 //     content_type 'call'): sobe a conversa e cria a notificação do sino.
 // Número oculto (@lid): o WhatsApp novo esconde o telefone. Tenta descobrir pelo próprio evento ou pelo
 // mapa lid → telefone aprendido das mensagens (aprenderLid, chamado pelo webhook).
-import { SUPABASE_URL, COMPANY_ID, supabaseHeaders } from './whatsapp-config.js';
+import { SUPABASE_URL, COMPANY_ID, supabaseHeaders, EVOLUTION_API_URL, EVOLUTION_API_KEY, INSTANCE_NAME } from './whatsapp-config.js';
 import { normalizarTelefoneBR } from './phone.js';
 
 async function rest(caminho, init = {}) {
@@ -31,6 +31,63 @@ export async function aprenderLid(lidJid, telefoneJid) {
   else await rest('robozinho_knowledge', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ company_id: COMPANY_ID, tipo: 'lid_telefone', titulo: lid, conteudo: phone, campos: {}, status: 'approved' }) }).catch(() => null);
 }
 
+// Procura um telefone (...@s.whatsapp.net) em qualquer lugar da resposta da Evolution (o nome do campo
+// muda de versão para versão: remoteJidAlt, senderPn, phoneNumber, jid...). Ignora o próprio número da loja.
+function acharTelefoneNaResposta(dados, ignorar = []) {
+  const vistos = new Set();
+  const pilha = [dados];
+  while (pilha.length) {
+    const v = pilha.pop();
+    if (!v) continue;
+    if (typeof v === 'string') {
+      const m = /^(\d{10,15})@s\.whatsapp\.net$/.exec(v);
+      if (m && !ignorar.includes(m[1])) return m[1];
+      continue;
+    }
+    if (typeof v === 'object' && !vistos.has(v)) {
+      vistos.add(v);
+      for (const x of Array.isArray(v) ? v : Object.values(v)) pilha.push(x);
+    }
+  }
+  return null;
+}
+
+// Pergunta à Evolution quem é o código escondido: no contato (findContacts) e nas mensagens já trocadas
+// com ele (findMessages — a mensagem guarda o telefone verdadeiro junto). Cada tentativa tem 4 s.
+let numeroDaLoja = null; // número do próprio WhatsApp (nunca é "quem ligou")
+async function perguntarEvolution(lidJid) {
+  if (!EVOLUTION_API_URL || !EVOLUTION_API_KEY) return null;
+  const headers = { apikey: EVOLUTION_API_KEY, 'Content-Type': 'application/json' };
+  const lidDigitos = soDigitos(lidJid);
+  if (numeroDaLoja === null) {
+    const r = await fetch(`${EVOLUTION_API_URL}/instance/fetchInstances?instanceName=${INSTANCE_NAME}`, { headers, signal: AbortSignal.timeout(4000) }).catch(() => null);
+    numeroDaLoja = (r && r.ok ? acharTelefoneNaResposta(await r.json().catch(() => null)) : null) || '';
+  }
+  const tentativas = [
+    ['chat/findContacts', { where: { id: lidJid } }],
+    ['chat/findContacts', { where: { remoteJid: lidJid } }],
+    ['chat/findMessages', { where: { key: { remoteJid: lidJid } }, limit: 5 }],
+    ['chat/findChats', { where: { remoteJid: lidJid } }],
+  ];
+  for (const [rota, corpo] of tentativas) {
+    try {
+      const r = await fetch(`${EVOLUTION_API_URL}/${rota}/${INSTANCE_NAME}`, { method: 'POST', headers, body: JSON.stringify(corpo), signal: AbortSignal.timeout(4000) });
+      if (!r.ok) { console.log(`[CRM WEBHOOK] ligação: ${rota} HTTP ${r.status}`); continue; }
+      const dados = await r.json().catch(() => null);
+      // Só aceita registros que sejam DESSE código (se a Evolution ignorar o filtro e devolver tudo,
+      // não pega o telefone de outra pessoa).
+      const lista = Array.isArray(dados) ? dados : (dados?.messages?.records || dados?.records || dados?.contacts || (dados ? [dados] : []));
+      const doLid = lista.filter((x) => JSON.stringify(x || {}).includes(lidDigitos));
+      const achou = acharTelefoneNaResposta(doLid, [numeroDaLoja].filter(Boolean));
+      console.log(`[CRM WEBHOOK] ligação: ${rota} ${achou ? 'achou o telefone' : 'sem telefone'}`);
+      if (achou) return achou;
+    } catch (err) {
+      console.log(`[CRM WEBHOOK] ligação: ${rota} falhou (${err?.message || err})`);
+    }
+  }
+  return null;
+}
+
 async function telefoneDaLigacao(c) {
   const jid = String(c?.from || c?.chatId || '');
   if (jid.endsWith('@s.whatsapp.net')) return { phone: normalizarTelefoneBR(soDigitos(jid)), lid: null };
@@ -42,6 +99,13 @@ async function telefoneDaLigacao(c) {
   if (lid) {
     const m = await rest(`robozinho_knowledge?company_id=eq.${COMPANY_ID}&tipo=eq.lid_telefone&titulo=eq.${lid}&select=conteudo&limit=1`).catch(() => null);
     if (m?.[0]?.conteudo) return { phone: m[0].conteudo, lid };
+    // Ainda não conhecido: pergunta à Evolution e, se achar, guarda para as próximas.
+    const daEvolution = await perguntarEvolution(`${lid}@lid`);
+    if (daEvolution) {
+      const phone = normalizarTelefoneBR(daEvolution);
+      await aprenderLid(`${lid}@lid`, `${phone}@s.whatsapp.net`).catch(() => null);
+      return { phone, lid };
+    }
   }
   return { phone: null, lid };
 }
