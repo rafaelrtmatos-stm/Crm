@@ -46,6 +46,9 @@ import { historicoCompras } from './_lib/historico-compras.js';
 import { buscarReferencias, montarBlocoReferencias, palavrasDoAssunto } from './_lib/referencias.js';
 import { trechosRelevantes, selecionarItens, ultimasLetras } from './_lib/contexto.js';
 
+// Relógio (enviar-agendadas) agora também confere PIX: folga além dos 10 s padrão (igual ao webhook).
+export const config = { maxDuration: 60 };
+
 // IA de texto: Groq (api/_lib/groq-chat.js), com troca automática de modelo se um falhar.
 
 // --- rota=assist (ex api/ai/assist.js) ---
@@ -388,6 +391,12 @@ export default async function handler(req, res) {
     return;
   }
   if (rota === 'enviar-agendadas') {
+    // PIX (link de pagamento e card): confere o e-mail do Nubank a cada minuto enquanto houver pendência aberta.
+    // Antes dependia só da "campainha" do Google Apps Script ou do CRM/página do cliente aberta -- demorava.
+    if (String(req.headers['x-cron-secret'] || '').trim()) {
+      const { conferirPagamentosRelogio } = await import('./_lib/pagar-link.js');
+      await conferirPagamentosRelogio();
+    }
     // Agente de IA: acompanhamento depois de 23h (só faz algo se estiver ligado). Antes do envio das agendadas.
     const { enviarAcompanhamentos } = await import('./_lib/agente.js');
     await enviarAcompanhamentos();
