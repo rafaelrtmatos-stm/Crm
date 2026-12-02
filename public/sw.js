@@ -2,7 +2,7 @@
 // para o sistema continuar abrindo mesmo sem internet.
 // Isso NÃO sincroniza dados (vendas, clientes etc) — só garante que a interface carregue offline.
 
-const CACHE_NAME = 'rafa-arts-shell-v9';
+const CACHE_NAME = 'rafa-arts-shell-v10';
 const OFFLINE_URL = '/';
 
 self.addEventListener('install', (event) => {
@@ -109,7 +109,33 @@ self.addEventListener('notificationclick', (event) => {
           return client.focus();
         }
       }
-      if (self.clients.openWindow) return self.clients.openWindow('/');
+      // CRM fechado (notificação push): abre já na conversa (App.tsx lê ?conversa=).
+      if (self.clients.openWindow) return self.clients.openWindow(phone ? `/?conversa=${encodeURIComponent(phone)}` : '/');
     })
   );
+});
+
+// Notificação PUSH (api/_lib/push.js): chega mesmo com o CRM fechado. Se o CRM estiver aberto e na
+// frente (no computador/Android), ele mesmo já avisa com o cartão/aviso — não duplica. No iPhone sempre
+// mostra (o iOS exige). A tag igual à do aviso do CRM faz uma substituir a outra.
+self.addEventListener('push', (event) => {
+  let d = {};
+  try { d = event.data ? event.data.json() : {}; } catch (e) { d = { titulo: 'Rafa Arts CRM', corpo: event.data ? event.data.text() : '' }; }
+  event.waitUntil((async () => {
+    const ios = /iPhone|iPad|iPod/i.test(self.navigator.userAgent || '');
+    const janelas = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    const crmNaFrente = janelas.some((c) => c.visibilityState === 'visible' && c.focused);
+    if (crmNaFrente && !ios && d.tipo !== 'teste') return;
+    const ligacao = d.tipo === 'ligacao';
+    await self.registration.showNotification(d.titulo || 'Rafa Arts CRM', {
+      body: d.corpo || '',
+      icon: '/icon-192.png',
+      badge: '/icon-192.png',
+      tag: d.tag || undefined,
+      renotify: !!d.tag,
+      requireInteraction: ligacao,
+      vibrate: ligacao ? [500, 250, 500, 250, 500] : [200, 100, 200],
+      data: { phone: d.phone || null },
+    });
+  })());
 });

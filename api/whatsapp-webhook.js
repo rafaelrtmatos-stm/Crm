@@ -948,6 +948,13 @@ export default async function handler(req, res) {
           if (!jaExiste && !ehMinhaMensagem && !ehGrupoMsg) {
             waitUntil(analisarMensagemParaAprendizado({ phone, text, leadId: null }));
           }
+          // Notificação push (celular/PC com o CRM FECHADO) — só conversa individual, mensagem nova do cliente.
+          if (!jaExiste && !ehMinhaMensagem && !ehGrupoMsg) {
+            waitUntil(import('./_lib/push.js').then(({ enviarPush }) => enviarPush({
+              titulo: senderName || phone, corpo: String(text || 'Nova mensagem').slice(0, 140),
+              tag: `msg-${phone}`, phone, tipo: 'mensagem',
+            })).catch(() => null));
+          }
           // Agente de IA (resposta automática): só envia algo se estiver LIGADO e a conversa estiver no
           // modo "Agente de IA" — ver api/_lib/agente.js. Nunca atrasa nem derruba o webhook.
           // Bots (Integrações → Bots) primeiro; se nenhum bot cuidar da conversa, aí o Agente de IA.

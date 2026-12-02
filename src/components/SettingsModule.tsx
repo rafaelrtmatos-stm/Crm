@@ -1,3 +1,4 @@
+import { NotificacaoPushCard } from './NotificacaoPushCard';
 import React, { useState, useEffect } from 'react';
 import { 
   Settings, Building2, Users, CreditCard, Shield, Download, 
@@ -493,6 +494,7 @@ export const SettingsModule: React.FC<SettingsModuleProps> = ({ currentCompany, 
               </button>
             );
           })}
+          <NotificacaoPushCard user={user} />
         </div>
       )}
 
