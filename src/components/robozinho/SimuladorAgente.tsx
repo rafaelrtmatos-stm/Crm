@@ -5,17 +5,39 @@
 //   1. troca a resposta na conversa de teste (o resto da conversa já segue com ela);
 //   2. vira um EXEMPLO no Conhecimento ("Cliente: ... / Resposta ideal: ...") — a IA passa a usar na hora,
 //      no teste e no WhatsApp. Editar de novo a mesma resposta atualiza o mesmo exemplo.
+//
+// Modo ENSINAR (seletor no campo de digitar): a mensagem é uma novidade para o Robozinho, não um cliente.
+// O servidor (api/_lib/ensinar.js) atualiza o conhecimento por assunto e devolve o cartão "Atualizei"
+// (Desfazer / Editar / Atualizar no PDV). Se a novidade for ambígua, o Robozinho pergunta antes de gravar.
+// Mensagens de ensino NÃO entram na conversa que a IA vê no modo Perguntar.
 import React, { useEffect, useRef, useState } from 'react';
-import { Send, RotateCcw, Pencil, Check, X, Loader2, UserRound, Sparkles, Moon, RefreshCw, GraduationCap, Trash2 } from 'lucide-react';
+import { Send, RotateCcw, Pencil, Check, X, Loader2, UserRound, Sparkles, Moon, RefreshCw, GraduationCap, Trash2, MessageCircleQuestion, Undo2, Store, Bot } from 'lucide-react';
 import { GlassCard, cn } from '../SharedUI';
+import { supabase } from '../../supabase';
 import { showAlert, showConfirm } from '../../lib/notify';
 import { salvarConhecimento, excluirConhecimento } from '../../lib/robozinhoAgente';
 
+type Ensino = {
+  acao: 'criar' | 'atualizar';
+  id: string;
+  titulo: string;
+  conteudo: string;
+  mudou: { antes: string; depois: string }[];
+  manteve: string[];
+  anterior: { titulo: string; conteudo: string } | null;
+  campos: Record<string, any>;
+  produto: { id: string; nome: string; precoAtual: number; precoNovo: number } | null;
+  desfeito?: boolean;
+  pdvAtualizado?: boolean;
+};
+
 type Msg = {
   id: string;
-  de: 'cliente' | 'ia';
+  // cliente/ia = conversa de teste (modo Perguntar) · dono/ensino/robo = modo Ensinar
+  de: 'cliente' | 'ia' | 'dono' | 'ensino' | 'robo';
+  ensino?: Ensino;
   texto: string;
-  info?: { encaminharHumano?: boolean; dadosCliente?: Record<string, any>; agendamento?: any; linkPagamento?: boolean; modelo?: string | null; referencias?: { texto: string; data?: string }[] };
+  info?: { encaminharHumano?: boolean; dadosCliente?: Record<string, any>; agendamento?: any; linkPagamento?: boolean; modelo?: string | null; referencias?: { texto: string; data?: string }[]; ensinados?: string[] };
   exemploId?: string;   // exemplo salvo a partir desta resposta
   editada?: boolean;
 };
@@ -32,6 +54,11 @@ export const SimuladorAgente = ({ userId, userName }: { userId?: string; userNam
   const [rascunho, setRascunho] = useState('');
   const [salvando, setSalvando] = useState(false);
   const fim = useRef<HTMLDivElement>(null);
+  const [modo, setModo] = useState<'perguntar' | 'ensinar'>('perguntar');
+  // Pergunta do Robozinho esperando resposta do dono (modo Ensinar).
+  const [pendente, setPendente] = useState<{ novidade: string; pergunta: string } | null>(null);
+  const [editandoEnsino, setEditandoEnsino] = useState<string | null>(null);
+  const [rascunhoEnsino, setRascunhoEnsino] = useState('');
 
   useEffect(() => { fim.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }, [msgs.length, pensando]);
 
@@ -44,7 +71,7 @@ export const SimuladorAgente = ({ userId, userName }: { userId?: string; userNam
       const resp = await fetch('/api/ai?rota=agente-simular', {
         method: 'POST', headers: { 'Content-Type': 'application/json', 'x-user-id': userId || '' },
         body: JSON.stringify({
-          conversa: lista.slice(0, -1).map(m => ({ de: m.de === 'cliente' ? 'cliente' : 'atendente', texto: m.texto })),
+          conversa: lista.slice(0, -1).filter(m => m.de === 'cliente' || m.de === 'ia').map(m => ({ de: m.de === 'cliente' ? 'cliente' : 'atendente', texto: m.texto })),
           mensagem: ultima.texto, nome, fechado,
         }),
       });
@@ -56,13 +83,78 @@ export const SimuladorAgente = ({ userId, userName }: { userId?: string; userNam
     } finally { setPensando(false); }
   };
 
+  const ensinar = async (t: string, lista: Msg[]) => {
+    setPensando(true);
+    try {
+      const resp = await fetch('/api/ai?rota=robozinho-ensinar', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'x-user-id': userId || '' },
+        body: JSON.stringify({ texto: t, autor: userName || 'Dono', pendente }),
+      });
+      const d = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw new Error(d?.error || 'Não foi possível atualizar o conhecimento agora.');
+      if (d.acao === 'perguntar') {
+        setPendente(d.pendente || null);
+        setMsgs([...lista, { id: novoId(), de: 'robo', texto: d.pergunta }]);
+      } else {
+        setPendente(null);
+        setMsgs([...lista, { id: novoId(), de: 'ensino', texto: d.titulo, ensino: d as Ensino }]);
+      }
+    } catch (err: any) {
+      showAlert(err?.message || 'Não foi possível atualizar o conhecimento agora.');
+    } finally { setPensando(false); }
+  };
+
   const enviar = async () => {
     const t = texto.trim();
     if (!t || pensando) return;
     setTexto('');
+    if (modo === 'ensinar') {
+      const lista = [...msgs, { id: novoId(), de: 'dono' as const, texto: t }];
+      setMsgs(lista);
+      await ensinar(t, lista);
+      return;
+    }
     const lista = [...msgs, { id: novoId(), de: 'cliente' as const, texto: t }];
     setMsgs(lista);
     await perguntar(lista);
+  };
+
+  const atualizarEnsino = (id: string, campos: Partial<Ensino>) =>
+    setMsgs(ms => ms.map(x => x.id === id && x.ensino ? { ...x, ensino: { ...x.ensino, ...campos } } : x));
+
+  const desfazerEnsino = async (m: Msg) => {
+    const e = m.ensino;
+    if (!e || e.desfeito) return;
+    if (!(await showConfirm(e.acao === 'criar' ? `Apagar o assunto "${e.titulo}"?` : `Voltar "${e.titulo}" para como estava antes?`))) return;
+    try {
+      if (e.acao === 'criar' || !e.anterior) await excluirConhecimento(e.id);
+      else {
+        const historico = Array.isArray(e.campos?.historico) ? e.campos.historico.slice(1) : [];
+        await salvarConhecimento({ id: e.id, tipo: 'ensinado', titulo: e.anterior.titulo, conteudo: e.anterior.conteudo, campos: { ...e.campos, historico } }, userName);
+      }
+      atualizarEnsino(m.id, { desfeito: true });
+    } catch { showAlert('Não foi possível desfazer.'); }
+  };
+
+  const salvarEdicaoEnsino = async (m: Msg) => {
+    const e = m.ensino;
+    const novo = rascunhoEnsino.trim();
+    if (!e || !novo) { showAlert('O texto não pode ficar vazio.'); return; }
+    try {
+      await salvarConhecimento({ id: e.id, tipo: 'ensinado', titulo: e.titulo, conteudo: novo }, userName);
+      atualizarEnsino(m.id, { conteudo: novo });
+      setEditandoEnsino(null);
+    } catch { showAlert('Não foi possível salvar.'); }
+  };
+
+  const atualizarPdv = async (m: Msg) => {
+    const p = m.ensino?.produto;
+    if (!p) return;
+    const fmt = (v: number) => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+    if (!(await showConfirm(`Mudar o preço de "${p.nome}" no PDV de ${fmt(p.precoAtual)} para ${fmt(p.precoNovo)}?`))) return;
+    const { error } = await supabase.from('produtos').update({ sale_price: p.precoNovo }).eq('id', p.id);
+    if (error) { showAlert('Não foi possível atualizar o PDV.'); return; }
+    atualizarEnsino(m.id, { pdvAtualizado: true });
   };
 
   // Gera de novo a resposta da IA (corta a conversa nela).
@@ -114,7 +206,7 @@ export const SimuladorAgente = ({ userId, userName }: { userId?: string; userNam
         <Sparkles size={16} className="text-emerald-300" />
         <div className="mr-auto">
           <p className="text-sm font-black uppercase tracking-wider text-white">Conversa de teste com o Agente</p>
-          <p className="text-[11px] text-white/50">Igual ao WhatsApp, mas não envia nada. Toque em <b className="text-white/70">Editar</b> numa resposta para corrigir: a IA aprende na hora.</p>
+          <p className="text-[11px] text-white/50">Igual ao WhatsApp, mas não envia nada. <b className="text-white/70">Perguntar</b>: você é o cliente. <b className="text-white/70">Ensinar</b>: conte uma novidade e o Robozinho atualiza o que sabe.</p>
         </div>
         <label className="flex items-center gap-1.5 h-8 px-2 rounded-lg bg-white/5 border border-white/10">
           <UserRound size={12} className="text-white/40" />
@@ -134,13 +226,71 @@ export const SimuladorAgente = ({ userId, userName }: { userId?: string; userNam
         {!msgs.length && (
           <div className="h-full flex flex-col items-center justify-center text-center text-white/40 gap-2 px-6">
             <Sparkles size={22} />
-            <p className="text-sm">Escreva como se fosse um cliente no WhatsApp.</p>
+            <p className="text-sm">Perguntar: escreva como se fosse um cliente no WhatsApp.</p>
             <p className="text-[11px]">Ex.: "Oi, quanto fica um banner 1x2?" · "Vocês fazem adesivo para carro?"</p>
+            <p className="text-sm mt-2">Ensinar: conte uma novidade para o Robozinho.</p>
+            <p className="text-[11px]">Ex.: "Só começamos a arte depois da entrada de 50%."</p>
           </div>
         )}
         {msgs.map(m => m.de === 'cliente' ? (
           <div key={m.id} className="flex justify-end">
             <div className="max-w-[78%] rounded-2xl rounded-tr-sm bg-[#005c4b] text-white text-sm px-3 py-2 whitespace-pre-wrap">{m.texto}</div>
+          </div>
+        ) : m.de === 'dono' ? (
+          <div key={m.id} className="flex justify-end">
+            <div className="max-w-[78%] rounded-2xl rounded-tr-sm bg-amber-900/70 border border-amber-500/30 text-amber-50 text-sm px-3 py-2 whitespace-pre-wrap">
+              <span className="block text-[10px] font-bold text-amber-300 mb-0.5 flex items-center gap-1"><GraduationCap size={11} /> Ensinando</span>
+              {m.texto}
+            </div>
+          </div>
+        ) : m.de === 'robo' ? (
+          <div key={m.id} className="flex justify-start">
+            <div className="max-w-[85%] rounded-2xl rounded-tl-sm bg-[#111b21] border border-amber-500/30 text-white text-sm px-3 py-2 whitespace-pre-wrap">
+              <span className="block text-[10px] font-bold text-amber-300 mb-0.5 flex items-center gap-1"><Bot size={11} /> Robozinho precisa saber</span>
+              {m.texto}
+            </div>
+          </div>
+        ) : m.de === 'ensino' && m.ensino ? (
+          <div key={m.id} className="flex justify-start">
+            <div className={cn('w-full max-w-[92%] rounded-2xl bg-[#111b21] border p-3 space-y-2', m.ensino.desfeito ? 'border-white/10 opacity-60' : 'border-emerald-500/30')}>
+              <p className="text-xs font-black text-emerald-300 flex items-center gap-1.5">
+                <Pencil size={12} /> {m.ensino.desfeito ? 'Desfeito: ' : m.ensino.acao === 'criar' ? 'Aprendi um assunto novo: ' : 'Atualizei: '}{m.ensino.titulo}
+              </p>
+              {m.ensino.mudou.length > 0 && (
+                <div className="space-y-1">
+                  {m.ensino.mudou.map((x, i) => (
+                    <p key={i} className="text-xs">
+                      {x.antes && <span className="text-white/40 line-through mr-1.5">{x.antes}</span>}
+                      {x.antes && <span className="text-white/30 mr-1.5">→</span>}
+                      <span className="text-white font-bold">{x.depois}</span>
+                    </p>
+                  ))}
+                </div>
+              )}
+              {editandoEnsino === m.id ? (
+                <div className="space-y-1.5">
+                  <textarea value={rascunhoEnsino} onChange={e => setRascunhoEnsino(e.target.value)} rows={3} autoFocus className="w-full bg-black/30 rounded-lg p-2 text-xs text-white outline-none resize-y" />
+                  <div className="flex justify-end gap-1.5">
+                    <button type="button" onClick={() => setEditandoEnsino(null)} className="h-7 px-2 rounded-lg text-[11px] font-bold text-white/60 border border-white/10 flex items-center gap-1"><X size={12} /> Cancelar</button>
+                    <button type="button" onClick={() => salvarEdicaoEnsino(m)} className="h-7 px-2.5 rounded-lg text-[11px] font-bold text-slate-950 bg-emerald-400 flex items-center gap-1"><Check size={12} /> Salvar</button>
+                  </div>
+                </div>
+              ) : (
+                <p className="text-[11px] text-white/60 whitespace-pre-wrap"><span className="text-white/40">Fica assim: </span>{m.ensino.conteudo}</p>
+              )}
+              {m.ensino.manteve.length > 0 && <p className="text-[10px] text-white/40">Mantido: {m.ensino.manteve.join(' · ')}</p>}
+              {!m.ensino.desfeito && editandoEnsino !== m.id && (
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  <button type="button" onClick={() => desfazerEnsino(m)} className="h-7 px-2 rounded-lg text-[11px] font-bold text-white/70 hover:text-white border border-white/10 flex items-center gap-1"><Undo2 size={12} /> Desfazer</button>
+                  <button type="button" onClick={() => { setEditandoEnsino(m.id); setRascunhoEnsino(m.ensino!.conteudo); }} className="h-7 px-2 rounded-lg text-[11px] font-bold text-white/70 hover:text-white border border-white/10 flex items-center gap-1"><Pencil size={12} /> Editar</button>
+                  {m.ensino.produto && (
+                    m.ensino.pdvAtualizado
+                      ? <span className="h-7 px-2 rounded-lg text-[11px] font-bold text-emerald-300 border border-emerald-500/30 flex items-center gap-1"><Check size={12} /> PDV atualizado</span>
+                      : <button type="button" onClick={() => atualizarPdv(m)} className="h-7 px-2 rounded-lg text-[11px] font-bold text-emerald-300 hover:text-emerald-200 border border-emerald-500/40 flex items-center gap-1"><Store size={12} /> Atualizar no PDV ({m.ensino.produto.nome})</button>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
         ) : (
           <div key={m.id} className="flex justify-start">
@@ -172,6 +322,9 @@ export const SimuladorAgente = ({ userId, userName }: { userId?: string; userNam
                     Consultou {m.info.referencias.length} resposta{m.info.referencias.length > 1 ? 's' : ''} recente{m.info.referencias.length > 1 ? 's' : ''} da loja
                   </span>
                 )}
+                {m.info?.ensinados && m.info.ensinados.length > 0 && (
+                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-200 border border-emerald-500/30">Usou: {m.info.ensinados.join(', ')}</span>
+                )}
                 {m.editada && <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-200 border border-emerald-500/30">Corrigida{m.exemploId ? ' · salva como exemplo' : ''}</span>}
                 {editando !== m.id && (
                   <>
@@ -192,15 +345,28 @@ export const SimuladorAgente = ({ userId, userName }: { userId?: string; userNam
         <div ref={fim} />
       </div>
 
-      {/* campo */}
-      <div className="flex items-end gap-2 px-3 py-2.5 border-t border-white/10 bg-[#202c33]">
-        <textarea value={texto} onChange={e => setTexto(e.target.value)} rows={1} placeholder="Mensagem do cliente..."
+      {/* campo: Perguntar (você é o cliente) ou Ensinar (novidade para o Robozinho) */}
+      <div className="px-3 pt-2.5 pb-[calc(env(safe-area-inset-bottom,0px)+0.625rem)] border-t border-white/10 bg-[#202c33] space-y-2">
+        <div className="flex gap-1 p-1 rounded-xl bg-[#111b21]">
+          <button type="button" onClick={() => { setModo('perguntar'); setPendente(null); }}
+            className={cn('flex-1 h-8 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-colors', modo === 'perguntar' ? 'bg-emerald-600 text-white' : 'text-white/50 hover:text-white')}>
+            <MessageCircleQuestion size={13} /> Perguntar
+          </button>
+          <button type="button" onClick={() => setModo('ensinar')}
+            className={cn('flex-1 h-8 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-colors', modo === 'ensinar' ? 'bg-amber-700 text-amber-50' : 'text-white/50 hover:text-white')}>
+            <GraduationCap size={13} /> Ensinar
+          </button>
+        </div>
+        <div className="flex items-end gap-2">
+        <textarea value={texto} onChange={e => setTexto(e.target.value)} rows={1}
+          placeholder={modo === 'ensinar' ? (pendente ? 'Responda ao Robozinho...' : 'Escreva a novidade (ex.: o cartão de visita agora é R$ 300 à vista)...') : 'Mensagem do cliente...'}
           onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); enviar(); } }}
-          className="flex-1 bg-[#2a3942] rounded-xl px-3 py-2 text-sm text-white outline-none resize-none max-h-32" />
+          className={cn('flex-1 rounded-xl px-3 py-2 text-sm text-white outline-none resize-none max-h-32', modo === 'ensinar' ? 'bg-amber-950/60 border border-amber-500/30' : 'bg-[#2a3942]')} />
         <button type="button" onClick={enviar} disabled={pensando || !texto.trim()} aria-label="Enviar"
-          className="h-10 w-10 rounded-full bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-slate-950 flex items-center justify-center shrink-0">
+          className={cn('h-10 w-10 rounded-full disabled:opacity-40 text-slate-950 flex items-center justify-center shrink-0', modo === 'ensinar' ? 'bg-amber-400 hover:bg-amber-300' : 'bg-emerald-500 hover:bg-emerald-400')}>
           {pensando ? <Loader2 size={16} className="animate-spin" /> : <Send size={16} />}
         </button>
+        </div>
       </div>
     </GlassCard>
   );

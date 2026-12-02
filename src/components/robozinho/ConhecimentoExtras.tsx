@@ -1,7 +1,7 @@
 // Aba Conhecimento — partes novas: respostas de exemplo, aprendidos automaticamente e arquivos/links.
 // (Os blocos de memória e os produtos do PDV continuam no RobozinhoRafaModule.tsx.)
 import React, { useEffect, useRef, useState } from 'react';
-import { MessageSquareText, Sparkles, Link2, FileUp, Trash2, RefreshCw } from 'lucide-react';
+import { MessageSquareText, Sparkles, Link2, FileUp, Trash2, RefreshCw, GraduationCap } from 'lucide-react';
 import { GlassCard, Button, Badge, cn } from '../SharedUI';
 import { showAlert, showConfirm } from '../../lib/notify';
 import { ListaConhecimento, TituloSecao, inputCls } from './ui';
@@ -148,6 +148,14 @@ const ArquivosELinks = ({ userId }: { userId?: string }) => {
 
 export const ConhecimentoExtras = ({ userId, userName }: { userId?: string; userName?: string }) => (
   <div className="space-y-8">
+    <ListaConhecimento
+      tipo="ensinado" icon={GraduationCap} titulo="Ensinado na conversa" autor={userName}
+      descricao="O que você ensinou no modo Ensinar do Testar Robozinho, por assunto. É o conhecimento mais atual: vale mais que o catálogo e a memória."
+      rotuloTitulo="Assunto" rotuloConteudo="O que vale hoje"
+      placeholderTitulo="Cartão de visita – preço"
+      placeholderConteudo="1000 cartões em couchê 300g: R$ 300 à vista."
+      vazio="Nada ensinado ainda. Use o modo Ensinar no Testar Robozinho ou clique em Adicionar."
+    />
     <ListaConhecimento
       tipo="exemplo" icon={MessageSquareText} titulo="Respostas de exemplo" autor={userName}
       descricao="Perguntas que os clientes fazem e como vocês gostam de responder. O Robozinho usa como modelo."

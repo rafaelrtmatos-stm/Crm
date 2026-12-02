@@ -245,7 +245,7 @@ export function preencherVariaveis(texto: string, h: AgenteConfig['respostaAutom
 // tipo 'agendamento' = pedido de agendamento feito pela IA (campos: tipo, inicio, nome, telefone, status)
 // tipo 'agente_estado' = estado de uma conversa (titulo = telefone; campos: modo, boasVindasEm, ultimoHumanoEm...)
 
-export type TipoConhecimento = 'exemplo' | 'regra' | 'arquivo' | 'empresa' | 'agendamento' | 'agente_estado';
+export type TipoConhecimento = 'exemplo' | 'regra' | 'arquivo' | 'empresa' | 'agendamento' | 'agente_estado' | 'ensinado';
 
 export interface ItemConhecimento {
   id: string;
@@ -274,6 +274,8 @@ export async function salvarConhecimento(item: { id?: string; tipo: TipoConhecim
     campos: item.campos || {}, status: 'approved', updated_at: new Date().toISOString(),
   };
   if (item.id) {
+    // Editar sem mandar `campos` mantém os que já existem (histórico do Ensinar, origem do exemplo...).
+    if (item.campos === undefined) delete payload.campos;
     const { error } = await supabase.from('robozinho_knowledge').update(payload).eq('id', item.id);
     if (error) throw error;
     return item.id;

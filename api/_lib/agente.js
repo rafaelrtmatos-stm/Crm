@@ -16,7 +16,8 @@ import { SUPABASE_URL, COMPANY_ID, supabaseHeaders, EVOLUTION_API_URL, EVOLUTION
 import { carregarConfigRobozinho, carregarConhecimentoExtra, montarBlocoConhecimento } from './conhecimento.js';
 import { gerarTextoGroq } from './groq-chat.js';
 import { historicoCompras } from './historico-compras.js';
-import { buscarReferencias, montarBlocoReferencias } from './referencias.js';
+import { buscarReferencias, montarBlocoReferencias, palavrasDoAssunto } from './referencias.js';
+import { trechosRelevantes, itensRelevantes, ultimasLetras } from './contexto.js';
 
 const FUSO = 'America/Belem'; // mesmo horário de Santarém (UTC-3, sem horário de verão)
 const ESPERA_AGRUPAR_MS = Number(process.env.AGENTE_ESPERA_MS ?? 8000); // cliente costuma mandar várias mensagens seguidas: responde uma vez só
@@ -231,9 +232,12 @@ async function linkPagamentoAberto(phone) {
 }
 
 function montarPrompt({ agente, qr, extra, conversa, mensagem, nome, produtos, dadosCliente, compras, horario, aberto, referencias = '' }) {
+  // Só o que tem a ver com o assunto (limite de tokens da Groq): ver contexto.js.
+  const palavras = palavrasDoAssunto(textosDoCliente(mensagem, conversa), 6);
   const abertoAgora = typeof aberto === 'boolean' ? aberto : (horario ? estaAberto(horario, new Date()) : true);
   const { acoes } = agente;
-  const blocos = (Array.isArray(qr.memory_blocks) ? qr.memory_blocks : []).slice(0, 20).map((b) => `- [${b.title}]: ${b.content}`).join('\n');
+  const blocos = itensRelevantes(Array.isArray(qr.memory_blocks) ? qr.memory_blocks : [], palavras, 2000, (b) => `${b.title} ${b.content}`, (b) => `- [${b.title}]: ${String(b.content || '').slice(0, 600)}`);
+  const produtosEnxutos = itensRelevantes(String(produtos || '').split('\n').filter(Boolean), palavras, 1200, (l) => l, (l) => l);
   const capacidades = [];
   if (acoes.pedirInformacoes.ativo && acoes.pedirInformacoes.campos.length) {
     capacidades.push(`- PEDIR INFORMAÇÕES: ${acoes.pedirInformacoes.quando || 'quando fizer sentido'}, pergunte (uma ou duas por vez) o que ainda falta entre: ${acoes.pedirInformacoes.campos.join(', ')}. Já sabemos: ${JSON.stringify(dadosCliente || {})}. Devolva o que o cliente informou em "dados_cliente".`);
@@ -251,7 +255,7 @@ Responda como uma pessoa da equipe: curto (1 a 3 frases), natural, em português
 ${horario ? `${textoHorario(horario)}\nAgora: ${abertoAgora ? 'ABERTO' : `FECHADO (voltamos ${quandoVolta(horario, new Date())}). Pode atender e adiantar o que der; se precisar da equipe, diga com naturalidade que ela responde quando abrir.`}` : '(não informado)'}
 
 🏢 INFORMAÇÕES DA EMPRESA:
-${qr.company_info || 'Rafa Arts — Comunicação Visual, Gráfica e Personalizados.'}
+${trechosRelevantes(qr.company_info, palavras, 3500) || 'Rafa Arts — Comunicação Visual, Gráfica e Personalizados.'}
 
 ✅ COMO RESPONDER:
 ${qr.positive_script || ''}
@@ -263,9 +267,9 @@ ${qr.negative_script || ''}
 ${blocos || '(vazia)'}
 
 🛒 PRODUTOS E PREÇOS DO PDV:
-${produtos || '(sem produtos cadastrados)'}
+${produtosEnxutos || '(sem produtos cadastrados)'}
 
-${montarBlocoConhecimento(extra, agente.instrucoes)}
+${montarBlocoConhecimento(extra, agente.instrucoes, palavras)}
 
 🧾 HISTÓRICO DE COMPRAS DESTE CLIENTE NO PDV:
 ${compras || '(nenhuma compra encontrada)'}
@@ -274,7 +278,7 @@ ${compras || '(nenhuma compra encontrada)'}
 ${capacidades.join('\n')}
 ${referencias ? `\n${referencias}\n` : ''}
 CONVERSA ATÉ AGORA:
-${conversa || '(primeira mensagem)'}
+${ultimasLetras(conversa, 2500) || '(primeira mensagem)'}
 
 ÚLTIMA MENSAGEM DO CLIENTE${nome ? ` (${nome})` : ''}:
 "${mensagem}"
@@ -428,6 +432,15 @@ export async function enviarAcompanhamentos() {
   }
 }
 
+function ensinadosDoAssunto(extra, mensagem, conversa) {
+  const chaves = palavrasDoAssunto(textosDoCliente(mensagem, conversa), 6).map((p) => p.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase());
+  if (!chaves.length) return [];
+  return (extra?.ensinados || []).filter((i) => {
+    const t = `${i.titulo} ${i.conteudo}`.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    return chaves.some((c) => t.includes(c));
+  }).slice(0, 5).map((i) => i.titulo);
+}
+
 // ---------- simulador (Integrações → Robozinho Rafa → Testar Robozinho) ----------
 // Mesmas instruções, conhecimento e produtos do Agente no WhatsApp, mas NADA é enviado nem gravado.
 // `conversa` = mensagens anteriores [{ de: 'cliente' | 'atendente', texto }]; `mensagem` = a nova do cliente.
@@ -455,5 +468,7 @@ export async function simularAgente({ conversa = [], mensagem, nome = '', fechad
     modelo: resultado?.modelo || null,
     // O que a IA consultou das outras conversas (mostrado no teste para você conferir).
     referencias: refs,
+    // Assuntos ensinados pelo dono que têm a ver com a pergunta (mostrado no teste).
+    ensinados: ensinadosDoAssunto(extra, String(mensagem || ''), historicoTexto),
   };
 }
