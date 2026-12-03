@@ -4753,6 +4753,16 @@ export const ChatPanel = ({
   const [statusMensagemAbertoId, setStatusMensagemAbertoId] = useState<string | null>(null);
   const [imageViewerModal, setImageViewerModal] = useState<{ url: string; caption?: string; fileName?: string } | null>(null);
   const [forwardingMessage, setForwardingMessage] = useState<any | null>(null);
+  // Modo "Selecionar mensagens": marca várias mensagens da conversa e encaminha todas de uma vez.
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedMsgIds, setSelectedMsgIds] = useState<Set<string>>(new Set());
+  const sairModoSelecao = () => { setSelectionMode(false); setSelectedMsgIds(new Set()); };
+  useEffect(() => { setSelectionMode(false); setSelectedMsgIds(new Set()); }, [conversation?.id]);
+  const alternarSelecaoMsg = (id: string) => setSelectedMsgIds(prev => {
+    const novo = new Set(prev);
+    if (novo.has(id)) novo.delete(id); else novo.add(id);
+    return novo;
+  });
   const [enviandoNotaImagem, setEnviandoNotaImagem] = useState(false);
 
   const [messages, setMessages] = useState<any[]>([]);
@@ -8479,8 +8489,9 @@ export const ChatPanel = ({
                 messageToForward={forwardingMessage}
                 currentCompany={currentCompany}
                 user={user}
-                onForwardSuccess={(leadAlvo: any) => {
-                  showAlert(`Mensagem encaminhada com sucesso para ${leadAlvo.contact_name || leadAlvo.full_name || leadAlvo.phone}!`);
+                onForwardSuccess={(leadAlvo: any, total: number = 1) => {
+                  showAlert(`${total > 1 ? `${total} mensagens encaminhadas` : 'Mensagem encaminhada'} com sucesso para ${leadAlvo.contact_name || leadAlvo.full_name || leadAlvo.phone}!`);
+                  sairModoSelecao();
                 }}
               />
             )}
@@ -9194,8 +9205,28 @@ export const ChatPanel = ({
                     const podeEditarOuApagar = podeApagar && !isImage && !isVideo && !isDocument && !isAudio && !isSticker
                       && enviadaHaMs < 15 * 60000;
 
+                    const msgMarcada = selectionMode && selectedMsgIds.has(String(m.id));
                     return (
-                      <div className="px-2 sm:px-4 pb-2.5 sm:pb-3.5">
+                      <div
+                        className={cn(
+                          "px-2 sm:px-4 pb-2.5 sm:pb-3.5 relative transition-colors",
+                          selectionMode && "pl-10 sm:pl-12 cursor-pointer",
+                          msgMarcada && "bg-sky-500/10"
+                        )}
+                        onClickCapture={selectionMode ? (e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          if (!isApagada) alternarSelecaoMsg(String(m.id));
+                        } : undefined}
+                      >
+                      {selectionMode && !isApagada && (
+                        <span className={cn(
+                          "absolute left-3 sm:left-4 top-2 w-5 h-5 rounded-full border-2 flex items-center justify-center pointer-events-none",
+                          msgMarcada ? "bg-sky-500 border-sky-500 text-slate-950" : "border-white/40 bg-black/20"
+                        )}>
+                          {msgMarcada && <Check size={12} strokeWidth={3} />}
+                        </span>
+                      )}
                       <div key={m.id || idx} data-message-id={m.id} className={cn("flex", isOutgoing ? "justify-end" : "justify-start")}>
                         <div className={cn("group space-y-1 relative max-w-full", isOutgoing ? "text-right" : "")}>
                            {/* Ações flutuantes no hover (Copiar, Citar, Editar, Apagar, Salvar Figurinha) */}
@@ -9215,6 +9246,7 @@ export const ChatPanel = ({
                              isStickerSaved={isStickerSalva(m.mediaUrl)}
                              onSaveSticker={() => handleSaveStickerFromMessage(m)}
                              onForward={!isApagada ? () => setForwardingMessage(m) : undefined}
+                             onSelect={!isApagada && !selectionMode ? () => { setSelectionMode(true); setSelectedMsgIds(new Set([String(m.id)])); } : undefined}
                              onReact={!isApagada ? (emoji) => handleReactMessage(m, emoji) : undefined}
                              userReaction={m.reactions?.find((r: any) => r.fromMe === true)?.emoji}
                              isDeleting={deletingWaMessageId === m.id}
@@ -9581,6 +9613,37 @@ export const ChatPanel = ({
                  {/* Bots rodando nesta conversa: canto inferior direito (sobe quando o "Última mensagem" aparece) */}
                  <BotsRodandoChip lista={botsRodando} parar={pararBotsRodando}
                    className={cn('absolute right-4 transition-all', !isAtBottom && chatMessages.length > 0 ? 'bottom-14' : 'bottom-3')} />
+
+                 {/* Barra do modo "Selecionar mensagens" */}
+                 {selectionMode && (
+                   <div className="absolute bottom-0 inset-x-0 z-40 px-3 py-2.5 bg-slate-900/95 backdrop-blur-md border-t border-white/15 flex items-center justify-between gap-3">
+                     <div className="flex items-center gap-2 min-w-0">
+                       <button
+                         type="button"
+                         onClick={sairModoSelecao}
+                         title="Cancelar seleção"
+                         className="w-8 h-8 rounded-xl hover:bg-white/10 text-white/60 hover:text-white flex items-center justify-center cursor-pointer"
+                       >
+                         <X size={18} />
+                       </button>
+                       <span className="text-sm font-bold text-white truncate">
+                         {selectedMsgIds.size} {selectedMsgIds.size === 1 ? 'selecionada' : 'selecionadas'}
+                       </span>
+                     </div>
+                     <button
+                       type="button"
+                       disabled={selectedMsgIds.size === 0}
+                       onClick={() => {
+                         const escolhidas = chatMessages.filter((cm: any) => selectedMsgIds.has(String(cm.id)) && !cm.deletedAt);
+                         if (escolhidas.length > 0) setForwardingMessage(escolhidas);
+                       }}
+                       className="px-4 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 disabled:opacity-40 disabled:pointer-events-none text-slate-950 text-xs font-black flex items-center gap-1.5 cursor-pointer active:scale-95 transition-all"
+                     >
+                       <Forward size={14} />
+                       Encaminhar
+                     </button>
+                   </div>
+                 )}
 
                  {/* Botão singelo para rolar até a última mensagem */}
                  <AnimatePresence>

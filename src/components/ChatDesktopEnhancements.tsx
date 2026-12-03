@@ -39,6 +39,7 @@ import {
   Columns3,
   PanelRightClose,
   Forward,
+  CheckSquare,
   ArrowLeft,
   User,
   Image as ImageIcon,
@@ -353,6 +354,7 @@ export const MessageHoverActions = ({
   onDelete,
   onQuote,
   onForward,
+  onSelect,
   onSaveSticker,
   onReact,
   userReaction,
@@ -374,6 +376,8 @@ export const MessageHoverActions = ({
   onDelete?: () => void;
   onQuote?: (quoteText: string) => void;
   onForward?: () => void;
+  /** Entra no modo "Selecionar mensagens" já com esta mensagem marcada. */
+  onSelect?: () => void;
   onSaveSticker?: () => void;
   onReact?: (emoji: string) => void;
   userReaction?: string;
@@ -411,7 +415,7 @@ export const MessageHoverActions = ({
     }
   };
 
-  if (!effectiveText && !canEditOrDelete && !podeApagar && !onQuote && !onForward && !onSaveSticker && !onReact) return null;
+  if (!effectiveText && !canEditOrDelete && !podeApagar && !onQuote && !onForward && !onSelect && !onSaveSticker && !onReact) return null;
 
   return (
     <>
@@ -549,6 +553,17 @@ export const MessageHoverActions = ({
           </button>
         )}
 
+        {onSelect && (
+          <button
+            type="button"
+            onClick={(e) => { e.stopPropagation(); onSelect(); }}
+            title="Selecionar mensagens"
+            className="w-6 h-6 rounded-full flex items-center justify-center text-white/70 hover:text-sky-400 hover:bg-white/10 active:bg-white/20 transition-colors"
+          >
+            <CheckSquare size={12} />
+          </button>
+        )}
+
         {canEditOrDelete && onEdit && (
           <button
             type="button"
@@ -662,6 +677,17 @@ export const MessageHoverActions = ({
                 >
                   <span className="text-white/90">Encaminhar</span>
                   <Forward size={16} className="text-white/50" />
+                </button>
+              )}
+
+              {onSelect && (
+                <button
+                  type="button"
+                  onClick={() => { onSelect(); setIsActionSheetOpen(false); }}
+                  className="w-full px-4 py-3 flex items-center justify-between hover:bg-white/5 active:bg-white/10 transition-colors text-left"
+                >
+                  <span className="text-white/90">Selecionar mensagens</span>
+                  <CheckSquare size={16} className="text-white/50" />
                 </button>
               )}
 
