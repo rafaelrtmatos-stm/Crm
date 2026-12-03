@@ -8116,6 +8116,10 @@ export const ChatPanel = ({
     }
   };
 
+  // "Segurar a mensagem" no celular abre o menu dela (ver onTouchStart na bolha)
+  const seguraRef = useRef<{ x: number; y: number; timer: number } | null>(null);
+  const [menuSegurado, setMenuSegurado] = useState<{ id: string; n: number } | null>(null);
+
   const handleDeleteWaMessage = async (m: any) => {
     if (!(await showConfirm('Apagar esta mensagem para todos? O cliente vai deixar de vê-la no WhatsApp.'))) return;
     setDeletingWaMessageId(m.id);
@@ -9176,8 +9180,12 @@ export const ChatPanel = ({
                     const isEditando = editingWaMessageId === m.id;
                     // Texto/mídia editáveis pelo botão do CRM: só as MINHAS mensagens de texto puro
                     // (sem mídia), não apagadas e com whatsapp_message_id (ver api/whatsapp-edit-message.js).
-                    const podeEditarOuApagar = isOutgoing && !m.isNote && !isApagada && !!m.whatsappMessageId
-                      && !isImage && !isVideo && !isDocument && !isAudio && !isSticker;
+                    // Apagar para todos: qualquer mensagem MINHA (texto, foto, vídeo, arquivo, áudio, figurinha).
+                    const podeApagar = isOutgoing && !m.isNote && !isApagada && !!m.whatsappMessageId;
+                    // Editar: só texto, e só nos primeiros 15 min (limite do próprio WhatsApp).
+                    const enviadaHaMs = Date.now() - (parseMsgDate(m.createdAt)?.getTime?.() || 0);
+                    const podeEditarOuApagar = podeApagar && !isImage && !isVideo && !isDocument && !isAudio && !isSticker
+                      && enviadaHaMs < 15 * 60000;
 
                     return (
                       <div className="px-2 sm:px-4 pb-2.5 sm:pb-3.5">
@@ -9191,6 +9199,8 @@ export const ChatPanel = ({
                              fileName={m.fileName}
                              isOutgoing={isOutgoing}
                              canEditOrDelete={podeEditarOuApagar && !isEditando}
+                             canDelete={podeApagar && !isEditando}
+                             abrirMenu={menuSegurado?.id === m.id ? menuSegurado.n : 0}
                              onEdit={() => handleStartEditWaMessage(m)}
                              onDelete={() => handleDeleteWaMessage(m)}
                              onQuote={() => handleQuoteMessage(m)}
@@ -9209,8 +9219,24 @@ export const ChatPanel = ({
                                  handleQuoteMessage(m);
                                }
                              }}
+                             // Celular: segurar a mensagem ~0,5 s abre o menu (Responder, Copiar, Editar, Apagar...)
+                             onTouchStart={(e) => {
+                               if (isApagada || isEditando || e.touches.length !== 1) return;
+                               const t = e.touches[0];
+                               seguraRef.current = { x: t.clientX, y: t.clientY, timer: window.setTimeout(() => {
+                                 seguraRef.current = null;
+                                 try { (navigator as any).vibrate?.(15); } catch { /* */ }
+                                 setMenuSegurado(prev => ({ id: m.id, n: (prev?.n || 0) + 1 }));
+                               }, 500) };
+                             }}
+                             onTouchMove={(e) => {
+                               const s0 = seguraRef.current; const t = e.touches[0];
+                               if (s0 && t && Math.hypot(t.clientX - s0.x, t.clientY - s0.y) > 10) { clearTimeout(s0.timer); seguraRef.current = null; }
+                             }}
+                             onTouchEnd={() => { if (seguraRef.current) { clearTimeout(seguraRef.current.timer); seguraRef.current = null; } }}
+                             onContextMenu={(e) => { if (window.matchMedia?.('(pointer: coarse)').matches) e.preventDefault(); }}
                              className={cn(
-                             "max-w-[92%] sm:max-w-[85%] rounded-2xl text-xs text-slate-800 leading-relaxed transition-shadow cursor-default select-text break-words relative",
+                             "max-w-[92%] sm:max-w-[85%] rounded-2xl text-xs text-slate-800 leading-relaxed transition-shadow cursor-default select-none [-webkit-touch-callout:none] sm:select-text break-words relative",
                              highlightedMessageId && String(highlightedMessageId) === String(m.id) && "ring-2 ring-amber-400 shadow-lg shadow-amber-400/40 animate-pulse",
                              isSticker && !isApagada
                                ? "p-0"
