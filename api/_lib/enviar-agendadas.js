@@ -116,9 +116,16 @@ export async function handleEnviarAgendadas(req, res) {
         headers: { 'Content-Type': 'application/json', 'x-cron-secret': segredo },
         body: JSON.stringify({
           phone: msg.phone,
-          text: msg.text,
+          text: msg.text || undefined,
           senderName: msg.created_by || 'Sistema',
           leadId: msg.lead_id || null,
+          // Agendada com foto/vídeo/arquivo: vai junto, com o texto como legenda
+          ...(msg.media_url ? {
+            mediaUrl: msg.media_url,
+            mediaType: msg.media_type || 'document',
+            fileName: msg.file_name || undefined,
+            mimeType: msg.media_mime_type || undefined,
+          } : {}),
         }),
         signal: AbortSignal.timeout(tempo),
       });
