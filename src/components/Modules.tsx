@@ -25447,12 +25447,14 @@ export const POSModule = ({ currentCompany, addPendingOrder }: { currentCompany:
         title={settlingOrder ? `Quitar Débito — Pedido #${settlingOrder.id.slice(-8).toUpperCase()}` : editingFullOrder ? `Salvar Alterações — Pedido #${editingFullOrder.id.slice(-8).toUpperCase()}` : "Finalizar Venda / Fechar Nota"}
         size={settlingOrder ? "lg" : "xl"}
         className={cn(
-          "max-h-[96vh] my-auto",
+          // Altura = parte visível da tela (o Modal já limita com a área segura); 96vh passava da tela no iPhone
+          "sm:max-h-[96vh] my-auto",
           (settlingOrder || !editingFullOrder) && "max-w-4xl w-full mx-auto"
         )}
         contentClassName="min-h-0"
       >
-        <div className="flex-1 min-h-0 flex flex-col justify-between overflow-hidden gap-1.5 sm:gap-2.5">
+        {/* Celular: o conteúdo rola e a barra de botões fica grudada embaixo (antes ficava cortada) */}
+        <div className="flex-1 min-h-0 flex flex-col justify-between overflow-y-auto sm:overflow-hidden gap-1.5 sm:gap-2.5">
            {/* Top Info Bar: Customer & Summary combined */}
            <div className="space-y-1.5 shrink-0">
               {/* grid-cols-3 no desktop quando tem o card de Lucro Previsto (admin), senão os 2 primeiros
@@ -26258,10 +26260,10 @@ export const POSModule = ({ currentCompany, addPendingOrder }: { currentCompany:
            </div>
 
            {/* Bottom Action Bar (ALWAYS VISIBLE - NO SCROLL) */}
-           <div className="flex gap-2 pt-1.5 border-t border-white/5 shrink-0">
+           <div className="sticky bottom-0 z-10 -mx-1 px-1 pb-0.5 bg-[#1a2333] sm:bg-transparent sm:static sm:mx-0 sm:px-0 sm:pb-0 flex gap-2 pt-2 sm:pt-1.5 border-t border-white/10 sm:border-white/5 shrink-0">
               <button
                 type="button"
-                className="flex-1 h-9 sm:h-10 text-[8.5px] sm:text-[9px] uppercase font-bold tracking-wider bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 rounded-xl transition-all cursor-pointer active:scale-98 flex items-center justify-center"
+                className="flex-1 h-12 sm:h-10 text-[8.5px] sm:text-[9px] uppercase font-bold tracking-wider bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 rounded-xl transition-all cursor-pointer active:scale-98 flex items-center justify-center"
                 onClick={() => {
                   setIsPaymentModalOpen(false);
                   if (settlingOrder) {
@@ -26281,7 +26283,7 @@ export const POSModule = ({ currentCompany, addPendingOrder }: { currentCompany:
                 <button 
                   type="button"
                   disabled={isFinalizingSale}
-                  className={`flex-[2] h-9 sm:h-10 bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 rounded-xl text-[9px] sm:text-[9.5px] font-bold uppercase tracking-wider gap-2 cursor-pointer transition-all active:scale-98 flex items-center justify-center shadow-xs ${isFinalizingSale ? 'opacity-50 cursor-not-allowed pointer-events-none' : ''}`}
+                  className={`flex-[2] h-12 sm:h-10 bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 rounded-xl text-[9px] sm:text-[9.5px] font-bold uppercase tracking-wider gap-2 cursor-pointer transition-all active:scale-98 flex items-center justify-center shadow-xs ${isFinalizingSale ? 'opacity-50 cursor-not-allowed pointer-events-none' : ''}`}
                   onClick={() => handleFinalize(true)}
                 >
                    {isFinalizingSale ? <Loader2 size={15} className="animate-spin" /> : <Clock size={15} />}
@@ -26298,7 +26300,7 @@ export const POSModule = ({ currentCompany, addPendingOrder }: { currentCompany:
                 <button 
                   type="button"
                   disabled={isFinalizingSale}
-                  className={`flex-[2] h-9 sm:h-10 bg-primary-500/25 hover:bg-primary-500/35 text-primary-300 border border-primary-500/40 rounded-xl text-[9px] sm:text-[9.5px] font-bold uppercase tracking-wider gap-1.5 cursor-pointer transition-all active:scale-98 flex items-center justify-center shadow-xs ${isFinalizingSale ? 'opacity-50 cursor-not-allowed pointer-events-none' : ''}`}
+                  className={`flex-[2] h-12 sm:h-10 bg-primary-500/25 hover:bg-primary-500/35 text-primary-300 border border-primary-500/40 rounded-xl text-[9px] sm:text-[9.5px] font-bold uppercase tracking-wider gap-1.5 cursor-pointer transition-all active:scale-98 flex items-center justify-center shadow-xs ${isFinalizingSale ? 'opacity-50 cursor-not-allowed pointer-events-none' : ''}`}
                   onClick={() => handleFinalize(false)}
                 >
                    {isFinalizingSale ? <Loader2 size={15} className="animate-spin" /> : <CheckCircle2 size={15} />}
@@ -26325,7 +26327,8 @@ export const POSModule = ({ currentCompany, addPendingOrder }: { currentCompany:
        title={lastFinalizedOrder?.status === 'pending' ? 'Entrada Salva / Nota Aberta 📝' : 'Venda Finalizada 🎉'}
        size="lg"
      >
-       <div className="space-y-3 py-1 flex flex-col min-h-0 flex-1 overflow-hidden">
+       {/* Rola no celular: os botões (Enviar Recibo, Imprimir...) ficavam escondidos embaixo */}
+       <div className="space-y-3 py-1 flex flex-col min-h-0 flex-1 overflow-y-auto overscroll-contain">
           <div className="flex items-center gap-4 p-3 sm:p-4 bg-white/5 rounded-3xl border border-white/10 shrink-0">
              <div className="w-11 h-11 sm:w-12 sm:h-12 bg-emerald-500/20 text-emerald-500 rounded-2xl flex items-center justify-center shadow-xl shadow-emerald-500/20 shrink-0">
                 <Check size={22} />
@@ -27006,17 +27009,18 @@ export const POSModule = ({ currentCompany, addPendingOrder }: { currentCompany:
                </div>
              )}
 
-             {/* Botões */}
-             <div className="flex items-center justify-end gap-3 pt-3 border-t border-white/10">
+             {/* Botões: no celular ficam grudados embaixo enquanto rola (antes ficavam escondidos) */}
+             <div className="sticky bottom-0 z-10 -mx-2 sm:mx-0 px-2 sm:px-0 pb-1 sm:pb-0 bg-[#1a2333] sm:bg-transparent grid grid-cols-[1fr_2fr] sm:flex sm:items-center sm:justify-end gap-2 sm:gap-3 pt-3 border-t border-white/10">
                <Button
                  variant="ghost"
                  disabled={enviandoReciboWhatsApp}
+                 className="min-h-11 sm:min-h-0"
                  onClick={() => setReceiptRecipientModal(null)}
                >
                  Cancelar
                </Button>
                <Button
-                 className="bg-emerald-500 hover:bg-emerald-400 text-slate-900 font-black gap-2 shadow-lg shadow-emerald-500/20 active:scale-95 transition-all disabled:opacity-50"
+                 className="min-h-11 sm:min-h-0 bg-emerald-500 hover:bg-emerald-400 text-slate-900 font-black gap-2 shadow-lg shadow-emerald-500/20 active:scale-95 transition-all disabled:opacity-50"
                  disabled={!podeEnviar || enviandoReciboWhatsApp}
                  onClick={() => {
                    executeSendReceipt(
