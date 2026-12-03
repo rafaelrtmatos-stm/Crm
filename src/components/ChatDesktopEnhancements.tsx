@@ -347,6 +347,8 @@ export const MessageHoverActions = ({
   fileName,
   isOutgoing,
   canEditOrDelete,
+  canDelete: canDeleteProp,
+  abrirMenu = 0,
   onEdit,
   onDelete,
   onQuote,
@@ -364,6 +366,10 @@ export const MessageHoverActions = ({
   fileName?: string;
   isOutgoing: boolean;
   canEditOrDelete: boolean;
+  /** Apagar para todos (vale também para foto/vídeo/arquivo/áudio). Sem isso, segue canEditOrDelete. */
+  canDelete?: boolean;
+  /** Muda de valor (> 0) para abrir o menu de opções -- usado pelo "segurar a mensagem" no celular. */
+  abrirMenu?: number;
   onEdit?: () => void;
   onDelete?: () => void;
   onQuote?: (quoteText: string) => void;
@@ -377,6 +383,8 @@ export const MessageHoverActions = ({
 }) => {
   const [copied, setCopied] = useState(false);
   const [isActionSheetOpen, setIsActionSheetOpen] = useState(false);
+  const podeApagar = canDeleteProp ?? canEditOrDelete;
+  useEffect(() => { if (abrirMenu > 0) setIsActionSheetOpen(true); }, [abrirMenu]);
   const [showReactionStrip, setShowReactionStrip] = useState(false);
   const [showMoreEmojis, setShowMoreEmojis] = useState(false);
 
@@ -403,7 +411,7 @@ export const MessageHoverActions = ({
     }
   };
 
-  if (!effectiveText && !canEditOrDelete && !onQuote && !onForward && !onSaveSticker && !onReact) return null;
+  if (!effectiveText && !canEditOrDelete && !podeApagar && !onQuote && !onForward && !onSaveSticker && !onReact) return null;
 
   return (
     <>
@@ -552,7 +560,7 @@ export const MessageHoverActions = ({
           </button>
         )}
 
-        {canEditOrDelete && onDelete && (
+        {podeApagar && onDelete && (
           <button
             type="button"
             onClick={(e) => { e.stopPropagation(); onDelete(); }}
@@ -679,7 +687,7 @@ export const MessageHoverActions = ({
                 </button>
               )}
 
-              {canEditOrDelete && onDelete && (
+              {podeApagar && onDelete && (
                 <button
                   type="button"
                   onClick={() => { onDelete(); setIsActionSheetOpen(false); }}
