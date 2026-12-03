@@ -2,7 +2,10 @@
 // para o sistema continuar abrindo mesmo sem internet.
 // Isso NÃO sincroniza dados (vendas, clientes etc) — só garante que a interface carregue offline.
 
-const CACHE_NAME = 'rafa-arts-shell-v10';
+const CACHE_NAME = 'rafa-arts-shell-v11';
+// Recado do toque na notificação para o app (ver App.tsx, lerRecadoNotificacao)
+const CACHE_RECADO = 'crm-recado';
+const URL_RECADO = '/__abrir-conversa';
 const OFFLINE_URL = '/';
 
 self.addEventListener('install', (event) => {
@@ -19,7 +22,7 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+      Promise.all(keys.filter((k) => k !== CACHE_NAME && k !== CACHE_RECADO).map((k) => caches.delete(k)))
     ).then(() => self.clients.claim())
   );
 });
@@ -101,8 +104,12 @@ self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const phone = event.notification.data && event.notification.data.phone;
   const messageId = event.notification.data && event.notification.data.messageId;
+  // No iPhone, com o app em segundo plano, o postMessage às vezes chega antes de a página "acordar" e se
+  // perde -- o app voltava na última conversa aberta. Por isso também deixa um recado guardado
+  // (Cache Storage), que o app lê quando volta para a frente.
+  const recado = caches.open(CACHE_RECADO).then((c) => c.put(URL_RECADO, new Response(JSON.stringify({ phone, messageId, em: Date.now() }), { headers: { 'Content-Type': 'application/json' } }))).catch(() => {});
   event.waitUntil(
-    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+    recado.then(() => self.clients.matchAll({ type: 'window', includeUncontrolled: true })).then((clientList) => {
       for (const client of clientList) {
         if ('focus' in client) {
           client.postMessage({ type: 'open-message-notification', phone, messageId });
