@@ -26829,7 +26829,7 @@ export const POSModule = ({ currentCompany, addPendingOrder }: { currentCompany:
            size="md"
            className="max-w-lg mx-auto rounded-2xl sm:rounded-3xl p-3 sm:p-5"
          >
-           <div className="space-y-4 p-2 sm:p-3">
+           <div className="space-y-4 p-2 sm:p-3 min-w-0">
              {/* Resumo do Pedido */}
              <div className="bg-slate-900/80 border border-white/10 rounded-2xl p-3 sm:p-4 flex items-center justify-between gap-3">
                <div className="min-w-0">
@@ -26924,7 +26924,7 @@ export const POSModule = ({ currentCompany, addPendingOrder }: { currentCompany:
                          const found = WA_COUNTRIES.find(c => c.code === e.target.value) || WA_COUNTRIES[0];
                          setReceiptRecipientModal(prev => prev ? { ...prev, country: found } : null);
                        }}
-                       className="h-11 max-w-[10rem] bg-white/5 border border-white/10 rounded-xl pl-3 pr-7 text-sm text-white appearance-none focus:outline-none focus:border-primary-500 cursor-pointer"
+                       className="h-11 max-w-[7.5rem] sm:max-w-[10rem] bg-white/5 border border-white/10 rounded-xl pl-3 pr-7 text-sm text-white appearance-none focus:outline-none focus:border-primary-500 cursor-pointer"
                      >
                        {WA_COUNTRIES.map(c => (
                          <option key={c.code} value={c.code} className="bg-slate-900">
@@ -26942,7 +26942,7 @@ export const POSModule = ({ currentCompany, addPendingOrder }: { currentCompany:
                        setReceiptRecipientModal(prev => prev ? { ...prev, phone: val } : null);
                      }}
                      placeholder="Ex: 93 99233-2012 (Encarregado)"
-                     className="flex-1 h-11 bg-white/5 border border-white/10 rounded-xl px-4 text-sm text-white placeholder-white/30 focus:outline-none focus:border-primary-500 font-mono"
+                     className="flex-1 min-w-0 w-0 h-11 bg-white/5 border border-white/10 rounded-xl px-3 sm:px-4 text-sm text-white placeholder-white/30 focus:outline-none focus:border-primary-500 font-mono"
                    />
                  </div>
                  <p className="text-[10px] text-white/40 mt-1">
