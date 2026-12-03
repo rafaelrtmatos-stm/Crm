@@ -1742,6 +1742,9 @@ export default function App() {
   // abrir por telefone ja abre o grupo. `messageId` e a mensagem que gerou a notificacao: o
   // ChatPanel (Modules.tsx) rola ate ela e a destaca, em vez de cair no fim da conversa.
   const openNotificationLead = async (phone?: string | null, messageId?: string | null, notif?: NotificacaoPendente | null) => {
+    // Mesmo toque repetido / mesmo lead do pedido anterior: zera antes, para o pedido novo sempre disparar
+    // (antes, um pedido que não foi consumido deixava o sininho "travado" até atualizar a página).
+    setPendingOpenLeadId(null);
     setPendingOpenMessageId(messageId || null);
     if (messageId) {
       // Se a conversa nao chegar a abrir (lead nao encontrado), nao deixa o alvo preso pra
@@ -1759,7 +1762,7 @@ export default function App() {
     // Resultado: 'achou' | 'nao-existe' | 'erro'.
     const findAndSelectLead = async (): Promise<'achou' | 'nao-existe' | 'erro'> => {
       const { ids, erro } = await buscarLeadsDaConversa(phone, notif?.leadId);
-      if (ids[0]) { setPendingOpenLeadId(ids[0]); return 'achou'; }
+      if (ids[0]) { const id = ids[0]; setTimeout(() => setPendingOpenLeadId(id), 0); return 'achou'; }
       if (erro) { console.warn('Erro ao localizar lead da notificação:', erro); return 'erro'; }
       return 'nao-existe';
     };
@@ -1790,12 +1793,39 @@ export default function App() {
   // aberta e aqui abrimos a conversa, igual o onclick da Notification antiga fazia.
   useEffect(() => {
     if (!('serviceWorker' in navigator)) return;
+    let ultimoAberto = { chave: '', em: 0 };
+    const abrir = (phone?: string | null, messageId?: string | null) => {
+      const chave = `${phone || ''}|${messageId || ''}`;
+      if (chave === ultimoAberto.chave && Date.now() - ultimoAberto.em < 5000) return; // recado + postMessage do mesmo toque
+      ultimoAberto = { chave, em: Date.now() };
+      openNotificationLead(phone, messageId);
+    };
     const onSwMessage = (event: MessageEvent) => {
       if (event.data?.type !== 'open-message-notification') return;
-      openNotificationLead(event.data.phone, event.data.messageId);
+      abrir(event.data.phone, event.data.messageId);
     };
+    // Recado deixado pelo public/sw.js no toque da notificação (vale quando o postMessage se perde no iPhone)
+    const lerRecadoNotificacao = async () => {
+      try {
+        if (!('caches' in window)) return;
+        const cache = await caches.open('crm-recado');
+        const resp = await cache.match('/__abrir-conversa');
+        if (!resp) return;
+        await cache.delete('/__abrir-conversa');
+        const r = await resp.json();
+        if (r?.em && Date.now() - r.em < 2 * 60000) abrir(r.phone, r.messageId);
+      } catch { /* sem Cache Storage: segue só com o postMessage */ }
+    };
+    const aoVoltar = () => { if (document.visibilityState === 'visible') void lerRecadoNotificacao(); };
     navigator.serviceWorker.addEventListener('message', onSwMessage);
-    return () => navigator.serviceWorker.removeEventListener('message', onSwMessage);
+    document.addEventListener('visibilitychange', aoVoltar);
+    window.addEventListener('focus', aoVoltar);
+    void lerRecadoNotificacao();
+    return () => {
+      navigator.serviceWorker.removeEventListener('message', onSwMessage);
+      document.removeEventListener('visibilitychange', aoVoltar);
+      window.removeEventListener('focus', aoVoltar);
+    };
   }, []);
   // CRM aberto pelo toque numa notificação push com o CRM fechado (public/sw.js abre /?conversa=telefone).
   useEffect(() => {

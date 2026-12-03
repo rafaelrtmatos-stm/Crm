@@ -14539,12 +14539,22 @@ export const MessagesModule = ({ currentCompany, user, preselectedLeadId }: { cu
   // duplica: so consome o pedido -- o ChatPanel reposiciona na mensagem-alvo (pendingOpenMessageId)
   // e o realtime atualiza mensagens e contador. Abrir a conversa NAO resolve a notificacao.
   useEffect(() => {
-    if (!pendingOpenLeadId || leads.length === 0) return;
+    if (!pendingOpenLeadId) return;
+    const abrirAlvo = (target: any) => {
+      const clientName = (target.contactName || target.fullName || target.whatsappName || target.phone || 'Cliente').trim();
+      if (selectedChat?.id !== target.id) setSelectedChat({ ...target, name: clientName });
+      setPendingOpenLeadId(null);
+    };
     const target = leads.find(l => l.id === pendingOpenLeadId);
-    if (!target) return;
-    const clientName = (target.contactName || target.fullName || target.whatsappName || target.phone || 'Cliente').trim();
-    if (selectedChat?.id !== target.id) setSelectedChat({ ...target, name: clientName });
-    setPendingOpenLeadId(null);
+    if (target) { abrirAlvo(target); return; }
+    // A lista só carrega as 50 mais recentes por vez: conversa fora dela vem direto do banco
+    // (antes o pedido ficava parado e a tela continuava na conversa anterior).
+    const alvoId = pendingOpenLeadId;
+    let ativo = true;
+    supabase.from('leads').select('*').eq('id', alvoId).maybeSingle().then(({ data }) => {
+      if (ativo && data) abrirAlvo(mapLeadRow(data));
+    });
+    return () => { ativo = false; };
   }, [pendingOpenLeadId, leads]);
 
   // O som de notificação de mensagem nova (incoming) e a notificação nativa do

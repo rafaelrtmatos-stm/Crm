@@ -2,7 +2,8 @@
 // Agrupa por contato (nome, quantas vezes, última hora); tocar no contato mostra os horários.
 // Fonte: robozinho_knowledge tipo 'ligacao' (gravadas por api/_lib/ligacao.js), últimos 30 dias —
 // inclui número oculto (agrupado pelo id escondido, "Ligação de contato desconhecido").
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Phone, PhoneMissed, PhoneIncoming, ChevronDown, MessageCircle, Loader2 } from 'lucide-react';
 import { supabase } from '../../supabase';
 import { cn } from '../SharedUI';
@@ -26,6 +27,27 @@ export const HistoricoLigacoes = ({ onAbrirConversa }: { onAbrirConversa: (phone
   const [novas, setNovas] = useState(0);          // chamadas PERDIDAS desde a última vez que abriu
   const [tocando, setTocando] = useState<string | null>(null); // id da ligação tocando agora
   const ref = useRef<HTMLDivElement>(null);
+  // Painel por portal + fixed (igual ao sino): dentro do topo ele saía pela esquerda no celular e ficava cortado.
+  const painelRef = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<{ top: number; left: number; width: number; maxHeight: number } | null>(null);
+  useLayoutEffect(() => {
+    if (!aberto) return;
+    const calcular = () => {
+      const btn = ref.current;
+      if (!btn) return;
+      const r = btn.getBoundingClientRect();
+      const margem = 12;
+      const largura = Math.min(340, window.innerWidth - margem * 2);
+      const left = Math.min(Math.max(margem, r.right - largura), window.innerWidth - largura - margem);
+      const top = r.bottom + 8;
+      const alturaTela = window.visualViewport?.height || window.innerHeight;
+      setPos({ top, left, width: largura, maxHeight: Math.max(180, alturaTela - top - margem - 44) });
+    };
+    calcular();
+    window.addEventListener('resize', calcular);
+    window.visualViewport?.addEventListener('resize', calcular);
+    return () => { window.removeEventListener('resize', calcular); window.visualViewport?.removeEventListener('resize', calcular); };
+  }, [aberto]);
 
   const carregar = async () => {
     setCarregando(true);
@@ -96,7 +118,7 @@ export const HistoricoLigacoes = ({ onAbrirConversa }: { onAbrirConversa: (phone
   // Fecha ao clicar fora.
   useEffect(() => {
     if (!aberto) return;
-    const fora = (e: PointerEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) setAberto(false); };
+    const fora = (e: PointerEvent) => { const alvo = e.target as Node; if (ref.current?.contains(alvo) || painelRef.current?.contains(alvo)) return; setAberto(false); };
     document.addEventListener('pointerdown', fora, true);
     return () => document.removeEventListener('pointerdown', fora, true);
   }, [aberto]);
@@ -122,10 +144,10 @@ export const HistoricoLigacoes = ({ onAbrirConversa }: { onAbrirConversa: (phone
       </button>
       <style>{`@keyframes ligacaoVibra { 0%,100% { transform: rotate(0) } 10%,30%,50% { transform: rotate(-14deg) } 20%,40%,60% { transform: rotate(14deg) } 70% { transform: rotate(0) } }
         .ligacao-vibrando { animation: ligacaoVibra 1s ease-in-out infinite; }`}</style>
-      {aberto && (
-        <div className="absolute right-0 mt-2 bg-[#1a2333]/95 backdrop-blur-3xl rounded-2xl shadow-2xl border border-white/10 p-2 z-[60]" style={{ width: 300, maxWidth: 'calc(100vw - 24px)' }}>
-          <p className="px-2 py-1.5 text-[10px] font-black uppercase tracking-widest text-white/50">Ligações recebidas · 30 dias</p>
-          <div className="max-h-[60vh] overflow-y-auto">
+      {aberto && pos && createPortal(
+        <div ref={painelRef} className="fixed bg-[#1a2333]/95 backdrop-blur-3xl rounded-2xl shadow-2xl border border-white/10 p-2 z-[400] flex flex-col" style={{ top: pos.top, left: pos.left, width: pos.width }}>
+          <p className="shrink-0 px-2 py-1.5 text-[10px] font-black uppercase tracking-widest text-white/50">Ligações recebidas · 30 dias</p>
+          <div className="overflow-y-auto overscroll-contain" style={{ maxHeight: pos.maxHeight }}>
             {carregando && !grupos.length && <p className="text-xs text-white/40 p-3 flex items-center gap-2"><Loader2 size={12} className="animate-spin" /> Carregando...</p>}
             {!carregando && !grupos.length && <p className="text-xs text-white/40 p-3">Nenhuma ligação ainda.</p>}
             {grupos.map(g => {
@@ -154,7 +176,8 @@ export const HistoricoLigacoes = ({ onAbrirConversa }: { onAbrirConversa: (phone
               );
             })}
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );
