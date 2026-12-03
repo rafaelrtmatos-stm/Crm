@@ -878,17 +878,20 @@ export default function App() {
     const jaAvisadas = new Set<string>();
     // Ligações que já pararam de tocar: um "tocando" atrasado (cópia fora de ordem) não reabre o cartão.
     const encerradas = new Set<string>();
-    const encerrar = (r: any) => {
-      const idLigacao = String(r?.titulo || r?.id);
-      encerradas.add(idLigacao);
-      setLigacaoAtiva(l => l && l.id === idLigacao ? null : l);
+    // O cartão só AVISA (atende-se no celular): aparece por UMA volta do toque (public/sounds/chamada.mp3,
+    // ~10 s) e some sozinho -- dure a ligação mais ou menos que isso. Depois fica a chamada perdida na lista
+    // de ligações. "Ver conversa" e "Dispensar" fecham antes.
+    const duracaoToque = () => {
+      const d = toqueChamadaRef.current?.duration;
+      return (Number.isFinite(d) && d! > 1 ? d! * 1000 : 10000) + 300;
     };
+    const encerrar = (r: any) => { encerradas.add(String(r?.titulo || r?.id)); };
     const avisar = async (r: any) => {
       const c = r?.campos || {};
       if (c.status === 'encerrada') { encerrar(r); return; }
       if (c.status !== 'tocando') return;
       const idLigacao = String(r.titulo || r.id);
-      if (jaAvisadas.has(idLigacao) || encerradas.has(idLigacao)) return;
+      if (jaAvisadas.has(idLigacao)) return;
       jaAvisadas.add(idLigacao);
       if (Date.now() - (Date.parse(c.em) || Date.now()) > 120000) return; // evento atrasado: não toca
       const phone = String(c.phone || '');
@@ -907,19 +910,18 @@ export default function App() {
           .eq('company_id', 'rafa-arts').eq('tipo', 'ligacao').eq(`campos->>${chave}`, valor).gte('created_at', inicioDoDia.toISOString());
         vezesHoje = count || 1;
       }
-      if (encerradas.has(idLigacao)) return; // parou de tocar enquanto buscava o nome (toque rápido)
       setLigacaoAtiva({ id: idLigacao, phone, nome, foto: null, video: !!c.video, inicio: Date.parse(c.em) || Date.now(), vezesHoje });
       const prefs = getNotificationPrefs();
       if (prefs.som) {
-        // Toque de chamada (public/sounds/chamada.mp3) em repetição até a ligação parar de tocar, o
-        // usuário abrir/dispensar o cartão, ou no máximo 45 s.
+        // Toque de chamada (public/sounds/chamada.mp3): uma volta, junto com o cartão.
         try {
           const toque = toqueChamadaRef.current || (toqueChamadaRef.current = new Audio('/sounds/chamada.mp3'));
-          toque.loop = true;
+          toque.loop = false; // uma volta só (o cartão fica esse tempo)
           toque.currentTime = 0;
           toque.play().catch((e) => console.warn('Toque de chamada bloqueado pelo navegador (precisa de 1 clique na página antes):', e));
         } catch { /* */ }
       }
+      setTimeout(() => setLigacaoAtiva(l => l && l.id === idLigacao ? null : l), duracaoToque());
       if ((document.hidden || !document.hasFocus()) && prefs.notificacaoNavegador && 'Notification' in window && Notification.permission === 'granted') {
         const titulo = '📞 Ligação recebida no WhatsApp';
         const opcoes = { body: nome || (phone ? phone : 'Ligação de contato desconhecido'), icon: '/icon-192.png', tag: `ligacao-${idLigacao}`, data: { phone: phone || null } };

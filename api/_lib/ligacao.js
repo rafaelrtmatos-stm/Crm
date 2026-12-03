@@ -30,6 +30,25 @@ export async function aprenderLid(lidJid, telefoneJid) {
   if (ja?.[0]?.conteudo === phone) return;
   if (ja?.[0]) await rest(`robozinho_knowledge?id=eq.${ja[0].id}`, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ conteudo: phone, updated_at: new Date().toISOString() }) }).catch(() => null);
   else await rest('robozinho_knowledge', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ company_id: COMPANY_ID, tipo: 'lid_telefone', titulo: lid, conteudo: phone, campos: {}, status: 'approved' }) }).catch(() => null);
+  await vincularLigacoesDoLid(lid, phone).catch((err) => console.warn('[ligacao] vincular lid:', err?.message || err));
+}
+
+// Ligou com número oculto ("contato desconhecido") e depois mandou mensagem: agora que sabemos o telefone
+// daquele código, as ligações dos últimos 30 dias sem telefone ganham o número: a lista de ligações e a
+// chamada perdida passam a mostrar quem foi (nome do contato) no lugar de "contato desconhecido".
+// (Não cria mensagem na conversa: dispararia notificação nova e trocaria a "última mensagem" do lead.)
+async function vincularLigacoesDoLid(lid, phone) {
+  const desde = encodeURIComponent(new Date(Date.now() - 30 * 86400000).toISOString());
+  const linhas = await rest(`robozinho_knowledge?company_id=eq.${COMPANY_ID}&tipo=eq.ligacao&campos->>lid=eq.${lid}&created_at=gt.${desde}&select=id,titulo,campos&limit=50`).catch(() => null);
+  const semTelefone = (linhas || []).filter((r) => !r.campos?.phone);
+  if (!semTelefone.length) return;
+  const avisadas = new Set();
+  for (const r of semTelefone) {
+    await rest(`robozinho_knowledge?id=eq.${r.id}`, { method: 'PATCH', headers: { Prefer: 'return=minimal' },
+      body: JSON.stringify({ campos: { ...r.campos, phone }, updated_at: new Date().toISOString() }) }).catch(() => null);
+    avisadas.add(r.titulo);
+  }
+  console.log(`[ligacao] ${avisadas.size} ligação(ões) de número oculto agora identificadas (***${phone.slice(-4)})`);
 }
 
 // Procura um telefone (...@s.whatsapp.net) em qualquer lugar da resposta da Evolution (o nome do campo
@@ -136,7 +155,7 @@ export async function tratarLigacao(dados) {
     try {
       if (c?.isGroup || !c?.id) continue;
       const status = String(c.status || '').toLowerCase();
-      const registros = await rest(`robozinho_knowledge?company_id=eq.${COMPANY_ID}&tipo=eq.ligacao&titulo=eq.${encodeURIComponent(c.id)}&select=id,campos&limit=1`);
+      const registros = await rest(`robozinho_knowledge?company_id=eq.${COMPANY_ID}&tipo=eq.ligacao&titulo=eq.${encodeURIComponent(c.id)}&select=id,campos,created_at&order=created_at.asc&limit=1`);
       const registro = registros?.[0];
 
       if (status === 'offer' || status === 'ringing') {
@@ -170,6 +189,15 @@ export async function tratarLigacao(dados) {
         await enviarPush({ titulo: '📞 Ligação recebida no WhatsApp', corpo: nome || (phone ? `+${phone}` : 'Ligação de contato desconhecido'),
           tag: `ligacao-${c.id}`, phone, tipo: 'ligacao' });
       } else if (FIM.has(status)) {
+        // "reject" que chega junto com o início da ligação NÃO é o fim: é o aparelho conectado (a Evolution)
+        // recusando a chamada nele mesmo, enquanto o celular continua tocando. Desde o ajuste do toque rápido
+        // ele fechava o cartão na hora e o CRM só mostrava a ligação perdida. Só vale como fim se a ligação
+        // já estava tocando há alguns segundos (aí foi alguém recusando de verdade).
+        if (status === 'reject') {
+          // Conta da hora em que o CRM registrou o "tocando" (o aviso do WhatsApp às vezes chega atrasado)
+          const inicio = registro?.created_at ? Date.parse(registro.created_at) : NaN;
+          if (!registro || !Number.isFinite(inicio) || Date.now() - inicio < 5000) continue;
+        }
         // Parou de tocar: o cartão some. O texto continua "Ligação recebida".
         // Toque rápido: "tocando" e "parou" chegam juntos e o "parou" podia chegar antes do registro existir
         // (ou fechar só uma das cópias) -- o cartão ficava aberto contando. Agora fecha TODAS as cópias

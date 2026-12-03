@@ -1,4 +1,5 @@
 import { ModoConversaSelector } from './robozinho/ModoConversaSelector';
+import { BuscaFunilCampo, salvarBuscaNoHistorico } from './BuscaFunilCampo';
 import { ImagemComZoom } from './ImagemComZoom';
 import { VisualizadorArquivo } from './VisualizadorArquivo';
 import { useIaAtendendo, CampoIaAtendendo } from './robozinho/IaAtendendo';
@@ -12080,25 +12081,13 @@ export const CRMModule = ({ currentCompany, user }: { currentCompany: Company | 
                   )}
                 </div>
 
-                {/* Caixa de Pesquisa Integrada */}
-                <div className="relative flex-1 min-w-0">
-                  <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-white/40 pointer-events-none" />
-                  <input
-                    value={funnelSearchTerm}
-                    onChange={(e) => setFunnelSearchTerm(e.target.value)}
-                    placeholder="Pesquisar por nome, telefone ou mensagem..."
-                    className="w-full h-8 bg-white/5 hover:bg-white/10 border border-white/10 rounded-xl pl-8 pr-7 text-xs text-white placeholder:text-white/30 focus:outline-none focus:border-primary-500 transition-all"
-                  />
-                  {funnelSearchTerm && (
-                    <button
-                      type="button"
-                      onClick={() => setFunnelSearchTerm("")}
-                      className="absolute right-2 top-1/2 -translate-y-1/2 text-white/40 hover:text-white cursor-pointer"
-                    >
-                      <X size={11} />
-                    </button>
-                  )}
-                </div>
+                {/* Caixa de Pesquisa Integrada (com as 3 últimas pesquisas) */}
+                <BuscaFunilCampo
+                  value={funnelSearchTerm}
+                  onChange={setFunnelSearchTerm}
+                  placeholder="Pesquisar por nome, telefone ou mensagem..."
+                  inputClassName="w-full h-8 bg-white/5 hover:bg-white/10 border border-white/10 rounded-xl pl-8 pr-7 text-xs text-white placeholder:text-white/30 focus:outline-none focus:border-primary-500 transition-all"
+                />
               </div>
 
               {/* LINHA 2 (Mobile) / Lado Direito (Desktop): Aba de Ferramentas e Ações */}
@@ -12361,7 +12350,14 @@ export const CRMModule = ({ currentCompany, user }: { currentCompany: Company | 
         {buscaFunilAtiva ? (
           <ResultadoBuscaFunil termo={funnelSearchTerm} etapas={stages as any} compacto={!!selectedLead}
             leads={leads.filter(l => !gruposDigitos.has((l.phone || '').replace(/\D/g, ''))) as any}
-            onAbrir={(l, messageId) => { setOpenedViaJump(false); if (messageId) setPendingOpenMessageId(messageId); setSelectedLead(leads.find(x => x.id === l.id) || (l as any)); }} />
+            onAbrir={(l, messageId) => {
+              setOpenedViaJump(false);
+              if (messageId) setPendingOpenMessageId(messageId);
+              setSelectedLead(leads.find(x => x.id === l.id) || (l as any));
+              // Abriu um resultado: guarda a pesquisa no histórico e o funil volta ao normal (sem a pesquisa)
+              salvarBuscaNoHistorico(funnelSearchTerm);
+              setFunnelSearchTerm('');
+            }} />
         ) : (
         <DndContext
           sensors={sensors}
@@ -12487,25 +12483,13 @@ export const CRMModule = ({ currentCompany, user }: { currentCompany: Company | 
           <>
         {/* Topo: Pesquisar + Filtros + Ordenar + "+" para novo lead */}
         <div className="bg-slate-900/60 border border-white/10 rounded-2xl p-2 sm:px-3 sm:py-2 flex items-center gap-1.5 sm:gap-2 shadow-sm backdrop-blur-md shrink-0 w-full">
-          {/* Pesquisar */}
-          <div className="relative flex-1 min-w-0">
-            <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-white/40 pointer-events-none" />
-            <input
-              value={funnelSearchTerm}
-              onChange={(e) => setFunnelSearchTerm(e.target.value)}
-              placeholder="Pesquisar..."
-              className="w-full h-9 bg-white/5 hover:bg-white/10 border border-white/10 rounded-xl pl-8 pr-7 text-xs text-white placeholder:text-white/30 focus:outline-none focus:border-red-500/50 transition-all"
-            />
-            {funnelSearchTerm && (
-              <button
-                type="button"
-                onClick={() => setFunnelSearchTerm("")}
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-white/40 hover:text-white cursor-pointer"
-              >
-                <X size={11} />
-              </button>
-            )}
-          </div>
+          {/* Pesquisar (com as 3 últimas pesquisas) */}
+          <BuscaFunilCampo
+            value={funnelSearchTerm}
+            onChange={setFunnelSearchTerm}
+            placeholder="Pesquisar..."
+            inputClassName="w-full h-9 bg-white/5 hover:bg-white/10 border border-white/10 rounded-xl pl-8 pr-7 text-xs text-white placeholder:text-white/30 focus:outline-none focus:border-red-500/50 transition-all"
+          />
 
           {/* Filtros */}
           <div className="relative shrink-0">
@@ -12968,7 +12952,14 @@ export const CRMModule = ({ currentCompany, user }: { currentCompany: Company | 
         {buscaFunilAtiva ? (
           <ResultadoBuscaFunil termo={funnelSearchTerm} etapas={stages as any} compacto={!!selectedLead}
             leads={leads.filter(l => !gruposDigitos.has((l.phone || '').replace(/\D/g, ''))) as any}
-            onAbrir={(l, messageId) => { setOpenedViaJump(false); if (messageId) setPendingOpenMessageId(messageId); setSelectedLead(leads.find(x => x.id === l.id) || (l as any)); }} />
+            onAbrir={(l, messageId) => {
+              setOpenedViaJump(false);
+              if (messageId) setPendingOpenMessageId(messageId);
+              setSelectedLead(leads.find(x => x.id === l.id) || (l as any));
+              // Abriu um resultado: guarda a pesquisa no histórico e o funil volta ao normal (sem a pesquisa)
+              salvarBuscaNoHistorico(funnelSearchTerm);
+              setFunnelSearchTerm('');
+            }} />
         ) : (
         <DndContext
           sensors={sensors}
