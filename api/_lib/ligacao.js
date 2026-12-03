@@ -136,7 +136,7 @@ export async function tratarLigacao(dados) {
     try {
       if (c?.isGroup || !c?.id) continue;
       const status = String(c.status || '').toLowerCase();
-      const registros = await rest(`robozinho_knowledge?company_id=eq.${COMPANY_ID}&tipo=eq.ligacao&titulo=eq.${encodeURIComponent(c.id)}&select=id,campos&limit=1`);
+      const registros = await rest(`robozinho_knowledge?company_id=eq.${COMPANY_ID}&tipo=eq.ligacao&titulo=eq.${encodeURIComponent(c.id)}&select=id,campos,created_at&order=created_at.asc&limit=1`);
       const registro = registros?.[0];
 
       if (status === 'offer' || status === 'ringing') {
@@ -170,6 +170,15 @@ export async function tratarLigacao(dados) {
         await enviarPush({ titulo: '📞 Ligação recebida no WhatsApp', corpo: nome || (phone ? `+${phone}` : 'Ligação de contato desconhecido'),
           tag: `ligacao-${c.id}`, phone, tipo: 'ligacao' });
       } else if (FIM.has(status)) {
+        // "reject" que chega junto com o início da ligação NÃO é o fim: é o aparelho conectado (a Evolution)
+        // recusando a chamada nele mesmo, enquanto o celular continua tocando. Desde o ajuste do toque rápido
+        // ele fechava o cartão na hora e o CRM só mostrava a ligação perdida. Só vale como fim se a ligação
+        // já estava tocando há alguns segundos (aí foi alguém recusando de verdade).
+        if (status === 'reject') {
+          // Conta da hora em que o CRM registrou o "tocando" (o aviso do WhatsApp às vezes chega atrasado)
+          const inicio = registro?.created_at ? Date.parse(registro.created_at) : NaN;
+          if (!registro || !Number.isFinite(inicio) || Date.now() - inicio < 5000) continue;
+        }
         // Parou de tocar: o cartão some. O texto continua "Ligação recebida".
         // Toque rápido: "tocando" e "parou" chegam juntos e o "parou" podia chegar antes do registro existir
         // (ou fechar só uma das cópias) -- o cartão ficava aberto contando. Agora fecha TODAS as cópias
