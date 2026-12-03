@@ -30,6 +30,25 @@ export async function aprenderLid(lidJid, telefoneJid) {
   if (ja?.[0]?.conteudo === phone) return;
   if (ja?.[0]) await rest(`robozinho_knowledge?id=eq.${ja[0].id}`, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ conteudo: phone, updated_at: new Date().toISOString() }) }).catch(() => null);
   else await rest('robozinho_knowledge', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ company_id: COMPANY_ID, tipo: 'lid_telefone', titulo: lid, conteudo: phone, campos: {}, status: 'approved' }) }).catch(() => null);
+  await vincularLigacoesDoLid(lid, phone).catch((err) => console.warn('[ligacao] vincular lid:', err?.message || err));
+}
+
+// Ligou com número oculto ("contato desconhecido") e depois mandou mensagem: agora que sabemos o telefone
+// daquele código, as ligações dos últimos 30 dias sem telefone ganham o número: a lista de ligações e a
+// chamada perdida passam a mostrar quem foi (nome do contato) no lugar de "contato desconhecido".
+// (Não cria mensagem na conversa: dispararia notificação nova e trocaria a "última mensagem" do lead.)
+async function vincularLigacoesDoLid(lid, phone) {
+  const desde = encodeURIComponent(new Date(Date.now() - 30 * 86400000).toISOString());
+  const linhas = await rest(`robozinho_knowledge?company_id=eq.${COMPANY_ID}&tipo=eq.ligacao&campos->>lid=eq.${lid}&created_at=gt.${desde}&select=id,titulo,campos&limit=50`).catch(() => null);
+  const semTelefone = (linhas || []).filter((r) => !r.campos?.phone);
+  if (!semTelefone.length) return;
+  const avisadas = new Set();
+  for (const r of semTelefone) {
+    await rest(`robozinho_knowledge?id=eq.${r.id}`, { method: 'PATCH', headers: { Prefer: 'return=minimal' },
+      body: JSON.stringify({ campos: { ...r.campos, phone }, updated_at: new Date().toISOString() }) }).catch(() => null);
+    avisadas.add(r.titulo);
+  }
+  console.log(`[ligacao] ${avisadas.size} ligação(ões) de número oculto agora identificadas (***${phone.slice(-4)})`);
 }
 
 // Procura um telefone (...@s.whatsapp.net) em qualquer lugar da resposta da Evolution (o nome do campo

@@ -1,5 +1,5 @@
 // Cartão "Ligação recebida" no canto superior esquerdo do sistema (abaixo do topo), em qualquer tela.
-// Só AVISA (o atendimento é no celular): "Abrir conversa" ou "Dispensar". Some quando para de tocar;
+// Só AVISA (o atendimento é no celular): "Abrir conversa" ou "Dispensar". Some após uma volta do toque (~10 s);
 // depois fica a notificação no sino (com "Marcar como resolvido") e o histórico (HistoricoLigacoes).
 import React from 'react';
 import { PhoneIncoming, Video, MessageCircle } from 'lucide-react';
