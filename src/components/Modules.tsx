@@ -5048,6 +5048,17 @@ export const ChatPanel = ({
   const [scheduleDate, setScheduleDate] = useState(() => new Date().toISOString().split('T')[0]);
   const [scheduleTime, setScheduleTime] = useState('09:00');
   const [isSavingSchedule, setIsSavingSchedule] = useState(false);
+  // Foto/vídeo/arquivo da mensagem agendada: arquivo novo (sobe ao confirmar) ou já guardado (ao editar)
+  const [scheduleAnexo, setScheduleAnexo] = useState<{ file?: File; url?: string; tipo: 'image' | 'video' | 'document'; nome: string; mime: string; preview?: string } | null>(null);
+  const scheduleAnexoInputRef = useRef<HTMLInputElement>(null);
+  const escolherAnexoAgendado = (arquivo: File | undefined) => {
+    if (!arquivo) return;
+    if (arquivo.size > 64 * 1024 * 1024) { showAlert('O arquivo passa de 64 MB (limite do WhatsApp).'); return; }
+    const tipo: 'image' | 'video' | 'document' = arquivo.type.startsWith('image/') && arquivo.size <= 16 * 1024 * 1024 ? 'image'
+      : arquivo.type.startsWith('video/') && arquivo.size <= 16 * 1024 * 1024 ? 'video' : 'document';
+    setScheduleAnexo({ file: arquivo, tipo, nome: arquivo.name, mime: arquivo.type || 'application/octet-stream',
+      preview: tipo === 'image' ? URL.createObjectURL(arquivo) : undefined });
+  };
 
   const loadScheduledMessages = useCallback(async () => {
     if (!conversation?.phone && !conversation?.id) {
@@ -5093,8 +5104,8 @@ export const ChatPanel = ({
   }, [conversation?.id, loadScheduledMessages]);
 
   const handleScheduleMessage = async () => {
-    if (!newMessage.trim() || !conversation?.phone) {
-      showAlert('Digite uma mensagem antes de agendar.');
+    if ((!newMessage.trim() && !scheduleAnexo) || !conversation?.phone) {
+      showAlert('Digite uma mensagem ou anexe um arquivo antes de agendar.');
       return;
     }
     const scheduledDateTime = new Date(`${scheduleDate}T${scheduleTime}:00`);
@@ -5105,6 +5116,22 @@ export const ChatPanel = ({
 
     setIsSavingSchedule(true);
     try {
+      // Anexo novo: sobe agora para o armazenamento; o servidor manda na hora marcada (mesmo com o CRM fechado).
+      // Fica em enviados/ e depois de enviado é limpo junto com as outras mídias enviadas.
+      let midia: { media_url: string; media_type: string; file_name: string; media_mime_type: string } | null = null;
+      if (scheduleAnexo) {
+        let url = scheduleAnexo.url;
+        if (!url && scheduleAnexo.file) {
+          const digitos = conversation.phone.replace(/\D/g, '');
+          const nomeSeguro = (scheduleAnexo.nome.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9._-]+/g, '_').slice(-120)) || 'arquivo';
+          const caminho = `enviados/${digitos}/agendada-${Date.now()}-${nomeSeguro}`;
+          const { error: erroUp } = await supabase.storage.from('whatsapp-media').upload(caminho, scheduleAnexo.file, { contentType: scheduleAnexo.mime, upsert: false });
+          if (erroUp) throw erroUp;
+          url = supabase.storage.from('whatsapp-media').getPublicUrl(caminho).data?.publicUrl;
+        }
+        if (!url) throw new Error('Não foi possível guardar o arquivo.');
+        midia = { media_url: url, media_type: scheduleAnexo.tipo, file_name: scheduleAnexo.nome, media_mime_type: scheduleAnexo.mime };
+      }
       const { error } = await supabase.from('crm_scheduled_messages').insert([{
         company_id: currentCompany?.id || 'rafa-arts',
         lead_id: conversation.id || null,
@@ -5112,9 +5139,11 @@ export const ChatPanel = ({
         text: newMessage.trim(),
         scheduled_for: scheduledDateTime.toISOString(),
         status: 'scheduled',
-        created_by: user?.name || null
+        created_by: user?.name || null,
+        ...(midia || {}),
       }]);
       if (error) throw error;
+      setScheduleAnexo(null);
       setNewMessage('');
       setIsScheduleModalOpen(false);
       showAlert('Mensagem agendada com sucesso!');
@@ -5130,6 +5159,10 @@ export const ChatPanel = ({
   const handleCancelScheduledMessage = async (msgId: string) => {
     try {
       await supabase.from('crm_scheduled_messages').update({ status: 'canceled', updated_at: new Date().toISOString() }).eq('id', msgId);
+      // Arquivo que nunca vai ser enviado: tira do armazenamento
+      const cancelada = scheduledMessages.find(m => m.id === msgId);
+      const caminho = String(cancelada?.media_url || '').split('/whatsapp-media/')[1];
+      if (caminho?.includes('/agendada-')) supabase.storage.from('whatsapp-media').remove([decodeURIComponent(caminho)]).catch(() => null);
       setScheduledMessages(prev => prev.filter(m => m.id !== msgId));
       showAlert('Agendamento cancelado.');
     } catch (e) {
@@ -5138,14 +5171,17 @@ export const ChatPanel = ({
   };
 
   const handleEditScheduledMessage = async (msg: any) => {
-    setNewMessage(msg.text);
+    setNewMessage(msg.text || '');
+    // Mantém o arquivo já guardado: ao reagendar ele vai junto (sem subir de novo)
+    setScheduleAnexo(msg.media_url ? { url: msg.media_url, tipo: (msg.media_type || 'document') as any, nome: msg.file_name || 'arquivo', mime: msg.media_mime_type || '',
+      preview: msg.media_type === 'image' ? msg.media_url : undefined } : null);
     const d = new Date(msg.scheduled_for);
     setScheduleDate(d.toISOString().split('T')[0]);
     setScheduleTime(`${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`);
     await supabase.from('crm_scheduled_messages').delete().eq('id', msg.id);
     setScheduledMessages(prev => prev.filter(m => m.id !== msg.id));
     chatInputRef.current?.focus();
-    showAlert('Mensagem carregada para edição. Você pode reenviar agora ou reagendar.');
+    showAlert(msg.media_url ? 'Mensagem carregada para edição. Toque no relógio (agendar) para reagendar com o arquivo.' : 'Mensagem carregada para edição. Você pode reenviar agora ou reagendar.');
   };
   const [currentStageId, setCurrentStageId] = useState<string | undefined>(conversation?.funnelStageId);
   useEffect(() => {
@@ -9985,7 +10021,8 @@ export const ChatPanel = ({
                           Agendada ({dataFmt} às {horaFmt}):
                         </span>
                         <span className="text-[10px] text-white/80 truncate">
-                          "{sched.text}"
+                          {sched.media_url && <span className="mr-1">{sched.media_type === 'image' ? '📷' : sched.media_type === 'video' ? '🎥' : '📄'}</span>}
+                          {sched.text ? `"${sched.text}"` : (sched.file_name || 'Arquivo')}
                         </span>
                       </div>
                       <button
@@ -10149,16 +10186,10 @@ export const ChatPanel = ({
                         {conversation?.phone && (
                           <button
                             type="button"
-                            onClick={() => {
-                              if (!newMessage.trim()) {
-                                showAlert('Digite uma mensagem primeiro para agendar o envio.');
-                                return;
-                              }
-                              setIsScheduleModalOpen(true);
-                            }}
+                            onClick={() => setIsScheduleModalOpen(true)}
                             className={cn(
                               "w-8.5 h-8.5 rounded-xl flex items-center justify-center transition-all cursor-pointer",
-                              newMessage.trim()
+                              (newMessage.trim() || scheduleAnexo)
                                 ? "bg-purple-500/20 text-purple-300 hover:bg-purple-500/30 border border-purple-500/40 shadow-sm"
                                 : "text-white/30 hover:text-white/60 hover:bg-white/5"
                             )}
@@ -10217,9 +10248,44 @@ export const ChatPanel = ({
                           </button>
                         </div>
 
-                        <div className="bg-white/5 rounded-xl p-3 border border-white/10 text-xs text-white/80 max-h-24 overflow-y-auto custom-scrollbar italic">
-                          "{newMessage}"
-                        </div>
+                        {newMessage.trim() ? (
+                          <div className="bg-white/5 rounded-xl p-3 border border-white/10 text-xs text-white/80 max-h-24 overflow-y-auto custom-scrollbar italic">
+                            "{newMessage}"
+                          </div>
+                        ) : (
+                          <p className="text-[11px] text-white/40">Escreva a mensagem na caixa de texto da conversa (vira a legenda do arquivo) ou só anexe um arquivo.</p>
+                        )}
+
+                        {/* Foto / vídeo / arquivo (vai junto na hora marcada, mesmo com o CRM fechado) */}
+                        <input
+                          ref={scheduleAnexoInputRef}
+                          type="file"
+                          accept="image/*,video/*,application/pdf,.doc,.docx,.xls,.xlsx,.cdr,.zip,.rar,.txt"
+                          className="hidden"
+                          onChange={(e) => { escolherAnexoAgendado(e.target.files?.[0]); e.target.value = ''; }}
+                        />
+                        {scheduleAnexo ? (
+                          <div className="flex items-center gap-2.5 bg-white/5 border border-white/10 rounded-xl p-2">
+                            {scheduleAnexo.preview
+                              ? <img src={scheduleAnexo.preview} alt="" className="w-12 h-12 rounded-lg object-cover shrink-0" />
+                              : <div className="w-12 h-12 rounded-lg bg-white/10 flex items-center justify-center shrink-0 text-lg">{scheduleAnexo.tipo === 'video' ? '🎥' : '📄'}</div>}
+                            <div className="flex-1 min-w-0">
+                              <p className="text-xs font-bold text-white truncate">{scheduleAnexo.nome}</p>
+                              <p className="text-[10px] text-white/40">{scheduleAnexo.tipo === 'image' ? 'Foto' : scheduleAnexo.tipo === 'video' ? 'Vídeo' : 'Arquivo'}{newMessage.trim() ? ' com legenda' : ''}</p>
+                            </div>
+                            <button type="button" onClick={() => setScheduleAnexo(null)} className="w-9 h-9 rounded-xl flex items-center justify-center text-white/50 hover:text-white hover:bg-white/10 cursor-pointer shrink-0" aria-label="Tirar o arquivo">
+                              <X size={16} />
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => scheduleAnexoInputRef.current?.click()}
+                            className="w-full min-h-11 sm:min-h-9 flex items-center justify-center gap-2 rounded-xl border border-dashed border-purple-500/40 text-purple-200 text-xs font-bold hover:bg-purple-500/10 cursor-pointer"
+                          >
+                            <Paperclip size={14} /> Anexar foto, vídeo ou arquivo
+                          </button>
+                        )}
 
                         <div className="grid grid-cols-2 gap-2.5">
                           <div>
