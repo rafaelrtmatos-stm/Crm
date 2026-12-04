@@ -618,7 +618,7 @@ export const MessageHoverActions = ({
           onClick={(e) => { e.stopPropagation(); setIsActionSheetOpen(false); }}
         >
           <div 
-            className="w-full max-w-sm space-y-2.5 pb-2"
+            className="w-fit max-w-[calc(100vw-1.5rem)] flex flex-col items-stretch gap-2.5 pb-2"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Emojis de Reação Rápida no Topo (WhatsApp iOS) */}
@@ -646,12 +646,12 @@ export const MessageHoverActions = ({
             </div>
 
             {/* Menu de Ações Estilo iOS */}
-            <div className="bg-[#1f2c34] border border-white/10 rounded-2xl overflow-hidden shadow-2xl divide-y divide-white/5 text-sm font-semibold text-white">
+            <div className="w-fit self-center bg-[#1f2c34] border border-white/10 rounded-2xl overflow-hidden shadow-2xl divide-y divide-white/5 text-sm font-semibold text-white">
               {onQuote && (
                 <button
                   type="button"
                   onClick={() => handleQuoteClick()}
-                  className="w-full px-4 py-3 flex items-center justify-between hover:bg-white/5 active:bg-white/10 transition-colors text-left"
+                  className="w-full px-4 py-3 flex items-center justify-between gap-6 whitespace-nowrap hover:bg-white/5 active:bg-white/10 transition-colors text-left"
                 >
                   <span className="text-white/90">Responder</span>
                   <Reply size={16} className="text-white/50 rotate-180" />
@@ -662,7 +662,7 @@ export const MessageHoverActions = ({
                 <button
                   type="button"
                   onClick={() => handleCopy()}
-                  className="w-full px-4 py-3 flex items-center justify-between hover:bg-white/5 active:bg-white/10 transition-colors text-left"
+                  className="w-full px-4 py-3 flex items-center justify-between gap-6 whitespace-nowrap hover:bg-white/5 active:bg-white/10 transition-colors text-left"
                 >
                   <span className="text-white/90">{copied ? 'Copiado!' : 'Copiar Texto'}</span>
                   <Copy size={16} className={copied ? "text-emerald-400" : "text-white/50"} />
@@ -673,7 +673,7 @@ export const MessageHoverActions = ({
                 <button
                   type="button"
                   onClick={() => { onForward(); setIsActionSheetOpen(false); }}
-                  className="w-full px-4 py-3 flex items-center justify-between hover:bg-white/5 active:bg-white/10 transition-colors text-left"
+                  className="w-full px-4 py-3 flex items-center justify-between gap-6 whitespace-nowrap hover:bg-white/5 active:bg-white/10 transition-colors text-left"
                 >
                   <span className="text-white/90">Encaminhar</span>
                   <Forward size={16} className="text-white/50" />
@@ -684,7 +684,7 @@ export const MessageHoverActions = ({
                 <button
                   type="button"
                   onClick={() => { onSelect(); setIsActionSheetOpen(false); }}
-                  className="w-full px-4 py-3 flex items-center justify-between hover:bg-white/5 active:bg-white/10 transition-colors text-left"
+                  className="w-full px-4 py-3 flex items-center justify-between gap-6 whitespace-nowrap hover:bg-white/5 active:bg-white/10 transition-colors text-left"
                 >
                   <span className="text-white/90">Selecionar mensagens</span>
                   <CheckSquare size={16} className="text-white/50" />
@@ -695,7 +695,7 @@ export const MessageHoverActions = ({
                 <button
                   type="button"
                   onClick={() => { onSaveSticker(); setIsActionSheetOpen(false); }}
-                  className="w-full px-4 py-3 flex items-center justify-between hover:bg-white/5 active:bg-white/10 transition-colors text-left"
+                  className="w-full px-4 py-3 flex items-center justify-between gap-6 whitespace-nowrap hover:bg-white/5 active:bg-white/10 transition-colors text-left"
                 >
                   <span className="text-white/90">{isStickerSaved ? 'Salva nas Favoritas' : 'Favoritar Figurinha'}</span>
                   <Star size={16} className={isStickerSaved ? "text-amber-400 fill-amber-400" : "text-white/50"} />
@@ -706,7 +706,7 @@ export const MessageHoverActions = ({
                 <button
                   type="button"
                   onClick={() => { onEdit(); setIsActionSheetOpen(false); }}
-                  className="w-full px-4 py-3 flex items-center justify-between hover:bg-white/5 active:bg-white/10 transition-colors text-left"
+                  className="w-full px-4 py-3 flex items-center justify-between gap-6 whitespace-nowrap hover:bg-white/5 active:bg-white/10 transition-colors text-left"
                 >
                   <span className="text-white/90">Editar Mensagem</span>
                   <Pencil size={16} className="text-white/50" />

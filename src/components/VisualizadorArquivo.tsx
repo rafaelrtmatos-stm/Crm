@@ -90,6 +90,23 @@ export const VisualizadorArquivo = ({ url, nome, onFechar }: Props) => {
     }
   };
 
+  // Download direto do arquivo (sem folha de compartilhar)
+  const baixar = async () => {
+    try {
+      const b = blob || await (await fetch(url)).blob();
+      const nomeFinal = /\.[a-z0-9]{2,5}$/i.test(nomeArquivo) ? nomeArquivo : `${nomeArquivo}${ehPdf(url, nome, b.type) ? '.pdf' : ''}`;
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(b);
+      link.download = nomeFinal;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+    } catch (err) {
+      console.warn('Baixar arquivo:', err);
+    }
+  };
+
   return createPortal(
     <div className="tela-visivel z-[500] flex flex-col bg-slate-950/98" role="dialog" aria-label={nomeArquivo}>
       <div className="shrink-0 flex items-center gap-2 px-3 pt-[calc(env(safe-area-inset-top,0px)+0.5rem)] pb-2 border-b border-white/10 bg-slate-900">
@@ -102,8 +119,11 @@ export const VisualizadorArquivo = ({ url, nome, onFechar }: Props) => {
             {zoom >= 2 ? <ZoomOut size={18} /> : <ZoomIn size={18} />}
           </button>
         )}
-        <button type="button" onClick={compartilhar} className="h-10 px-3 shrink-0 rounded-xl bg-primary-500 text-slate-950 text-sm font-black flex items-center gap-1.5 active:scale-95" title="Compartilhar ou salvar">
-          <Share2 size={16} /> Salvar
+        <button type="button" onClick={baixar} className="h-10 px-3 shrink-0 rounded-xl bg-primary-500 text-slate-950 text-sm font-black flex items-center gap-1.5 active:scale-95" title="Baixar arquivo">
+          <Download size={16} /> Baixar
+        </button>
+        <button type="button" onClick={compartilhar} className="h-10 w-10 shrink-0 rounded-xl bg-white/10 text-white flex items-center justify-center active:scale-95" title="Compartilhar">
+          <Share2 size={16} />
         </button>
       </div>
       <div className="flex-1 overflow-auto overscroll-contain p-3 pb-[calc(env(safe-area-inset-bottom,0px)+1rem)]">
