@@ -86,3 +86,51 @@ export function useGravadorAudio() {
 }
 
 export const formatarDuracao = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+
+/**
+ * Converte um áudio gravado (OGG/WebM/MP4) para WAV mono 16 kHz, que toca em qualquer celular
+ * (iPhone não toca OGG/WebM; Android às vezes não toca MP4). O navegador que gravou sabe decodificar
+ * o próprio formato. Se a conversão falhar por qualquer motivo, devolve o arquivo original.
+ */
+export async function converterParaWav(arquivo: File): Promise<File> {
+  try {
+    const Ctx: typeof AudioContext | undefined = (window as any).AudioContext || (window as any).webkitAudioContext;
+    const OfflineCtx: typeof OfflineAudioContext | undefined = (window as any).OfflineAudioContext || (window as any).webkitOfflineAudioContext;
+    if (!Ctx || !OfflineCtx) return arquivo;
+    const dados = await arquivo.arrayBuffer();
+    const ctx = new Ctx();
+    let original: AudioBuffer;
+    try {
+      // Safari antigo só aceita a forma com callback
+      original = await new Promise<AudioBuffer>((ok, erro) => { const p = ctx.decodeAudioData(dados.slice(0), ok, erro); (p as any)?.catch?.(erro); });
+    } finally { try { ctx.close(); } catch { /* */ } }
+    if (!original || original.duration <= 0) return arquivo;
+
+    const taxa = 16000;
+    const total = Math.max(1, Math.ceil(original.duration * taxa));
+    const offline = new OfflineCtx(1, total, taxa);
+    const fonte = offline.createBufferSource();
+    fonte.buffer = original;
+    fonte.connect(offline.destination);
+    fonte.start();
+    const renderizado: AudioBuffer = await new Promise((ok, erro) => { const p: any = offline.startRendering(); p.then?.(ok, erro); (offline as any).oncomplete = (e: any) => ok(e.renderedBuffer); });
+    const pcm = renderizado.getChannelData(0);
+
+    const buffer = new ArrayBuffer(44 + pcm.length * 2);
+    const v = new DataView(buffer);
+    const txt = (pos: number, s: string) => { for (let i = 0; i < s.length; i++) v.setUint8(pos + i, s.charCodeAt(i)); };
+    txt(0, 'RIFF'); v.setUint32(4, 36 + pcm.length * 2, true); txt(8, 'WAVE');
+    txt(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, taxa, true); v.setUint32(28, taxa * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+    txt(36, 'data'); v.setUint32(40, pcm.length * 2, true);
+    for (let i = 0; i < pcm.length; i++) {
+      const s = Math.max(-1, Math.min(1, pcm[i]));
+      v.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+    }
+    const nome = arquivo.name.replace(/\.[^.]+$/, '') + '.wav';
+    return new File([buffer], nome, { type: 'audio/wav' });
+  } catch (err) {
+    console.warn('Conversão de áudio para WAV falhou, enviando o original:', err);
+    return arquivo;
+  }
+}

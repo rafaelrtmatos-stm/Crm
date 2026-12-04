@@ -8,7 +8,7 @@ import { RegrasEtapaModal } from './funil/RegrasEtapaModal';
 import { ResultadoBuscaFunil } from './funil/ResultadoBuscaFunil';
 import { useBotsRodando } from '../lib/botsRodando';
 import { BotsRodandoChip } from './bots/BotsRodandoChip';
-import { useGravadorAudio, formatarDuracao } from '../lib/gravadorAudio';
+import { useGravadorAudio, formatarDuracao, converterParaWav } from '../lib/gravadorAudio';
 import { excluirConversaComBackup } from '../lib/arquivoConversas';
 import { ConversasArquivadasModal } from './ConversasArquivadasModal';
 import type { ModoConversa } from '../lib/robozinhoAgente';
@@ -4905,10 +4905,33 @@ export const ChatPanel = ({
       try { await gravador.iniciar(); } catch (err: any) { showAlert(err?.message || 'Não foi possível gravar áudio.'); }
       return;
     }
+    // Parar NÃO envia: guarda o áudio pra a pessoa ouvir antes (Enviar / Descartar / Regravar).
     const arquivo = await gravador.parar();
-    if (arquivo && arquivo.size > 1500) await handleSendFile(arquivo, 'audio', '');
+    if (arquivo && arquivo.size > 1500) setAudioPronto({ arquivo, url: URL.createObjectURL(arquivo) });
   };
   const cancelarGravacao = () => { gravador.parar(true); };
+  const [audioPronto, setAudioPronto] = useState<{ arquivo: File; url: string } | null>(null);
+  const [preparandoAudio, setPreparandoAudio] = useState(false);
+  const descartarAudioPronto = () => {
+    setAudioPronto(prev => { if (prev) URL.revokeObjectURL(prev.url); return null; });
+  };
+  const regravarAudio = async () => {
+    descartarAudioPronto();
+    try { await gravador.iniciar(); } catch (err: any) { showAlert(err?.message || 'Não foi possível gravar áudio.'); }
+  };
+  const enviarAudioPronto = async () => {
+    if (!audioPronto || preparandoAudio) return;
+    setPreparandoAudio(true);
+    try {
+      // Converte pra WAV: toca em qualquer celular (iPhone não toca OGG/WebM) e a Evolution converte pra nota de voz.
+      const arquivo = await converterParaWav(audioPronto.arquivo);
+      descartarAudioPronto();
+      await handleSendFile(arquivo, 'audio', '');
+    } finally {
+      setPreparandoAudio(false);
+    }
+  };
+  useEffect(() => () => { setAudioPronto(prev => { if (prev) URL.revokeObjectURL(prev.url); return prev; }); }, []);
   const [audiosComErro, setAudiosComErro] = useState<Record<string, boolean>>({});
   // Arquivo (PDF etc.) aberto no visualizador do app -- só no celular/tablet
   const [arquivoAberto, setArquivoAberto] = useState<{ url: string; nome?: string } | null>(null);
@@ -9174,6 +9197,7 @@ export const ChatPanel = ({
                     const isImage = m.mediaContentType === 'image' && !!m.mediaUrl;
                     const isVideo = m.mediaContentType === 'video' && !!m.mediaUrl;
                     const isDocument = m.mediaContentType === 'document' && !!m.mediaUrl;
+                    const ehPdfMsg = isDocument && (/\.pdf($|\?)/i.test(m.fileName || '') || /\.pdf($|\?)/i.test(m.mediaUrl || ''));
                     const isSticker = m.mediaContentType === 'sticker' && !!m.mediaUrl;
                     const senderLabel = (() => {
                       if (!isOutgoing) return m.senderName || 'Cliente';
@@ -9487,11 +9511,12 @@ export const ChatPanel = ({
                                   href={m.mediaUrl}
                                   target="_blank"
                                   rel="noopener noreferrer"
-                                  download={m.fileName || undefined}
+                                  download={ehPdfMsg ? undefined : (m.fileName || undefined)}
                                   onClick={(e) => {
-                                    // Celular/tablet: abre no visualizador do app (com Fechar). No iPhone com o app na tela
-                                    // inicial, a "nova aba" ficava presa sem botão de voltar.
-                                    if (window.matchMedia?.('(pointer: coarse)').matches) {
+                                    // PDF (celular e computador): abre no visualizador do app, sem baixar -- dentro dele tem o
+                                    // botão Salvar. Outros arquivos: celular/tablet abre no visualizador (no iPhone com o app na
+                                    // tela inicial a "nova aba" ficava presa sem botão de voltar); computador baixa normal.
+                                    if (ehPdfMsg || window.matchMedia?.('(pointer: coarse)').matches) {
                                       e.preventDefault();
                                       setArquivoAberto({ url: m.mediaUrl!, nome: m.fileName || undefined });
                                     }
@@ -9504,7 +9529,7 @@ export const ChatPanel = ({
                                    <div className="flex-1 min-w-0">
                                      <p className="font-bold text-slate-700 truncate">{m.fileName || 'Documento'}</p>
                                      <p className="text-[9px] font-black uppercase tracking-widest text-primary-500 flex items-center gap-1">
-                                       <Download size={10} /> Baixar arquivo
+                                       {ehPdfMsg ? <><Eye size={10} /> Ver arquivo</> : <><Download size={10} /> Baixar arquivo</>}
                                      </p>
                                    </div>
                                 </a>
@@ -10182,6 +10207,19 @@ export const ChatPanel = ({
                       if (setRootActiveTab) setRootActiveTab('robozinho_rafa');
                     }}
                   />
+                  {/* Prévia do áudio gravado: dá pra ouvir antes de enviar */}
+                  {audioPronto && !isRecording && (
+                    <div className="mb-1.5 flex flex-wrap items-center gap-2 bg-slate-900/90 border border-white/15 rounded-2xl p-2.5 backdrop-blur-md shadow-xl">
+                      <audio src={audioPronto.url} controls preload="metadata" className="flex-1 min-w-[180px] h-9" />
+                      <div className="flex items-center gap-1.5 shrink-0 ml-auto">
+                        <button type="button" onClick={descartarAudioPronto} disabled={preparandoAudio} className="h-9 px-2.5 rounded-xl bg-white/5 border border-white/10 text-white/70 hover:text-rose-400 text-[11px] font-bold flex items-center gap-1 cursor-pointer disabled:opacity-50" title="Descartar áudio"><Trash2 size={13} /> Descartar</button>
+                        <button type="button" onClick={regravarAudio} disabled={preparandoAudio} className="h-9 px-2.5 rounded-xl bg-white/5 border border-white/10 text-white/70 hover:text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer disabled:opacity-50" title="Gravar de novo"><Mic size={13} /> Regravar</button>
+                        <button type="button" onClick={enviarAudioPronto} disabled={preparandoAudio} className="h-9 px-3 rounded-xl bg-gradient-to-r from-red-600 to-rose-600 text-white text-[11px] font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer active:scale-95 disabled:opacity-60" title="Enviar áudio">
+                          {preparandoAudio ? <Loader2 size={13} className="animate-spin" /> : <Send size={13} />} Enviar
+                        </button>
+                      </div>
+                    </div>
+                  )}
                   {/* Prévia das imagens coladas/escolhidas, antes de enviar */}
                   {pendingImages.length > 0 && (
                     <div className="mb-1.5 flex items-center gap-2.5 overflow-x-auto custom-scrollbar bg-slate-900/90 border border-white/15 rounded-2xl p-2.5 backdrop-blur-md shadow-xl">
@@ -10309,9 +10347,9 @@ export const ChatPanel = ({
                               "w-8.5 h-8.5 rounded-xl flex items-center justify-center transition-all shadow-md active:scale-95 cursor-pointer",
                               isRecording ? "bg-rose-600 shadow-lg shadow-rose-600/40 animate-pulse text-white" : "bg-white/5 hover:bg-white/10 text-white/60 hover:text-white border border-white/10"
                             )}
-                            title={isRecording ? "Parar e enviar áudio" : "Gravar áudio"}
+                            title={isRecording ? "Parar gravação (você ouve antes de enviar)" : "Gravar áudio"}
                           >
-                            {isRecording ? <Send size={14} /> : <Mic size={15} />}
+                            {isRecording ? <Square size={13} fill="currentColor" /> : <Mic size={15} />}
                           </button>
                         ) : (
                           <button 
