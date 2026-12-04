@@ -2,6 +2,7 @@ import { ModoConversaSelector } from './robozinho/ModoConversaSelector';
 import { BuscaFunilCampo, salvarBuscaNoHistorico } from './BuscaFunilCampo';
 import { ImagemComZoom } from './ImagemComZoom';
 import { VisualizadorArquivo } from './VisualizadorArquivo';
+import { PdfPreviewMensagem } from './PdfPreviewMensagem';
 import { useIaAtendendo, CampoIaAtendendo } from './robozinho/IaAtendendo';
 import { lerConversaFechada, fecharConversa } from '../lib/conversa';
 import { RegrasEtapaModal } from './funil/RegrasEtapaModal';
@@ -9506,6 +9507,12 @@ export const ChatPanel = ({
                                      <p className="px-1.5 pb-1 whitespace-pre-wrap break-words">{textoComLinks(m.text)}</p>
                                    )}
                                 </div>
+                              ) : ehPdfMsg ? (
+                                <PdfPreviewMensagem
+                                  url={m.mediaUrl!}
+                                  nome={m.fileName || undefined}
+                                  onAbrir={() => setArquivoAberto({ url: m.mediaUrl!, nome: m.fileName || undefined })}
+                                />
                               ) : isDocument ? (
                                 <a
                                   href={m.mediaUrl}
