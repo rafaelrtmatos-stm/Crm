@@ -121,6 +121,7 @@ import { FINANCEIRO_TABS, canSeeFinanceiroTab } from './lib/financeiroTabs';
 import { SEM_CRM_MESSAGES } from './lib/flags';
 import { useDispararRegrasEtapa } from './lib/regrasEtapa';
 import { LigacaoBanner, LigacaoAtiva } from './components/ligacao/LigacaoBanner';
+import { iniciarSincronizacaoDeAvisos, avisarVistoNosOutrosAparelhos, aplicarAvisoVisto } from './lib/sincronizarAvisos';
 import { HistoricoLigacoes } from './components/ligacao/HistoricoLigacoes';
 import { normalizarTelefoneBR, variantesTelefoneBR, chaveDoContato, nomeEhPlaceholder } from './lib/phone';
 
@@ -939,6 +940,14 @@ export default function App() {
       .subscribe();
     return () => { supabase.removeChannel(canal); };
   }, [user?.id]);
+  // Aviso aberto/dispensado em OUTRO aparelho do mesmo usuario (PC, celular): fecha aqui tambem o cartao da ligacao
+  // (e o toque), o aviso de mensagem na tela e a notificacao do sistema. Nao resolve a notificacao do sino.
+  useEffect(() => {
+    if (!user?.id) return;
+    return iniciarSincronizacaoDeAvisos(user.id, (aviso) => {
+      aplicarAvisoVisto(aviso, (idLigacao) => setLigacaoAtiva(l => (l && l.id === idLigacao ? null : l)));
+    });
+  }, [user?.id]);
   const [pendingReceiptAttachment, setPendingReceiptAttachment] = useState<{ file: File; previewUrl: string; caption: string; phone?: string; leadId?: string; pixCobranca?: { saleId: string; companyId: string; valorCentavos: number; copiaECola: string; expiraEm: string; descontoCentavos?: number; descontoTipo?: 'percentual' | 'fixo'; descontoValor?: number } } | null>(null);
 
   // Ponto único pra abrir uma conversa no WhatsApp Interno (aba Mensagens/Funil de Atendimento)
@@ -1744,6 +1753,8 @@ export default function App() {
   // abrir por telefone ja abre o grupo. `messageId` e a mensagem que gerou a notificacao: o
   // ChatPanel (Modules.tsx) rola ate ela e a destaca, em vez de cair no fim da conversa.
   const openNotificationLead = async (phone?: string | null, messageId?: string | null, notif?: NotificacaoPendente | null) => {
+    // Abriu a conversa por um aviso: os outros aparelhos fecham o aviso/notificacao dessa conversa (o sino continua pendente).
+    if (phone) avisarVistoNosOutrosAparelhos({ tipo: 'mensagem', phone: String(phone) });
     // Mesmo toque repetido / mesmo lead do pedido anterior: zera antes, para o pedido novo sempre disparar
     // (antes, um pedido que não foi consumido deixava o sininho "travado" até atualizar a página).
     setPendingOpenLeadId(null);
@@ -3447,8 +3458,9 @@ export default function App() {
 
     <AssistantChatWidget currentCompany={currentCompany} user={user} />
 
-    <LigacaoBanner ligacao={ligacaoAtiva} onFechar={() => setLigacaoAtiva(null)}
-      onAbrir={(l) => { setLigacaoAtiva(null); if (l.phone) openWhatsAppChat(l.phone, l.nome || l.phone); }} />
+    <LigacaoBanner ligacao={ligacaoAtiva}
+      onFechar={() => { if (ligacaoAtiva) avisarVistoNosOutrosAparelhos({ tipo: 'ligacao', id: ligacaoAtiva.id }); setLigacaoAtiva(null); }}
+      onAbrir={(l) => { avisarVistoNosOutrosAparelhos({ tipo: 'ligacao', id: l.id }); setLigacaoAtiva(null); if (l.phone) openWhatsAppChat(l.phone, l.nome || l.phone); }} />
     <NotifyHost />
     </AppContext.Provider>
   );

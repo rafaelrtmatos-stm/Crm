@@ -129,6 +129,11 @@ function dismissMessageToast(id: number) {
   notifyMessageToastListeners();
 }
 
+/** Fecha os avisos de mensagem na tela cuja `key` satisfaz o predicado (usado quando outro aparelho ja abriu a conversa). */
+export function fecharMessageToasts(predicado: (key: string) => boolean) {
+  messageToasts.filter(t => predicado(t.key)).forEach(t => dismissMessageToast(t.id));
+}
+
 /**
  * Aviso de mensagem nova no canto inferior direito, DENTRO do proprio CRM. Usado quando a
  * aba esta em foco (nesse caso a notificacao nativa do navegador nao aparece, so o som).

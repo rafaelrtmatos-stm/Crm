@@ -10141,14 +10141,14 @@ export const ChatPanel = ({
                   return (
                     <div
                       key={sched.id}
-                      className="flex items-center gap-2 bg-purple-950/40 border border-purple-500/30 rounded-xl px-3 py-1.5 animate-in fade-in"
+                      className="flex items-center gap-2 w-fit max-w-full sm:max-w-sm bg-purple-950/40 border border-purple-500/30 rounded-xl px-3 py-1.5 animate-in fade-in"
                     >
                       <CalendarClock size={13} className="text-purple-400 shrink-0" />
-                      <div className="flex-1 min-w-0">
-                        <span className="text-[9.5px] font-black uppercase text-purple-300 mr-1.5">
+                      <div className="min-w-0 flex items-center gap-1.5">
+                        <span className="text-[9.5px] font-black uppercase text-purple-300 shrink-0">
                           Agendada ({dataFmt} às {horaFmt}):
                         </span>
-                        <span className="text-[10px] text-white/80 truncate">
+                        <span className="text-[10px] text-white/80 truncate min-w-0 max-w-[180px] sm:max-w-[200px]">
                           {sched.media_url && <span className="mr-1">{sched.media_type === 'image' ? '📷' : sched.media_type === 'video' ? '🎥' : '📄'}</span>}
                           {sched.text ? `"${sched.text}"` : (sched.file_name || 'Arquivo')}
                         </span>
