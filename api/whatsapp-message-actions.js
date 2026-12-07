@@ -35,7 +35,7 @@ async function handleEditar(req, res) {
 
   try {
     const buscaResp = await fetch(
-      `${SUPABASE_URL}/rest/v1/crm_messages?id=eq.${encodeURIComponent(messageId)}&company_id=eq.${COMPANY_ID}&select=id,phone,text,direction,whatsapp_message_id,deleted_at,versions,current_version_index`,
+      `${SUPABASE_URL}/rest/v1/crm_messages?id=eq.${encodeURIComponent(messageId)}&company_id=eq.${COMPANY_ID}&select=id,phone,text,direction,whatsapp_message_id,deleted_at,versions,current_version_index,group_jid`,
       { headers: supabaseHeaders() }
     );
     const linhas = await buscaResp.json().catch(() => []);
@@ -61,8 +61,10 @@ async function handleEditar(req, res) {
       return;
     }
 
-    const remoteJid = `${msg.phone.replace(/\D/g, '')}@s.whatsapp.net`;
-    const numero = normalizarTelefoneBR(msg.phone.replace(/\D/g, ''));
+    // Grupo: a mensagem vive no JID do grupo (antes ia para o telefone e a Evolution recusava)
+    const grupoJid = msg.group_jid ? (String(msg.group_jid).includes('@') ? String(msg.group_jid) : `${msg.group_jid}@g.us`) : null;
+    const remoteJid = grupoJid || `${msg.phone.replace(/\D/g, '')}@s.whatsapp.net`;
+    const numero = grupoJid || normalizarTelefoneBR(msg.phone.replace(/\D/g, ''));
     const evoResp = await fetch(`${EVOLUTION_API_URL}/chat/updateMessage/${INSTANCE_NAME}`, {
       method: 'POST',
       headers: evolutionHeaders(),
@@ -121,7 +123,7 @@ async function handleApagar(req, res) {
     // Busca a linha pra pegar o whatsapp_message_id (necessario pra Evolution) e confirmar
     // que e uma mensagem MINHA (outgoing) — nao dá pra apagar mensagem do cliente pra ele.
     const buscaResp = await fetch(
-      `${SUPABASE_URL}/rest/v1/crm_messages?id=eq.${encodeURIComponent(messageId)}&company_id=eq.${COMPANY_ID}&select=id,phone,direction,whatsapp_message_id,deleted_at`,
+      `${SUPABASE_URL}/rest/v1/crm_messages?id=eq.${encodeURIComponent(messageId)}&company_id=eq.${COMPANY_ID}&select=id,phone,direction,whatsapp_message_id,deleted_at,group_jid`,
       { headers: supabaseHeaders() }
     );
     const linhas = await buscaResp.json().catch(() => []);
@@ -143,7 +145,8 @@ async function handleApagar(req, res) {
       return;
     }
 
-    const remoteJid = `${msg.phone.replace(/\D/g, '')}@s.whatsapp.net`;
+    const grupoJid = msg.group_jid ? (String(msg.group_jid).includes('@') ? String(msg.group_jid) : `${msg.group_jid}@g.us`) : null;
+    const remoteJid = grupoJid || `${msg.phone.replace(/\D/g, '')}@s.whatsapp.net`;
     const evoResp = await fetch(`${EVOLUTION_API_URL}/chat/deleteMessageForEveryone/${INSTANCE_NAME}`, {
       method: 'DELETE',
       headers: evolutionHeaders(),

@@ -388,6 +388,10 @@ export const MessageHoverActions = ({
   const [copied, setCopied] = useState(false);
   const [isActionSheetOpen, setIsActionSheetOpen] = useState(false);
   const podeApagar = canDeleteProp ?? canEditOrDelete;
+  // Hora em que o menu abriu: o "clique" que o celular gera ao soltar o dedo (depois de segurar a mensagem)
+  // caía no fundo escuro e fechava o menu na mesma hora. Toques no fundo nos primeiros 600 ms são ignorados.
+  const abertoEmRef = useRef(0);
+  useEffect(() => { if (isActionSheetOpen) abertoEmRef.current = Date.now(); }, [isActionSheetOpen]);
   useEffect(() => { if (abrirMenu > 0) setIsActionSheetOpen(true); }, [abrirMenu]);
   const [showReactionStrip, setShowReactionStrip] = useState(false);
   const [showMoreEmojis, setShowMoreEmojis] = useState(false);
@@ -615,7 +619,7 @@ export const MessageHoverActions = ({
       {isActionSheetOpen && typeof document !== 'undefined' && createPortal(
         <div 
           className="fixed inset-0 z-[99999] bg-black/75 backdrop-blur-sm flex flex-col justify-end sm:justify-center items-center p-3 animate-in fade-in duration-200 select-none"
-          onClick={(e) => { e.stopPropagation(); setIsActionSheetOpen(false); }}
+          onClick={(e) => { e.stopPropagation(); if (Date.now() - abertoEmRef.current < 600) return; setIsActionSheetOpen(false); }}
         >
           <div 
             className="w-fit max-w-[calc(100vw-1.5rem)] flex flex-col items-stretch gap-2.5 pb-2"
