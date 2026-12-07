@@ -5,7 +5,7 @@ import{getWorkWeekBounds,getDescontosValesBounds}from'../utils/caixaSemanalStora
 import{diaEspecial,diasEspeciaisDoAno,diasEntre,ehFeriado}from'../../lib/feriados';
 import{PontoJornada,PontoRegistro,limitarInicioPonto,PONTO_DATA_INICIO,fmtHM,hhmm,hojeStr,jornadaDoDia,minutosPrevistos,somarDias}from'../../lib/pontoCalc';
 import{analisarSemanaPonto,calcularSalarioPonto,minutosDiferencaSemanaBanco,normalizarDestinacao,lerDestinacaoLocal,setDestinacaoExtras}from'../utils/salarioPonto';
-import{Clock3,CalendarDays,WalletCards,Coffee,ChevronLeft,ChevronRight,Pencil}from'lucide-react';
+import{Clock3,CalendarDays,WalletCards,Coffee,ChevronLeft,ChevronRight,Pencil,LogIn,LogOut,Utensils,Undo2,Check,XCircle,AlertTriangle,Layers,Minus}from'lucide-react';
 import{BancoHorasLancamentos}from'../../components/ponto/BancoHorasLancamentos';
 import{RegistroModal}from'../../components/ponto/PontoModals';
 import{salvarRegistroPonto}from'../../lib/pontoRegistroSalvar';
@@ -292,13 +292,15 @@ export const MeuPontoView:React.FC<{colaboradorId:string;nome:string;salarioBase
   )}
 
   <div className={card}>
-    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
-      <h3 className="font-black text-xs sm:text-sm uppercase tracking-wider text-[var(--text-main)] truncate">
-        Jornada ({formatLabelData(bounds.start)} a {formatLabelData(bounds.end)})
+    <div className="flex flex-col gap-2.5 mb-4">
+      <h3 className="flex items-center gap-2 font-black text-sm sm:text-base uppercase tracking-wide text-[var(--text-main)]">
+        <CalendarDays className="w-5 h-5 shrink-0"/>
+        <span className="truncate">Jornada ({formatLabelData(bounds.start)} a {formatLabelData(bounds.end)})</span>
       </h3>
-      <span className="text-[11px] font-mono font-bold text-emerald-400 bg-emerald-950/30 px-2.5 py-1 rounded-lg border border-emerald-800/30 self-start sm:self-auto">
-        Total: {fmtHM(horas)} / Meta: {fmtHM(prev)}
-      </span>
+      <div className="flex items-center justify-center gap-2 rounded-xl px-3 py-2 font-bold text-sm sm:text-base border bg-emerald-950/40 border-emerald-500/50 text-emerald-300 claro:bg-emerald-100 claro:border-emerald-200 claro:text-emerald-800">
+        <Clock3 className="w-4 h-4 shrink-0"/>
+        <span>Total: {fmtHM(horas)} <span className="opacity-60 mx-1">/</span> Meta: {fmtHM(prev)}</span>
+      </div>
     </div>
 
     {/* Lista de dias da semana em cards organizados (sem precisar rolar pro lado no mobile) */}
@@ -311,6 +313,54 @@ export const MeuPontoView:React.FC<{colaboradorId:string;nome:string;salarioBase
         const dow = new Date(d.data + 'T12:00:00').getDay();
         const dataFmt = new Date(d.data + 'T12:00:00').toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit' });
         
+        // Domingo não aparece (folga), a não ser que tenha registro de ponto nele
+        if (dow === 0 && !d.r?.entrada && !d.r?.saida) {
+          return canEdit && d.data === primeiroDiaFalta ? (
+            <div key={d.data} className="mb-2">
+              <DsrControle faltas={faltasDescricao} desconta={sal.dsrDesconta} automatico={dsrDecisao===null} valor={descontoDSR} info={dsrInfo} podeEditar={canEdit} salvando={dsrSalvando} onChange={alterarDsr}/>
+            </div>
+          ) : null;
+        }
+        const especial = diaEspecial(d.data);
+        // Dia que cobra os registros: dia de trabalho que já passou (hoje ainda está em andamento) e não é feriado sem trabalho
+        const ehHoje = d.data === hojeStr();
+        const diaCobrado = !!isTrabalha && d.data < hojeStr() && !(especial && d.a.trabalhados === 0);
+        // Jornada sem intervalo (ex.: sábado meio período): Almoço/Retorno não são cobrados nem mostrados
+        const temIntervalo = !!(d.j?.inicio_intervalo || d.r?.inicio_intervalo || d.r?.fim_intervalo);
+        const linhas = [
+          { rotulo: 'Entrada', Icone: LogIn, valor: d.r?.entrada },
+          ...(temIntervalo ? [
+            { rotulo: 'Almoço', Icone: Utensils, valor: d.r?.inicio_intervalo },
+            { rotulo: 'Retorno', Icone: Undo2, valor: d.r?.fim_intervalo },
+          ] : []),
+          { rotulo: 'Saída', Icone: LogOut, valor: d.r?.saida },
+        ];
+        const temPendente = diaCobrado && linhas.some(l => !l.valor);
+        // Status do dia (texto + cor da etiqueta)
+        const statusDia: { texto: string; cor: 'ok' | 'ruim' | 'aviso' | 'neutro' } = (() => {
+          if (dow === 0 && sal.dsrDesconta) return { texto: 'Folga perdida (DSR)', cor: 'ruim' };
+          if (d.dia.faltaParcial) return { texto: `Falta parcial (${d.dia.faltaParcial === 'manha' ? 'manhã' : 'tarde'})`, cor: 'ruim' };
+          if (d.dia.falta) return { texto: 'Falta injustificada', cor: 'ruim' };
+          if (especial) return d.a.trabalhados === 0
+            ? { texto: `${especial.tipo === 'feriado' ? 'Feriado' : 'Facultativo'} · ${especial.nome}`, cor: 'aviso' }
+            : { texto: `${especial.tipo === 'feriado' ? 'Feriado (dobro)' : 'Facultativo'}`, cor: 'ok' };
+          const st = String(d.a.status || '');
+          if (st === 'atrasado') return { texto: 'Atrasado', cor: 'ruim' };
+          if (st === 'incompleto' || temPendente) return { texto: 'Incompleto', cor: 'ruim' };
+          if (st === 'ausente') return { texto: 'Ausente', cor: 'ruim' };
+          if (st === 'folga' || !isTrabalha) return { texto: 'Folga', cor: 'neutro' };
+          if (ehHoje || st === 'aguardando') return { texto: ehHoje ? 'Hoje · em andamento' : 'A registrar', cor: 'neutro' };
+          if (saldoDia < -10) return { texto: 'Horas a menos', cor: 'aviso' };
+          return { texto: 'Em dia', cor: 'ok' };
+        })();
+        const pilula = {
+          ok: 'bg-emerald-900/60 border-emerald-500/50 text-emerald-200 claro:bg-emerald-100 claro:border-emerald-200 claro:text-emerald-800',
+          ruim: 'bg-rose-900/60 border-rose-500/50 text-rose-200 claro:bg-rose-100 claro:border-rose-200 claro:text-rose-700',
+          aviso: 'bg-amber-900/50 border-amber-500/40 text-amber-200 claro:bg-amber-100 claro:border-amber-200 claro:text-amber-800',
+          neutro: 'bg-white/5 border-white/10 text-white/50 claro:bg-slate-100 claro:border-slate-200 claro:text-slate-500',
+        };
+        const [diaSemana, diaMes] = dataFmt.replace('.', '').split(',').map(x => x.trim());
+
         return (
           <React.Fragment key={d.data}>
             {canEdit && d.data === primeiroDiaFalta && (
@@ -318,77 +368,68 @@ export const MeuPontoView:React.FC<{colaboradorId:string;nome:string;salarioBase
                 <DsrControle faltas={faltasDescricao} desconta={sal.dsrDesconta} automatico={dsrDecisao===null} valor={descontoDSR} info={dsrInfo} podeEditar={canEdit} salvando={dsrSalvando} onChange={alterarDsr}/>
               </div>
             )}
-            
-            <div className="bg-white/5 border border-white/10 rounded-2xl p-3.5 flex flex-col gap-2.5 hover:border-white/20 transition-all">
-              {/* Cabeçalho do Dia */}
-              <div className="flex items-center justify-between pb-2 border-b border-white/10">
-                <div className="flex items-center gap-2">
-                  <span className="font-black text-xs uppercase text-white tracking-wider">{dataFmt}</span>
-                  {d.r?.editado_manual && <span title="Editado manualmente" className="text-[10px] text-emerald-400 font-bold">✎ Manual</span>}
+
+            <div className="rounded-2xl border p-3 sm:p-4 flex flex-col gap-3 bg-zinc-950/60 border-white/10 claro:bg-white claro:border-slate-200 claro:shadow-sm">
+              {/* Cabeçalho do dia: data, trabalhado/saldo e editar */}
+              <div className="flex items-center gap-3">
+                <CalendarDays className="w-6 h-6 shrink-0 text-[var(--text-main)]"/>
+                <div className="leading-tight min-w-0">
+                  <span className="block font-black text-sm uppercase text-[var(--text-main)]">{diaSemana},</span>
+                  <span className="block font-black text-sm text-[var(--text-main)]">{diaMes}</span>
+                  {d.r?.editado_manual && <span title="Editado manualmente" className="text-[10px] text-emerald-400 claro:text-emerald-700 font-bold">✎ Manual</span>}
                 </div>
-                
-                <div className="flex items-center gap-3">
-                  <div className="text-right">
-                    <span className="text-[10px] text-white/50 block font-bold">Trabalhado / Saldo</span>
-                    <span className="text-xs font-mono font-black text-white">{fmtHM(d.a.trabalhados)}</span>
-                    <span className={cn("text-[10px] font-mono font-bold ml-1.5", saldoDia < 0 ? 'text-rose-400' : saldoDia > 0 ? 'text-emerald-400' : 'text-white/50')}>
-                      ({saldoDia > 0 ? `+${fmtHM(saldoDia)}` : saldoDia < 0 ? fmtHM(saldoDia) : '0h'})
-                    </span>
-                  </div>
-                  
-                  {canEdit && (
-                    <button
-                      type="button"
-                      title="Editar registro"
-                      onClick={() => setEditReg({ funcionario_id: func.id, data: d.data, reg: d.r || null })}
-                      className="p-1.5 rounded-xl bg-white/5 hover:bg-white/10 text-white/70 hover:text-emerald-400 cursor-pointer transition-colors"
-                    >
-                      <Pencil className="w-3.5 h-3.5" />
-                    </button>
-                  )}
+                <div className="ml-auto text-right">
+                  <span className="text-[11px] text-white/50 block font-semibold">Trabalhado / Saldo</span>
+                  <span className="text-sm font-black text-[var(--text-main)]">{fmtHM(d.a.trabalhados)}</span>
+                  <span className={cn("text-xs font-bold ml-1.5", saldoDia < 0 ? 'text-rose-400 claro:text-rose-600' : saldoDia > 0 ? 'text-emerald-400 claro:text-emerald-700' : 'text-white/50')}>
+                    ({saldoDia > 0 ? `+${fmtHM(saldoDia)}` : saldoDia < 0 ? fmtHM(saldoDia) : '0h'})
+                  </span>
                 </div>
+                {canEdit && (
+                  <button
+                    type="button"
+                    title="Editar registro"
+                    onClick={() => setEditReg({ funcionario_id: func.id, data: d.data, reg: d.r || null })}
+                    className="w-9 h-9 shrink-0 rounded-full flex items-center justify-center bg-white/5 hover:bg-white/10 text-white/70 hover:text-emerald-400 cursor-pointer transition-colors"
+                  >
+                    <Pencil className="w-4 h-4" />
+                  </button>
+                )}
               </div>
 
-              {/* Turnos Separados: Manhã e Tarde */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs font-mono">
-                {/* Manhã */}
-                <div className="bg-white/[0.03] border border-white/5 rounded-xl p-2 flex items-center justify-between">
-                  <span className="text-[10px] font-bold text-emerald-400 uppercase tracking-wider">Manhã</span>
-                  <div className="flex items-center gap-2 text-white/90">
-                    <span>Entrada: <strong className="text-white">{hhmm(d.r?.entrada)}</strong></span>
-                    <span>→</span>
-                    <span>Almoço: <strong className="text-white">{hhmm(d.r?.inicio_intervalo)}</strong></span>
-                  </div>
+              {/* Tabela: cada registro com OK (verde) ou Pendente (vermelho) -- o funcionário vê o que faltou bater */}
+              <div className="rounded-xl overflow-hidden border border-white/10 claro:border-slate-200">
+                <div className="grid grid-cols-2 text-xs sm:text-sm font-bold text-center py-1.5 bg-white/5 text-white/80 claro:bg-slate-100 claro:text-slate-700">
+                  <span>Registro</span><span>Status</span>
                 </div>
-
-                {/* Tarde */}
-                <div className="bg-white/[0.03] border border-white/5 rounded-xl p-2 flex items-center justify-between">
-                  <span className="text-[10px] font-bold text-sky-400 uppercase tracking-wider">Tarde</span>
-                  <div className="flex items-center gap-2 text-white/90">
-                    <span>Retorno: <strong className="text-white">{hhmm(d.r?.fim_intervalo)}</strong></span>
-                    <span>→</span>
-                    <span>Saída: <strong className="text-white">{hhmm(d.r?.saida)}</strong></span>
-                  </div>
-                </div>
+                {linhas.map(({ rotulo, Icone, valor }) => {
+                  const ok = !!valor;
+                  const pendente = !ok && diaCobrado;
+                  return (
+                    <div key={rotulo} className="grid grid-cols-2 items-center gap-2 px-2.5 py-1.5 border-t border-white/5 claro:border-slate-100">
+                      <div className="flex items-center gap-2 min-w-0 text-xs sm:text-sm text-[var(--text-main)]">
+                        <Icone className="w-4 h-4 shrink-0 opacity-80"/>
+                        <span className="w-14 sm:w-16 shrink-0">{rotulo}:</span>
+                        <span className="font-mono font-bold">{ok ? hhmm(valor) : '--:--'}</span>
+                      </div>
+                      <span className={cn(
+                        "flex items-center justify-center gap-1.5 rounded-lg border py-1 text-xs sm:text-sm font-semibold",
+                        ok ? pilula.ok : pendente ? pilula.ruim : pilula.neutro
+                      )}>
+                        {ok ? <Check className="w-4 h-4"/> : pendente ? <XCircle className="w-4 h-4"/> : <Minus className="w-4 h-4"/>}
+                        {ok ? 'OK' : pendente ? 'Pendente' : '—'}
+                      </span>
+                    </div>
+                  );
+                })}
               </div>
 
-              {/* Status do Dia */}
-              <div className="flex items-center justify-between text-[11px] pt-1">
-                <span className="text-white/50 font-bold">Status:</span>
-                <span className="font-semibold">
-                  {(() => {
-                    if (dow === 0 && sal.dsrDesconta) return <span className="text-rose-400">Folga perdida por falta (DSR)</span>;
-                    if (dow === 0 && sal.dsrAplicavel) return <span className="text-emerald-400">Folga mantida (sem desconto)</span>;
-                    if (d.dia.faltaParcial) return <span className="text-rose-400">Falta parcial ({d.dia.faltaParcial === 'manha' ? 'manhã' : 'tarde'})</span>;
-                    if (d.dia.falta) return <span className="text-rose-400 font-bold">Falta injustificada</span>;
-                    const x = diaEspecial(d.data);
-                    if (!x) return <span className="text-white/75 capitalize">{d.a.status}</span>;
-                    return d.a.trabalhados === 0 ? (
-                      <span className="text-amber-400">{x.tipo === 'feriado' ? 'Feriado' : 'Facultativo'} · {x.nome}</span>
-                    ) : (
-                      <span className="text-emerald-400">{d.a.status} · {x.tipo === 'feriado' ? 'dobro' : 'facultativo'}</span>
-                    );
-                  })()}
+              {/* Status geral do dia */}
+              <div className="flex items-center justify-between gap-2">
+                <span className="flex items-center gap-2 text-xs sm:text-sm text-[var(--text-main)]"><Layers className="w-4 h-4 opacity-80"/> Status:</span>
+                <span className={cn("flex items-center gap-1.5 rounded-lg border px-3 py-1 text-xs sm:text-sm font-bold", pilula[statusDia.cor])}>
+                  {statusDia.cor === 'ok' ? <Check className="w-4 h-4"/> : statusDia.cor === 'ruim' ? <AlertTriangle className="w-4 h-4"/> : null}
+                  {statusDia.texto}
                 </span>
               </div>
             </div>

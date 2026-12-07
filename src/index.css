@@ -1,5 +1,8 @@
 @import "tailwindcss";
 
+/* claro: variante para o tema dia (.light-theme no <html>). Ex.: bg-emerald-950/40 claro:bg-emerald-100 */
+@custom-variant claro (&:where(.light-theme, .light-theme *));
+
 @theme {
   /* Breakpoint extra pra telas de celular bem estreitas (ex: 320-400px), usado
      pra evitar que abas com rótulo longo (ex: "Relatórios", "Descontos") fiquem
