@@ -38,6 +38,7 @@ import {
   calcularResumoCaixa,
   calcularResumoPorPeriodo,
   sincronizarSalarioPontoFechadas,
+  sincronizarDescontosFechadasRecentes,
   PeriodoVisualizacao,
   getWorkWeekBounds,
   getDescontosValesBounds,
@@ -311,6 +312,27 @@ export const DescontosView: React.FC<DescontosViewProps> = ({
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [caixa?.id, colaboradorId, reloadToken, pontoTick, isAdmin]);
+
+  // Desconto lançado depois do fechamento da semana dele (ex.: o do sábado lançado na segunda): corrige os
+  // descontos das semanas fechadas recentes e refaz o saldo até a semana atual. Só o admin grava.
+  const assinaturaDescontos = useMemo(
+    () => descontos.map((d) => `${d.id}:${d.valor}:${d.data}:${d.ativo ? 1 : 0}`).sort().join('|'),
+    [descontos]
+  );
+  useEffect(() => {
+    if (!isAdmin || !colaboradorId || !caixa) return;
+    let cancelled = false;
+    (async () => {
+      const corrigidas = await sincronizarDescontosFechadasRecentes(colaboradorId, descontos);
+      if (corrigidas > 0 && !cancelled) {
+        const refeito = await getOrCreateCaixaAberto(colaboradorId);
+        if (refeito && !cancelled) setCaixa(refeito);
+        getHistoricoCaixasFechados(colaboradorId).then((list) => { if (!cancelled) setHistoricoCaixas(list); });
+      }
+    })();
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [assinaturaDescontos, colaboradorId, isAdmin, caixa?.id]);
 
   // Tempo real: qualquer mudança nos registros/banco de horas do ponto (ou voltar para a aba) refaz o salário.
   useEffect(() => {
