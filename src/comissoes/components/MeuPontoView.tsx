@@ -168,7 +168,7 @@ export const MeuPontoView:React.FC<{colaboradorId:string;nome:string;salarioBase
 
  const faltasDescricao=semana.filter(d=>d.dia.falta||!!d.dia.faltaParcial).map(d=>new Date(d.data+'T12:00:00').toLocaleDateString('pt-BR',{weekday:'short',day:'2-digit',month:'2-digit'})+(d.dia.faltaParcial?` (${d.dia.faltaParcial==='manha'?'manhã':'tarde'})`:' (dia inteiro)'));
 
- const card='bg-[var(--bg-card)] border border-[var(--border-color)] rounded-2xl p-4 shadow-sm';
+ const card='bg-[var(--bg-card)] border border-[var(--border-color)] rounded-2xl p-3 sm:p-4 shadow-sm min-w-0';
  if(loading)return <div className="p-8 text-center text-sm text-[var(--text-muted)]">Carregando Meu Ponto...</div>;
  if(!func)return <div className={card}><h2 className="text-lg font-black">Meu Ponto</h2><p className="text-sm text-[var(--text-muted)] mt-2">Seu cadastro ainda não está vinculado ao ponto eletrônico.</p></div>;
 
@@ -185,19 +185,19 @@ export const MeuPontoView:React.FC<{colaboradorId:string;nome:string;salarioBase
     </div>
 
     {/* Navegação entre Semanas */}
-    <div className="flex items-center gap-1 bg-[var(--bg-card)] p-1 rounded-2xl border border-[var(--border-color)] shadow-sm">
+    <div className="flex flex-wrap items-center justify-between gap-1 bg-[var(--bg-card)] p-1 rounded-2xl border border-[var(--border-color)] shadow-sm">
       <button
         type="button"
         onClick={()=>setWeekOffset(v=>v-1)}
         disabled={bounds.start<=PONTO_DATA_INICIO}
-        className="flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[var(--bg-card-sec)] hover:bg-[var(--border-color)] text-[var(--text-main)] text-xs font-bold transition-all cursor-pointer"
+        className="flex items-center gap-1 shrink-0 whitespace-nowrap px-2 sm:px-3 py-1.5 rounded-xl bg-[var(--bg-card-sec)] hover:bg-[var(--border-color)] text-[var(--text-main)] text-xs font-bold transition-all cursor-pointer"
         title="Semana anterior"
       >
         <ChevronLeft className="w-4 h-4 text-[var(--accent-red)]"/>
         <span>Anterior</span>
       </button>
 
-      <div className="px-3 py-1 text-center min-w-[150px]">
+      <div className="px-1 sm:px-3 py-1 text-center flex-1 min-w-[8.5rem] order-first sm:order-none basis-full sm:basis-auto">
         <span className="text-xs font-black font-mono text-[var(--text-main)] block">
           {formatLabelData(bounds.start)} a {formatLabelData(bounds.end)}
         </span>
@@ -209,7 +209,7 @@ export const MeuPontoView:React.FC<{colaboradorId:string;nome:string;salarioBase
       <button
         type="button"
         onClick={()=>setWeekOffset(v=>v+1)}
-        className="flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[var(--bg-card-sec)] hover:bg-[var(--border-color)] text-[var(--text-main)] text-xs font-bold transition-all cursor-pointer"
+        className="flex items-center gap-1 shrink-0 whitespace-nowrap px-2 sm:px-3 py-1.5 rounded-xl bg-[var(--bg-card-sec)] hover:bg-[var(--border-color)] text-[var(--text-main)] text-xs font-bold transition-all cursor-pointer"
         title="Próxima semana"
       >
         <span>Próxima</span>
@@ -221,10 +221,10 @@ export const MeuPontoView:React.FC<{colaboradorId:string;nome:string;salarioBase
   {esp&&<div className={'rounded-2xl border p-4 text-sm '+(esp.tipo==='feriado'?'bg-amber-500/10 border-amber-500/30 text-amber-200':'bg-sky-500/10 border-sky-500/30 text-sky-200')}><b>{esp.tipo==='feriado'?'Hoje é feriado':'Hoje é ponto facultativo'}: {esp.nome}.</b> {esp.tipo==='feriado'?'Se trabalhar hoje, as horas trabalhadas valem o dobro (em dinheiro ou no banco de horas). Se não vier, o dia é abonado e não desconta.':(esp.apartirDe?'Ponto facultativo a partir das '+esp.apartirDe.replace(':00','h')+'; antes disso o expediente é normal. Não é feriado: sem dobra.':'Ponto facultativo não é feriado oficial; ausência sem acordo pode gerar falta.')}</div>}
   
   <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-    <div className={card}><Clock3 className="w-5 h-5 mb-3 text-[var(--accent-red)]"/><b className="text-2xl">{fmtHM(horas)}</b><p className="text-xs text-[var(--text-muted)]">Horas na semana</p></div>
-    <div className={card}><CalendarDays className="w-5 h-5 mb-3 text-[var(--accent-red)]"/><b className="text-2xl">{fmtHM(prev)}</b><p className="text-xs text-[var(--text-muted)]">Meta prevista</p></div>
-    <div className={card}><WalletCards className="w-5 h-5 mb-3 text-[var(--accent-red)]"/><b className={`text-2xl ${saldoTotal < 0 ? 'text-rose-400' : 'text-emerald-400'}`}>{saldoTotal > 0 ? '+' : ''}{fmtHM(saldoTotal)}</b><p className="text-xs text-[var(--text-muted)]">Banco de horas</p></div>
-    <div className={card}><Coffee className="w-5 h-5 mb-3 text-[var(--accent-red)]"/><b className="text-xl">{weekOffset === 0 ? 'Semana Atual' : 'Histórico'}</b><p className="text-xs text-[var(--text-muted)]">Período selecionado</p></div>
+    <div className={card}><Clock3 className="w-5 h-5 mb-3 text-[var(--accent-red)]"/><b className="text-lg sm:text-2xl whitespace-nowrap">{fmtHM(horas)}</b><p className="text-xs text-[var(--text-muted)]">Horas na semana</p></div>
+    <div className={card}><CalendarDays className="w-5 h-5 mb-3 text-[var(--accent-red)]"/><b className="text-lg sm:text-2xl whitespace-nowrap">{fmtHM(prev)}</b><p className="text-xs text-[var(--text-muted)]">Meta prevista</p></div>
+    <div className={card}><WalletCards className="w-5 h-5 mb-3 text-[var(--accent-red)]"/><b className={`text-lg sm:text-2xl whitespace-nowrap ${saldoTotal < 0 ? 'text-rose-400' : 'text-emerald-400'}`}>{saldoTotal > 0 ? '+' : ''}{fmtHM(saldoTotal)}</b><p className="text-xs text-[var(--text-muted)]">Banco de horas</p></div>
+    <div className={card}><Coffee className="w-5 h-5 mb-3 text-[var(--accent-red)]"/><b className="text-base sm:text-xl">{weekOffset === 0 ? 'Semana Atual' : 'Histórico'}</b><p className="text-xs text-[var(--text-muted)]">Período selecionado</p></div>
   </div>
 
   {canEdit&&(
@@ -371,17 +371,17 @@ export const MeuPontoView:React.FC<{colaboradorId:string;nome:string;salarioBase
 
             <div className="rounded-2xl border p-3 sm:p-4 flex flex-col gap-3 bg-zinc-950/60 border-white/10 claro:bg-white claro:border-slate-200 claro:shadow-sm">
               {/* Cabeçalho do dia: data, trabalhado/saldo e editar */}
-              <div className="flex items-center gap-3">
-                <CalendarDays className="w-6 h-6 shrink-0 text-[var(--text-main)]"/>
-                <div className="leading-tight min-w-0">
-                  <span className="block font-black text-sm uppercase text-[var(--text-main)]">{diaSemana},</span>
-                  <span className="block font-black text-sm text-[var(--text-main)]">{diaMes}</span>
+              <div className="flex items-center gap-2 sm:gap-3">
+                <CalendarDays className="w-5 h-5 sm:w-6 sm:h-6 shrink-0 text-[var(--text-main)]"/>
+                <div className="leading-tight shrink-0 whitespace-nowrap">
+                  <span className="block font-black text-[13px] sm:text-sm uppercase text-[var(--text-main)]">{diaSemana}</span>
+                  <span className="block font-black text-[13px] sm:text-sm text-[var(--text-main)]">{diaMes}</span>
                   {d.r?.editado_manual && <span title="Editado manualmente" className="text-[10px] text-emerald-400 claro:text-emerald-700 font-bold">✎ Manual</span>}
                 </div>
-                <div className="ml-auto text-right">
-                  <span className="text-[11px] text-white/50 block font-semibold">Trabalhado / Saldo</span>
-                  <span className="text-sm font-black text-[var(--text-main)]">{fmtHM(d.a.trabalhados)}</span>
-                  <span className={cn("text-xs font-bold ml-1.5", saldoDia < 0 ? 'text-rose-400 claro:text-rose-600' : saldoDia > 0 ? 'text-emerald-400 claro:text-emerald-700' : 'text-white/50')}>
+                <div className="ml-auto text-right min-w-0 flex flex-wrap justify-end items-baseline gap-x-1.5 leading-tight">
+                  <span className="w-full text-[10px] sm:text-[11px] text-white/50 font-semibold">Trabalhado / Saldo</span>
+                  <span className="text-[13px] sm:text-sm font-black text-[var(--text-main)] whitespace-nowrap">{fmtHM(d.a.trabalhados)}</span>
+                  <span className={cn("text-[11px] sm:text-xs font-bold whitespace-nowrap", saldoDia < 0 ? 'text-rose-400 claro:text-rose-600' : saldoDia > 0 ? 'text-emerald-400 claro:text-emerald-700' : 'text-white/50')}>
                     ({saldoDia > 0 ? `+${fmtHM(saldoDia)}` : saldoDia < 0 ? fmtHM(saldoDia) : '0h'})
                   </span>
                 </div>
@@ -399,24 +399,23 @@ export const MeuPontoView:React.FC<{colaboradorId:string;nome:string;salarioBase
 
               {/* Tabela: cada registro com OK (verde) ou Pendente (vermelho) -- o funcionário vê o que faltou bater */}
               <div className="rounded-xl overflow-hidden border border-white/10 claro:border-slate-200">
-                <div className="grid grid-cols-2 text-xs sm:text-sm font-bold text-center py-1.5 bg-white/5 text-white/80 claro:bg-slate-100 claro:text-slate-700">
-                  <span>Registro</span><span>Status</span>
+                <div className="grid grid-cols-[1fr_auto] sm:grid-cols-2 gap-2 px-2.5 text-xs sm:text-sm font-bold py-1.5 bg-white/5 text-white/80 claro:bg-slate-100 claro:text-slate-700">
+                  <span className="text-left sm:text-center">Registro</span><span className="text-center min-w-[4.5rem] sm:min-w-0">Status</span>
                 </div>
                 {linhas.map(({ rotulo, Icone, valor }) => {
                   const ok = !!valor;
                   const pendente = !ok && diaCobrado;
                   return (
-                    <div key={rotulo} className="grid grid-cols-2 items-center gap-2 px-2.5 py-1.5 border-t border-white/5 claro:border-slate-100">
-                      <div className="flex items-center gap-2 min-w-0 text-xs sm:text-sm text-[var(--text-main)]">
-                        <Icone className="w-4 h-4 shrink-0 opacity-80"/>
-                        <span className="w-14 sm:w-16 shrink-0">{rotulo}:</span>
+                    <div key={rotulo} className="grid grid-cols-[1fr_auto] sm:grid-cols-2 items-center gap-2 px-2.5 py-1.5 border-t border-white/5 claro:border-slate-100">
+                      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0 min-w-0 text-[11px] sm:text-sm text-[var(--text-main)] whitespace-nowrap">
+                        <span className="flex items-center gap-1.5 min-w-[4.6rem] sm:w-[5.5rem]"><Icone className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 opacity-80"/>{rotulo}:</span>
                         <span className="font-mono font-bold">{ok ? hhmm(valor) : '--:--'}</span>
                       </div>
                       <span className={cn(
-                        "flex items-center justify-center gap-1.5 rounded-lg border py-1 text-xs sm:text-sm font-semibold",
+                        "flex items-center justify-center gap-1 sm:gap-1.5 rounded-lg border py-1 px-2 min-w-[4.5rem] sm:min-w-0 whitespace-nowrap text-[11px] sm:text-sm font-semibold",
                         ok ? pilula.ok : pendente ? pilula.ruim : pilula.neutro
                       )}>
-                        {ok ? <Check className="w-4 h-4"/> : pendente ? <XCircle className="w-4 h-4"/> : <Minus className="w-4 h-4"/>}
+                        {ok ? <Check className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0"/> : pendente ? <XCircle className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0"/> : <Minus className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0"/>}
                         {ok ? 'OK' : pendente ? 'Pendente' : '—'}
                       </span>
                     </div>
@@ -426,8 +425,8 @@ export const MeuPontoView:React.FC<{colaboradorId:string;nome:string;salarioBase
 
               {/* Status geral do dia */}
               <div className="flex items-center justify-between gap-2">
-                <span className="flex items-center gap-2 text-xs sm:text-sm text-[var(--text-main)]"><Layers className="w-4 h-4 opacity-80"/> Status:</span>
-                <span className={cn("flex items-center gap-1.5 rounded-lg border px-3 py-1 text-xs sm:text-sm font-bold", pilula[statusDia.cor])}>
+                <span className="flex items-center gap-2 shrink-0 whitespace-nowrap text-xs sm:text-sm text-[var(--text-main)]"><Layers className="w-4 h-4 opacity-80"/> Status:</span>
+                <span className={cn("flex items-center gap-1.5 rounded-lg border px-2.5 sm:px-3 py-1 text-[11px] sm:text-sm font-bold text-right leading-tight", pilula[statusDia.cor])}>
                   {statusDia.cor === 'ok' ? <Check className="w-4 h-4"/> : statusDia.cor === 'ruim' ? <AlertTriangle className="w-4 h-4"/> : null}
                   {statusDia.texto}
                 </span>
