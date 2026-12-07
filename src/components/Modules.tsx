@@ -1,4 +1,5 @@
 import { ModoConversaSelector } from './robozinho/ModoConversaSelector';
+import { TrocarPinCard } from './PinGuard';
 import { BuscaFunilCampo, salvarBuscaNoHistorico } from './BuscaFunilCampo';
 import { ImagemComZoom } from './ImagemComZoom';
 import { VisualizadorArquivo } from './VisualizadorArquivo';
@@ -33376,6 +33377,7 @@ export const SettingsModule = ({ currentCompany, user }: { currentCompany: Compa
                      <Input label="CNPJ" defaultValue={currentCompany?.cnpj} />
                    </div>
                 </div>
+                <TrocarPinCard user={user} />
              </div>
            )}
 

@@ -8,6 +8,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { PinGuard } from './components/PinGuard';
 import React, { useState, useEffect, createContext, useContext, Suspense, useMemo, useRef } from 'react';
 import { 
   LayoutDashboard, 
@@ -3394,7 +3395,7 @@ export default function App() {
                   )}
                   {effectiveTab === 'crm' && <CRMModule currentCompany={currentCompany} user={user} />}
                   {effectiveTab === 'messages' && <MessagesModule currentCompany={currentCompany} user={user} preselectedLeadId={preselectedLeadIdForMessages} />}
-                  {effectiveTab === 'pos' && <ModuleErrorBoundary label="o PDV"><POSModule currentCompany={currentCompany} addPendingOrder={addPendingOrder} /></ModuleErrorBoundary>}
+                  {effectiveTab === 'pos' && <PinGuard user={user}><ModuleErrorBoundary label="o PDV"><POSModule currentCompany={currentCompany} addPendingOrder={addPendingOrder} /></ModuleErrorBoundary></PinGuard>}
                   {effectiveTab === 'contacts' && (
                     <ContactsModule
                       currentCompany={currentCompany}
@@ -3433,9 +3434,11 @@ export default function App() {
                   {effectiveTab === 'production' && <ProductionModule currentCompany={currentCompany} />}
                   {effectiveTab === 'robozinho_rafa' && <ModuleErrorBoundary label="Integrações"><IntegracoesModule currentCompany={currentCompany} user={user} /></ModuleErrorBoundary>}
                   {effectiveTab === 'comissoes' && (
-                    <ModuleErrorBoundary label="Financeiro">
-                      <FinanceiroModule currentCompany={currentCompany} user={user} />
-                    </ModuleErrorBoundary>
+                    <PinGuard user={user}>
+                      <ModuleErrorBoundary label="Financeiro">
+                        <FinanceiroModule currentCompany={currentCompany} user={user} />
+                      </ModuleErrorBoundary>
+                    </PinGuard>
                   )}
                   {effectiveTab === 'settings' && <SettingsModule currentCompany={currentCompany} user={user} />}
                 </motion.div>
