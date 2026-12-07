@@ -743,6 +743,46 @@ export async function sincronizarSalarioPontoFechadas(
   return alteradas;
 }
 
+/**
+ * Desconto lançado DEPOIS que a semana dele já foi fechada (ex.: desconto do sábado lançado na segunda):
+ * o fechamento congelou os descontos sem ele e o desconto não entrava em semana nenhuma (a janela da
+ * semana aberta começa no domingo seguinte). Aqui as semanas FECHADAS recentes (últimas 3) têm o total de
+ * descontos recalculado pela mesma janela usada no fechamento; se mudar, corrige e refaz a cadeia de saldos
+ * (saldo final -> saldo anterior da semana atual). Semanas mais antigas não são mexidas (histórico).
+ */
+export async function sincronizarDescontosFechadasRecentes(colaboradorId: string, descontos: Desconto[]): Promise<number> {
+  const limite = addDaysISO(formatISO(new Date()), -21);
+  const { data: rows } = await supabase
+    .from('comissoes_caixas_semanais')
+    .select('*')
+    .eq('colaborador_id', colaboradorId)
+    .eq('status', 'fechado')
+    .gte('semana_fim', limite)
+    .order('semana_inicio', { ascending: true });
+  if (!rows || rows.length === 0) return 0;
+
+  let primeiroAlterado: string | null = null;
+  let alteradas = 0;
+  for (const row of rows) {
+    const janela = getDescontosValesBounds(row.semana_inicio, row.semana_fim);
+    const calculado = round2(calculateDescontosNoPeriodo(descontos, janela.start, janela.end));
+    const atual = Number(row.total_descontos) || 0;
+    if (Math.abs(calculado - atual) < 0.01) continue;
+    const { error } = await supabase
+      .from('comissoes_caixas_semanais')
+      .update({ total_descontos: calculado, updated_at: new Date().toISOString() })
+      .eq('id', row.id);
+    if (error) { console.error('Erro ao corrigir descontos da semana fechada:', error); continue; }
+    if (!primeiroAlterado) primeiroAlterado = row.id;
+    alteradas++;
+  }
+  if (primeiroAlterado) {
+    const cadeia = await calcularCadeiaAPartirDe(colaboradorId, primeiroAlterado);
+    if (cadeia.length > 0) await aplicarCadeia(cadeia, true);
+  }
+  return alteradas;
+}
+
 // --- Agregação por Período (Semana / Mês / Ano) ---
 
 export type PeriodoVisualizacao = 'semana' | 'mes' | 'ano';
