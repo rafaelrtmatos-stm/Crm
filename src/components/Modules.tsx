@@ -789,7 +789,7 @@ const buscarFotoRemetente = (phone: string, userId?: string): Promise<string | n
 const CORES_REMETENTE_GRUPO = ['#d946ef', '#0ea5e9', '#f59e0b', '#10b981', '#ef4444', '#8b5cf6', '#14b8a6', '#f97316'];
 
 // Cabeçalho da mensagem recebida em GRUPO: foto + nome de quem mandou (estilo WhatsApp)
-const GroupSenderHeader = ({ name, phone, userId }: { name?: string; phone?: string; userId?: string }) => {
+const GroupSenderHeader = ({ name, phone, userId, onAbrirPrivado }: { name?: string; phone?: string; userId?: string; onAbrirPrivado?: () => void }) => {
   const [foto, setFoto] = useState<string | null>(() => (phone && fotosRemetenteCache.get(phone)) || null);
   useEffect(() => {
     let vivo = true;
@@ -801,8 +801,18 @@ const GroupSenderHeader = ({ name, phone, userId }: { name?: string; phone?: str
   let h = 0;
   for (let i = 0; i < rotulo.length; i++) h = (h * 31 + rotulo.charCodeAt(i)) >>> 0;
   const cor = CORES_REMETENTE_GRUPO[h % CORES_REMETENTE_GRUPO.length];
+  // Tocar no nome/foto de quem mandou no grupo: pergunta e abre (ou cria) a conversa no privado com essa pessoa
+  const abrir = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!onAbrirPrivado) return;
+    if (await showConfirm(`Abrir conversa no privado com ${rotulo}?`)) onAbrirPrivado();
+  };
   return (
-    <div className="flex items-center gap-1.5 mb-1.5 min-w-0">
+    <div
+      className={cn("flex items-center gap-1.5 mb-1.5 min-w-0", onAbrirPrivado && "cursor-pointer hover:opacity-80")}
+      onClick={onAbrirPrivado ? abrir : undefined}
+      title={onAbrirPrivado ? `Conversar no privado com ${rotulo}` : undefined}
+    >
       <div className="w-6 h-6 rounded-full overflow-hidden shrink-0 bg-slate-200 border border-slate-300 flex items-center justify-center">
         {foto ? (
           <img src={foto} alt="" className="w-full h-full object-cover" onError={() => setFoto(null)} />
@@ -9310,7 +9320,8 @@ export const ChatPanel = ({
                                : "rounded-bl-none"
                            )}>
                               {isGroup && !isOutgoing && !m.isNote && !isSticker && (
-                                <GroupSenderHeader name={m.senderName} phone={m.senderPhone} userId={user?.id} />
+                                <GroupSenderHeader name={m.senderName} phone={m.senderPhone} userId={user?.id}
+                                  onAbrirPrivado={m.senderPhone && !selectionMode ? () => handleOpenChatWithPhone(m.senderPhone, m.senderName) : undefined} />
                               )}
                               {/* Citação / Mensagem Respondida no estilo WhatsApp */}
                               {(m.quotedText || m.quotedMessageId) && !isApagada && (() => {
