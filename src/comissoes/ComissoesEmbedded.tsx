@@ -461,7 +461,7 @@ export default function ComissoesEmbedded({ presetColaborador }: { presetColabor
   }
 
   return (
-    <div ref={wrapperRef} className="comissoes-app h-full min-h-[420px] bg-[var(--bg-main)] text-[var(--text-main)] transition-colors duration-300 flex flex-col overflow-y-auto">
+    <div ref={wrapperRef} className="comissoes-app tema-proprio h-full min-h-[420px] bg-[var(--bg-main)] text-[var(--text-main)] transition-colors duration-300 flex flex-col overflow-y-auto">
       {toastMessage && (
         <div className="fixed top-5 right-5 z-50 flex items-center gap-2 bg-gradient-red text-white px-4 py-3 rounded-xl shadow-red-lg-glow text-xs font-bold animate-fadeIn">
           <CheckCircle2 className="w-4 h-4" />

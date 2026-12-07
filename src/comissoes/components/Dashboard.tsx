@@ -134,9 +134,9 @@ const TypedQuote = ({ text }: { text: string }) => {
   }, [text]);
 
   return (
-    <p className="text-lg sm:text-xl text-white leading-snug" style={{ fontFamily: 'var(--font-cursive)' }}>
+    <p className="text-lg sm:text-xl text-[var(--text-main)] leading-snug" style={{ fontFamily: 'var(--font-cursive)' }}>
       "{typed}"
-      <span className="inline-block w-[2px] h-5 sm:h-6 bg-white/70 ml-0.5 align-middle animate-pulse" />
+      <span className="inline-block w-[2px] h-5 sm:h-6 bg-[var(--text-main)] opacity-70 ml-0.5 align-middle animate-pulse" />
     </p>
   );
 };
