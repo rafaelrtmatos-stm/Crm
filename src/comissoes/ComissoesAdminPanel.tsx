@@ -220,6 +220,21 @@ export default function ComissoesAdminPanel() {
 
   const [colaboradores, setColaboradores] = useState<ColaboradorRow[]>([]);
   const [loading, setLoading] = useState(true);
+  // Valores dos funcionários escondidos (R$ ••••) até clicar no olhinho de cada um ('equipe' = totais do topo).
+  // Volta a esconder ao sair da tela.
+  const [revelados, setRevelados] = useState<Set<string>>(() => new Set());
+  const oc = (id: string, valor: number) => revelados.has(id) ? formatCurrencyBR(valor) : 'R$ ••••';
+  const alternarRevelado = (id: string) => setRevelados(prev => { const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id); return n; });
+  const BotaoOlho = ({ id, className = '' }: { id: string; className?: string }) => (
+    <button
+      type="button"
+      onClick={(e) => { e.stopPropagation(); alternarRevelado(id); }}
+      title={revelados.has(id) ? 'Esconder valores' : 'Mostrar valores'}
+      className={`inline-flex items-center justify-center w-7 h-7 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-main)] hover:bg-white/10 cursor-pointer shrink-0 ${className}`}
+    >
+      {revelados.has(id) ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+    </button>
+  );
   const [selected, setSelected] = useState<ColaboradorRow | null>(null);
   // Visão da aba: 'funcionarios' (cards/tabela de hoje) ou 'usuarios' (lista dos funcionários que este usuário pode ver).
   const [visao, setVisao] = useState<'funcionarios' | 'usuarios'>('funcionarios');
@@ -1431,6 +1446,7 @@ export default function ComissoesAdminPanel() {
               <span className="text-[11px] font-black uppercase text-emerald-400 tracking-wider flex items-center gap-1.5">
                 <Wallet className="w-3.5 h-3.5" />
                 Total Estimado da Equipe
+                <BotaoOlho id="equipe" className="-my-1" />
               </span>
               <div className="w-8 h-8 rounded-xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center border border-emerald-500/30">
                 <DollarSign className="w-4 h-4 stroke-[2.5]" />
@@ -1438,7 +1454,7 @@ export default function ComissoesAdminPanel() {
             </div>
             <div className="flex items-baseline gap-1">
               <span className="text-xl sm:text-2xl font-black text-emerald-400 truncate">
-                {formatCurrencyBR(metrics.totalEstimadoEquipe)}
+                {oc('equipe', metrics.totalEstimadoEquipe)}
               </span>
             </div>
             <p className="mt-2 text-[10px] text-[var(--text-muted)] font-medium">
@@ -1458,7 +1474,7 @@ export default function ComissoesAdminPanel() {
             </div>
             <div className="flex items-baseline gap-1">
               <span className="text-xl sm:text-2xl font-black text-rose-400 truncate">
-                {formatCurrencyBR(metrics.totalPendenteEquipe)}
+                {oc('equipe', metrics.totalPendenteEquipe)}
               </span>
             </div>
             <p className="mt-2 text-[10px] text-[var(--text-muted)] font-medium">
@@ -1478,12 +1494,12 @@ export default function ComissoesAdminPanel() {
             </div>
             <div className="flex items-baseline gap-1">
               <span className="text-xl sm:text-2xl font-black text-amber-400 truncate">
-                {formatCurrencyBR(metrics.totalProducaoSemana)}
+                {oc('equipe', metrics.totalProducaoSemana)}
               </span>
             </div>
             <div className="mt-2 flex items-center justify-between text-[10px]">
               <span className="text-[var(--text-muted)] font-medium">
-                Meta: {formatCurrencyBR(metrics.metaTotalAtivos)}
+                Meta: {oc('equipe', metrics.metaTotalAtivos)}
               </span>
               <span className="font-black text-amber-400">
                 {metrics.metaProgressoGeral.toFixed(0)}%
@@ -1508,7 +1524,7 @@ export default function ComissoesAdminPanel() {
               <span className="text-xs text-[var(--text-muted)] font-medium">de {metrics.total} total</span>
             </div>
             <p className="mt-2 text-[10px] text-[var(--text-muted)] font-medium">
-              Folha base semanal: {formatCurrencyBR(metrics.folhaBaseAtivos)}
+              Folha base semanal: {oc('equipe', metrics.folhaBaseAtivos)}
             </p>
           </div>
         </div>
@@ -1767,6 +1783,7 @@ export default function ComissoesAdminPanel() {
                       <div className="flex items-center justify-between">
                         <span className="text-[10px] font-black uppercase tracking-wider text-emerald-400 flex items-center gap-1.5">
                           <Wallet className="w-3.5 h-3.5" /> Total Estimado (Semana)
+                          <BotaoOlho id={c.id} className="-my-1" />
                         </span>
                         {stats.qtdServicos > 0 && (
                           <span className="text-[9px] font-bold px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-300">
@@ -1777,7 +1794,7 @@ export default function ComissoesAdminPanel() {
 
                       <div className="flex items-baseline justify-between gap-2">
                         <span className="text-2xl sm:text-3xl font-black text-emerald-400 tracking-tight">
-                          {formatCurrencyBR(stats.totalEstimado)}
+                          {oc(c.id, stats.totalEstimado)}
                         </span>
                       </div>
 
@@ -1788,7 +1805,7 @@ export default function ComissoesAdminPanel() {
                             'Salário'
                           </span>
                           <span className="font-bold text-[var(--text-main)] truncate block">
-                            {stats.modalidade === 'meta' ? 'R$ 0,00' : formatCurrencyBR(stats.salarioBase)}
+                            {stats.modalidade === 'meta' ? 'R$ 0,00' : oc(c.id, stats.salarioBase)}
                           </span>
                         </div>
                         <div className="space-y-0.5 border-x border-[var(--border-color)]/60">
@@ -1796,7 +1813,7 @@ export default function ComissoesAdminPanel() {
                             {stats.modalidade === 'meta' ? '+ Meta' : stats.modalidade === 'fixo' ? 'Comissões' : '+ Comissões'}
                           </span>
                           <span className="font-bold text-emerald-400 truncate block">
-                            {stats.modalidade === 'fixo' ? 'R$ 0,00' : `+${formatCurrencyBR(stats.totalComissao)}`}
+                            {stats.modalidade === 'fixo' ? 'R$ 0,00' : `+${oc(c.id, stats.totalComissao)}`}
                           </span>
                         </div>
                         <div className="space-y-0.5">
@@ -1804,7 +1821,7 @@ export default function ComissoesAdminPanel() {
                             - Descontos
                           </span>
                           <span className="font-bold text-rose-400 truncate block">
-                            -{formatCurrencyBR(stats.totalDescontos)}
+                            -{oc(c.id, stats.totalDescontos)}
                           </span>
                         </div>
                       </div>
@@ -1819,7 +1836,7 @@ export default function ComissoesAdminPanel() {
                             Meta
                           </span>
                           <span className="font-black text-amber-400 text-xs truncate">
-                            {formatCurrencyBR(stats.totalProducao)} / {formatCurrencyBR(stats.metaSemanal)} ({stats.percentualMeta.toFixed(0)}%)
+                            {oc(c.id, stats.totalProducao)} / {oc(c.id, stats.metaSemanal)} ({stats.percentualMeta.toFixed(0)}%)
                           </span>
                         </div>
                         <div className="w-full h-2 rounded-full bg-[var(--bg-main)] overflow-hidden">
@@ -2055,24 +2072,25 @@ export default function ComissoesAdminPanel() {
                         </td>
 
                         <td className="py-3.5 px-4 text-right font-black text-[var(--text-main)] whitespace-nowrap font-mono">
-                          {formatCurrencyBR(stats.salarioBase)}
+                          {oc(c.id, stats.salarioBase)}
                         </td>
 
                         <td className="py-3.5 px-4 text-right font-black text-rose-400 whitespace-nowrap font-mono">
-                          {formatCurrencyBR(stats.totalComissao)}
+                          {oc(c.id, stats.totalComissao)}
                         </td>
 
                         <td className="py-3.5 px-4 text-right font-black text-rose-400 whitespace-nowrap font-mono">
-                          {stats.totalDescontos > 0 ? `-${formatCurrencyBR(stats.totalDescontos)}` : 'R$ 0,00'}
+                          {stats.totalDescontos > 0 ? `-${oc(c.id, stats.totalDescontos)}` : 'R$ 0,00'}
                         </td>
 
                         {/* TOTAL ESTIMADO EM DESTAQUE */}
                         <td className="py-3.5 px-4 text-right font-black text-emerald-400 text-sm bg-emerald-500/5 whitespace-nowrap font-mono">
                           <div>
-                            <span>{formatCurrencyBR(stats.totalEstimado)}</span>
+                            <BotaoOlho id={c.id} className="mr-1 align-middle" />
+                            <span>{oc(c.id, stats.totalEstimado)}</span>
                             {stats.dividaAnterior > 0 && (
                               <span className="text-[10px] text-rose-400 block font-normal font-sans">
-                                (Dívida: -{formatCurrencyBR(stats.dividaAnterior)})
+                                (Dívida: -{oc(c.id, stats.dividaAnterior)})
                               </span>
                             )}
                           </div>
@@ -2080,10 +2098,10 @@ export default function ComissoesAdminPanel() {
 
                         <td className="py-3.5 px-4 text-right font-black text-amber-400 whitespace-nowrap">
                           <div>
-                            <span className="font-mono">{formatCurrencyBR(stats.totalProducao)}</span>
+                            <span className="font-mono">{oc(c.id, stats.totalProducao)}</span>
                             {stats.modalidade !== 'fixo' && stats.metaSemanal > 0 && (
                               <span className="text-[10px] text-[var(--text-muted)] block font-normal font-sans">
-                                Meta: {formatCurrencyBR(stats.metaSemanal)} ({stats.percentualMeta.toFixed(0)}%)
+                                Meta: {oc(c.id, stats.metaSemanal)} ({stats.percentualMeta.toFixed(0)}%)
                               </span>
                             )}
                             {stats.modalidade === 'fixo' && (
