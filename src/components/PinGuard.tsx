@@ -72,14 +72,20 @@ export const PinGuard: React.FC<{ user: AppUser | null; children: React.ReactNod
   // Re-render a cada 30 s para perceber a expiração mesmo sem eventos
   useEffect(() => { if (!exige) return; const t = setInterval(() => setTique((n) => n + 1), 30000); return () => clearInterval(t); }, [exige]);
 
-  if (!bloqueado) return <div ref={areaRef} className="contents">{children}</div>;
-
+  // A árvore é SEMPRE a mesma (bloqueado ou não): só mudam as classes e o cartão por cima.
+  // Se trocasse a estrutura, o React desmontaria a tela ao digitar o PIN e ela perderia o que
+  // já tinha (ex.: PDV aberto pela conversa perdia o cliente vinculado).
   return (
-    <div className="relative h-full min-h-[60vh]">
-      {/* Conteúdo atrás: esmaecido e embaçado (com o cartão aberto) ou escondido (só o cadeado) */}
-      <div aria-hidden className={cartaoAberto ? 'pointer-events-none select-none blur-md opacity-30 h-full overflow-hidden' : 'hidden'}>
+    <div className={bloqueado ? 'relative h-full min-h-[60vh]' : 'contents'}>
+      {/* Bloqueado: conteúdo esmaecido e embaçado (com o cartão aberto) ou escondido (só o cadeado) */}
+      <div
+        ref={areaRef}
+        aria-hidden={bloqueado || undefined}
+        className={!bloqueado ? 'contents' : cartaoAberto ? 'pointer-events-none select-none blur-md opacity-30 h-full overflow-hidden' : 'hidden'}
+      >
         {children}
       </div>
+      {bloqueado && (
       <div className="absolute inset-0 z-30 flex items-center justify-center p-4">
         {cartaoAberto ? (
           <CartaoPin onFechar={() => setCartaoAberto(false)} onLiberar={() => mudar(true)} />
@@ -97,6 +103,7 @@ export const PinGuard: React.FC<{ user: AppUser | null; children: React.ReactNod
           </button>
         )}
       </div>
+      )}
     </div>
   );
 };
