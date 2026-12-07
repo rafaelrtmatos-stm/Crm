@@ -15935,6 +15935,31 @@ const EntregaCountdown = ({ scheduledFor, delivered, onEdit, onDeliver, onDelete
   );
 };
 
+// Etiqueta do serviço no cartão do cliente (funil/conversa): grava em order_summary, service_name e
+// tracking.orderSummary de todos os leads com o mesmo telefone (8 últimos dígitos). null = remove.
+async function gravarEtiquetaNoFunil(telefone: string | undefined | null, etiqueta: string | null) {
+  const digitos = String(telefone || '').replace(/\D/g, '');
+  if (digitos.length < 8) return;
+  const { data: leadsRows } = await supabase.from('leads').select('id, tracking').ilike('phone', `%${digitos.slice(-8)}%`);
+  for (const lead of (leadsRows || [])) {
+    const trackingAtual = (typeof lead.tracking === 'object' && lead.tracking !== null) ? lead.tracking : {};
+    const novoTracking = { ...trackingAtual, orderSummary: etiqueta };
+    const agora = new Date().toISOString();
+    const { error } = await supabase.from('leads').update({ order_summary: etiqueta, service_name: etiqueta, tracking: novoTracking, updated_at: agora }).eq('id', lead.id);
+    if (error) await supabase.from('leads').update({ tracking: novoTracking, updated_at: agora }).eq('id', lead.id);
+  }
+}
+
+// Pedido mais recente (não excluído nem cancelado) do cliente com este telefone.
+async function idUltimoPedidoDoCliente(telefone: string | undefined | null): Promise<string | null> {
+  const digitos = String(telefone || '').replace(/\D/g, '');
+  if (digitos.length < 8) return null;
+  const { data } = await supabase.from('vendas').select('id, status')
+    .ilike('customer_phone', `%${digitos.slice(-8)}%`).is('deleted_at', null).neq('status', 'canceled')
+    .order('created_at', { ascending: false }).limit(1);
+  return data?.[0]?.id || null;
+}
+
 export const POSModule = ({ currentCompany, addPendingOrder }: { currentCompany: Company | null, addPendingOrder: (order: SaleOrder) => void }) => {
   const { isRegisterOpen, setIsRegisterOpen, user, setActiveTab: setRootActiveTab, setPendingWhatsAppShare, openWhatsAppChat, pendingReceiptOpenId, setPendingReceiptOpenId, pendingReceiptReturnTab, pendingHistoryClientFilter, setPendingHistoryClientFilter, pendingHistoryProductSearch, setPendingHistoryProductSearch, prefilledCustomer, setPrefilledCustomer, pendingReceivablesFilter, setPendingReceivablesFilter, pendingQuitadasFilter, setPendingQuitadasFilter, pendingGoToHistorico, setPendingGoToHistorico, pendingGoToServicos, setPendingGoToServicos, pendingOpenContratoId, setPendingOpenContratoId, pendingOpenOrcamentoId, setPendingOpenOrcamentoId, pendingOpenNotaNoPdv, setPendingOpenNotaNoPdv, setPendingReceiptAttachment } = React.useContext(AppContext)!;
   const [soundAlertsEnabled, setSoundAlertsEnabledState] = useState(() => localStorage.getItem('rpro_sound_alerts_enabled') !== 'false');
@@ -16630,6 +16655,10 @@ export const POSModule = ({ currentCompany, addPendingOrder }: { currentCompany:
   // Etiqueta do serviço (vem do lead): o usuário escolhe se esta nota leva a etiqueta ou não
   const [saleServicoEtiqueta, setSaleServicoEtiqueta] = useState('');
   const [saleUsarEtiqueta, setSaleUsarEtiqueta] = useState(true);
+  // true = a etiqueta veio da conversa (lead). Nota feita direto no caixa: a etiqueta é digitada e o
+  // usuário escolhe se ela vai pro cartão do cliente no funil (começa em Não).
+  const [etiquetaVeioDoLead, setEtiquetaVeioDoLead] = useState(false);
+  const [etiquetaAtualizaFunil, setEtiquetaAtualizaFunil] = useState(false);
 
   // Multiplas formas de pagamento na mesma venda
   const PAYMENT_METHOD_OPTIONS: { id: PaymentEntry['method']; label: string; icon: any }[] = [
@@ -18863,32 +18892,13 @@ export const POSModule = ({ currentCompany, addPendingOrder }: { currentCompany:
       setAllSalesHistory(prev => prev.map(aplicar));
       setSalesToday(prev => prev.map(aplicar));
 
-      // Reflete no cartão do lead (mesmo telefone)
-      const digitos = (sale.customerPhone || '').replace(/\D/g, '');
-      if (digitos.length >= 6) {
-        try {
-          const { data: leadsRows } = await supabase
-            .from('leads')
-            .select('id, order_summary, service_name, tracking')
-            .ilike('phone', `%${digitos.slice(-8)}%`);
-          for (const lead of (leadsRows || [])) {
-            const servicoLead = String(lead.order_summary || lead.service_name || lead.tracking?.orderSummary || '').trim();
-            if (servicoLead && servicoLead.toLowerCase() !== antigo.toLowerCase()) continue;
-            const trackingAtual = (typeof lead.tracking === 'object' && lead.tracking !== null) ? lead.tracking : {};
-            const novoTracking = { ...trackingAtual, orderSummary: novo || null };
-            const { error: errLead } = await supabase.from('leads').update({
-              order_summary: novo || null,
-              service_name: novo || null,
-              tracking: novoTracking,
-              updated_at: new Date().toISOString(),
-            }).eq('id', lead.id);
-            if (errLead) {
-              await supabase.from('leads').update({ tracking: novoTracking, updated_at: new Date().toISOString() }).eq('id', lead.id);
-            }
-          }
-        } catch (leadErr) {
-          console.warn('Etiqueta da nota salva, mas não foi possível atualizar o serviço no lead:', leadErr);
-        }
+      // Reflete no cartão do cliente (funil/conversa) quando esta é a nota MAIS RECENTE dele.
+      // Nota antiga: muda só a nota, o funil continua com a etiqueta do último pedido.
+      try {
+        const ultimoId = await idUltimoPedidoDoCliente(sale.customerPhone);
+        if (ultimoId && ultimoId === sale.id) await gravarEtiquetaNoFunil(sale.customerPhone, novo || null);
+      } catch (leadErr) {
+        console.warn('Etiqueta da nota salva, mas não foi possível atualizar o cartão do cliente:', leadErr);
       }
       showAlert(!novo ? 'Etiqueta excluída.' : antigo ? 'Etiqueta atualizada.' : 'Etiqueta adicionada.');
     } catch (err: any) {
@@ -19053,6 +19063,8 @@ export const POSModule = ({ currentCompany, addPendingOrder }: { currentCompany:
     ).trim();
     setSaleServicoEtiqueta(etiquetaDoLead);
     setSaleUsarEtiqueta(true);
+    setEtiquetaVeioDoLead(!!etiquetaDoLead);
+    setEtiquetaAtualizaFunil(false);
     if (prefilledCustomer.leadData || prefilledCustomer.leadId) {
       setLinkedLeadChat(prefilledCustomer.leadData || {
         id: prefilledCustomer.leadId,
@@ -21016,6 +21028,8 @@ export const POSModule = ({ currentCompany, addPendingOrder }: { currentCompany:
     setScheduledFor('');
     setOrderObservacoes('');
     setSaleServicoEtiqueta('');
+    setEtiquetaVeioDoLead(false);
+    setEtiquetaAtualizaFunil(false);
     setDownPayment(0);
     setEditingCreatedAt('');
     setEditingPaymentsList([]);
@@ -21573,6 +21587,12 @@ export const POSModule = ({ currentCompany, addPendingOrder }: { currentCompany:
         if (error) throw error;
         insertedVenda = insertedVendaResult;
 
+        // Nota feita no caixa (etiqueta digitada) com "Atualizar no funil: Sim": a etiqueta vai pro cartão do cliente.
+        const etiquetaDaNota = (saleUsarEtiqueta && saleServicoEtiqueta.trim()) ? saleServicoEtiqueta.trim() : '';
+        if (etiquetaDaNota && !etiquetaVeioDoLead && etiquetaAtualizaFunil && selectedCustomer?.phone) {
+          gravarEtiquetaNoFunil(selectedCustomer.phone, etiquetaDaNota).catch((e) => console.warn('Etiqueta no funil não atualizada:', e));
+        }
+
         // Atualiza a tela IMEDIATAMENTE após a inserção confirmada no banco
         let novaVendaMapeada: SaleOrder = order;
         if (insertedVenda) {
@@ -21606,6 +21626,8 @@ export const POSModule = ({ currentCompany, addPendingOrder }: { currentCompany:
         setDownPayment(0);
         setOrderObservacoes('');
         setSaleServicoEtiqueta('');
+        setEtiquetaVeioDoLead(false);
+        setEtiquetaAtualizaFunil(false);
         setScheduledFor('');
         setSaleDiscountValue(0); 
         setSaleDiscountInput(''); 
@@ -26429,7 +26451,28 @@ export const POSModule = ({ currentCompany, addPendingOrder }: { currentCompany:
                    placeholder="Observação (opcional, aparece na lista de Serviços)"
                    className="w-full h-8 sm:h-9 rounded-lg border border-white/10 bg-white/5 px-2.5 text-[9px] sm:text-[10px] text-white placeholder-white/30 focus:outline-none focus:border-primary-500 shrink-0"
                  />
-                 {!editingFullOrder && saleServicoEtiqueta && (
+                 {!editingFullOrder && !etiquetaVeioDoLead && (
+                   <div className="w-full flex flex-col gap-1.5 rounded-lg border border-amber-500/25 bg-amber-500/5 px-2.5 py-1.5 shrink-0">
+                     <input
+                       value={saleServicoEtiqueta}
+                       onChange={(e) => { setSaleServicoEtiqueta(e.target.value); setSaleUsarEtiqueta(true); }}
+                       placeholder="🏷️ Etiqueta do serviço (opcional)"
+                       className="w-full h-7 sm:h-8 rounded-md border border-white/10 bg-white/5 px-2 text-[9px] sm:text-[10px] text-white placeholder-white/30 focus:outline-none focus:border-amber-500"
+                     />
+                     {saleServicoEtiqueta.trim() && (
+                       <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                         <span className="text-[9px] sm:text-[10px] text-white/70">Atualizar a etiqueta deste cliente no funil?</span>
+                         <div className="flex gap-1 shrink-0">
+                           <button type="button" onClick={() => setEtiquetaAtualizaFunil(true)}
+                             className={cn("px-2.5 h-6 rounded-md text-[9px] sm:text-[10px] font-bold border cursor-pointer", etiquetaAtualizaFunil ? "bg-amber-500 border-amber-500 text-slate-950" : "border-white/15 text-white/60 hover:bg-white/5")}>Sim</button>
+                           <button type="button" onClick={() => setEtiquetaAtualizaFunil(false)}
+                             className={cn("px-2.5 h-6 rounded-md text-[9px] sm:text-[10px] font-bold border cursor-pointer", !etiquetaAtualizaFunil ? "bg-white/15 border-white/25 text-white" : "border-white/15 text-white/60 hover:bg-white/5")}>Não</button>
+                         </div>
+                       </div>
+                     )}
+                   </div>
+                 )}
+                 {!editingFullOrder && etiquetaVeioDoLead && saleServicoEtiqueta && (
                    <label className="w-full flex items-center gap-2 rounded-lg border border-amber-500/25 bg-amber-500/5 px-2.5 py-1.5 cursor-pointer shrink-0">
                      <input
                        type="checkbox"
@@ -26814,6 +26857,8 @@ export const POSModule = ({ currentCompany, addPendingOrder }: { currentCompany:
                  setCart([]);
                  setOrderObservacoes('');
                  setSaleServicoEtiqueta('');
+                 setEtiquetaVeioDoLead(false);
+                 setEtiquetaAtualizaFunil(false);
                  setDownPayment(0);
                  setScheduledFor('');
                  resetPaymentEntries();
