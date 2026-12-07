@@ -155,11 +155,11 @@ const SidebarItem = ({
     className={cn(
       "w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl transition-all duration-200 group text-sm font-semibold border relative",
       active 
-        ? "bg-gradient-to-r from-red-950/80 via-red-900/60 to-red-600/80 text-white border-red-500/40 shadow-md shadow-red-950/40" 
+        ? "bg-gradient-to-r from-red-950/80 via-red-900/60 to-red-600/80 text-white border-red-500/40 shadow-md shadow-red-950/40 claro:bg-none claro:bg-red-600 claro:border-red-600 claro:shadow-red-600/25 claro:text-white" 
         : "text-white/60 hover:bg-white/5 hover:text-white border-transparent"
     )}
   >
-    <Icon size={18} className={cn("transition-transform shrink-0", active ? "text-red-400" : "text-white/50 group-hover:text-white")} />
+    <Icon size={18} className={cn("transition-transform shrink-0", active ? "text-red-400 claro:text-white" : "text-white/50 group-hover:text-white")} />
     <span className="truncate">{label}</span>
     {badgeCount !== undefined && badgeCount > 0 && (
       <span className="ml-auto min-w-4 h-4 bg-emerald-500 text-slate-950 text-[10px] uppercase font-black px-1.5 rounded-full flex items-center justify-center shrink-0 select-none animate-pulse">

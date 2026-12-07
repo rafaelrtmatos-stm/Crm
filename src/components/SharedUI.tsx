@@ -86,8 +86,8 @@ export const GlassCard = ({ children, className, hover = true, ...props }: {
 }) => (
   <div 
     className={cn(
-      "bg-white/5 backdrop-blur-xl border border-white/10 rounded-[32px] p-6 shadow-2xl transition-all duration-300",
-      hover && "hover:bg-white/10 hover:border-white/20",
+      "bg-white/5 backdrop-blur-xl border border-white/10 rounded-[32px] p-6 shadow-2xl transition-all duration-300 claro:bg-white/95 claro:border-slate-200 claro:shadow-lg claro:shadow-slate-900/5",
+      hover && "hover:bg-white/10 hover:border-white/20 claro:hover:bg-white claro:hover:border-slate-300",
       className
     )}
     {...props}

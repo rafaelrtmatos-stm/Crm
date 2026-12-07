@@ -9142,7 +9142,7 @@ export const ChatPanel = ({
                   onNext={handleNextSearchMatch}
                   onPrev={handlePrevSearchMatch}
                 />
-              <div ref={messagesScrollRef} className={cn("flex-1 min-h-0 relative", chatMessages.length === 0 && "p-4 overflow-y-auto space-y-4 custom-scrollbar")}>
+              <div ref={messagesScrollRef} className={cn("flex-1 min-h-0 relative claro:bg-slate-100/70", chatMessages.length === 0 && "p-4 overflow-y-auto space-y-4 custom-scrollbar")}>
                  {chatMessages.length === 0 && (
                    <div className="flex flex-col items-center justify-center h-full space-y-3 py-10">
                       <div className="w-12 h-12 rounded-2xl bg-white/5 border border-white/10 flex items-center justify-center text-white/30">
@@ -13693,7 +13693,7 @@ const KanbanColumnLegacy = ({
 
       <div 
         ref={setNodeRef}
-        className="bg-white/[0.02] border border-white/5 rounded-xl p-1.5 flex flex-col gap-1.5 grow min-h-0 shadow-inner overflow-y-auto custom-scrollbar transition-all"
+        className="bg-white/[0.02] border border-white/5 claro:bg-slate-200/70 claro:border-slate-300/70 claro:shadow-none rounded-xl p-1.5 flex flex-col gap-1.5 grow min-h-0 shadow-inner overflow-y-auto custom-scrollbar transition-all"
         style={stage.color ? { borderTopColor: stage.color, borderTopWidth: "3px" } : undefined}
       >
         <SortableContext items={filteredStageLeads.map(l => l.id)} strategy={verticalListSortingStrategy}>
@@ -13788,7 +13788,7 @@ const KanbanCardLegacy = ({ lead, onClick, isSelected, isDragging, selectionMode
             ? "bg-red-950/30 border-red-500/60 shadow-md shadow-red-950/40 ring-1 ring-red-500/40" 
             : isWaiting
               ? "bg-red-950/40 hover:bg-red-950/50 border-red-500 hover:border-red-400 ring-2 ring-red-500/80 shadow-[0_0_22px_rgba(239,68,68,0.45)] animate-pulse"
-              : "bg-slate-900/60 hover:bg-slate-900/90 border-white/5 hover:border-white/15",
+              : "bg-slate-900/60 hover:bg-slate-900/90 border-white/5 hover:border-white/15 claro:bg-white claro:hover:bg-white claro:border-slate-200 claro:hover:border-slate-300 claro:shadow-sm claro:shadow-slate-900/5",
           isChecked ? "bg-rose-950/40 border-rose-500/50 ring-1 ring-rose-500/30" : "",
           isDragging ? "shadow-2xl ring-2 ring-red-500 scale-105" : ""
         )}
@@ -14067,7 +14067,7 @@ const KanbanColumn = ({
 
       <div 
         ref={setNodeRef}
-        className="bg-white/[0.02] border border-white/5 rounded-xl p-1.5 flex flex-col gap-1.5 grow min-h-0 shadow-inner overflow-y-auto custom-scrollbar transition-all"
+        className="bg-white/[0.02] border border-white/5 claro:bg-slate-200/70 claro:border-slate-300/70 claro:shadow-none rounded-xl p-1.5 flex flex-col gap-1.5 grow min-h-0 shadow-inner overflow-y-auto custom-scrollbar transition-all"
         style={stage.color ? { borderTopColor: stage.color, borderTopWidth: "3px" } : undefined}
       >
         <SortableContext items={leadsVisiveis.map(l => l.id)} strategy={verticalListSortingStrategy}>
@@ -14162,7 +14162,7 @@ const KanbanCard = ({ lead, onClick, isSelected, isDragging, selectionMode, isCh
             ? "bg-red-950/30 border-red-500/60 shadow-md shadow-red-950/40 ring-1 ring-red-500/40" 
             : isWaiting
               ? "bg-red-950/40 hover:bg-red-950/50 border-red-500 hover:border-red-400 ring-2 ring-red-500/80 shadow-[0_0_22px_rgba(239,68,68,0.45)] animate-pulse"
-              : "bg-slate-900/60 hover:bg-slate-900/90 border-white/5 hover:border-white/15",
+              : "bg-slate-900/60 hover:bg-slate-900/90 border-white/5 hover:border-white/15 claro:bg-white claro:hover:bg-white claro:border-slate-200 claro:hover:border-slate-300 claro:shadow-sm claro:shadow-slate-900/5",
           isChecked ? "bg-rose-950/40 border-rose-500/50 ring-1 ring-rose-500/30" : "",
           isDragging ? "shadow-2xl ring-2 ring-red-500 scale-105" : ""
         )}
