@@ -1228,10 +1228,10 @@ export default function ComissoesAdminPanel() {
           <div className="flex items-center gap-2">
             {isAdmin && <button
               onClick={() => openEditForm(selected)}
-              className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 hover:text-amber-200 text-xs font-black uppercase tracking-wider border border-amber-500/40 shadow-sm transition-all cursor-pointer active:scale-95"
+              className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 hover:text-amber-200 claro:text-amber-700 claro:hover:text-amber-800 claro:bg-amber-100 claro:border-amber-300 text-xs font-black uppercase tracking-wider border border-amber-500/40 shadow-sm transition-all cursor-pointer active:scale-95"
               title="Editar configurações e dados do colaborador"
             >
-              <Edit3 className="w-4 h-4 text-amber-400" />
+              <Edit3 className="w-4 h-4 text-amber-400 claro:text-amber-600" />
               <span>Editar Dados</span>
             </button>}
           </div>
@@ -1441,7 +1441,7 @@ export default function ComissoesAdminPanel() {
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4">
           
           {/* Card 1: TOTAL ESTIMADO DA EQUIPE (DESTAQUE PRINCIPAL) */}
-          <div className="bg-gradient-to-br from-emerald-950/40 to-[var(--bg-card)] border-2 border-emerald-500/40 rounded-2xl p-4 sm:p-5 shadow-lg shadow-emerald-950/20 relative overflow-hidden">
+          <div className="bg-gradient-to-br from-emerald-950/40 to-[var(--bg-card)] claro:from-emerald-100/70 claro:to-white claro:shadow-emerald-900/5 border-2 border-emerald-500/40 rounded-2xl p-4 sm:p-5 shadow-lg shadow-emerald-950/20 relative overflow-hidden">
             <div className="flex items-center justify-between mb-2">
               <span className="text-[11px] font-black uppercase text-emerald-400 tracking-wider flex items-center gap-1.5">
                 <Wallet className="w-3.5 h-3.5" />
@@ -1779,7 +1779,7 @@ export default function ComissoesAdminPanel() {
                     {/* ========================================================= */}
                     {/* BLOCO DO TOTAL ESTIMADO (DESTAQUE DA SEMANA) */}
                     {/* ========================================================= */}
-                    <div className="bg-gradient-to-br from-emerald-950/30 to-[var(--bg-card-sec)] p-4 rounded-2xl border-2 border-emerald-500/30 shadow-inner space-y-2 relative overflow-hidden">
+                    <div className="bg-gradient-to-br from-emerald-950/30 to-[var(--bg-card-sec)] claro:from-emerald-100/70 claro:to-white p-4 rounded-2xl border-2 border-emerald-500/30 shadow-inner space-y-2 relative overflow-hidden">
                       <div className="flex items-center justify-between">
                         <span className="text-[10px] font-black uppercase tracking-wider text-emerald-400 flex items-center gap-1.5">
                           <Wallet className="w-3.5 h-3.5" /> Total Estimado (Semana)
