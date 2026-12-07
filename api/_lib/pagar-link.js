@@ -22,6 +22,7 @@ import { waitUntil } from '@vercel/functions';
 import { APP_BASE_URL, SUPABASE_URL, supabaseHeaders } from './whatsapp-config.js';
 import { verificarPendencia } from './pix-email.js';
 import { exigirUsuarioAutorizado } from './auth.js';
+import { gerarCupomUrl } from './cupom/gerar.js';
 
 const TOKEN_RE = /^[0-9a-f]{32}$/i;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -81,7 +82,7 @@ function limitarDescontoAoSaldo(valorPagoCentavos, descontoCentavos, restanteCen
  */
 async function aplicarBaixaNaNota(link, valor, pagador = null, desconto = null) {
   for (let tentativa = 0; tentativa < 3; tentativa++) {
-    const g = await rest(`vendas?id=eq.${encodeURIComponent(link.sale_id)}&select=total,down_payment,discount_value,payments,status,customer_name,customer_phone&limit=1`);
+    const g = await rest(`vendas?id=eq.${encodeURIComponent(link.sale_id)}&select=total,down_payment,discount_value,payments,status,customer_name,customer_phone,items,seller_name,scheduled_for&limit=1`);
     if (!g.ok || !Array.isArray(g.corpo) || !g.corpo[0]) throw new Error('nota não encontrada para a baixa');
     const venda = g.corpo[0];
     if (venda.status === 'canceled') return { restante: null };
@@ -121,7 +122,7 @@ async function aplicarBaixaNaNota(link, valor, pagador = null, desconto = null) 
         updated_at: new Date().toISOString(),
       }),
     });
-    if (u.ok && Array.isArray(u.corpo) && u.corpo.length > 0) return { restante, pago: novoPago, total: novoTotal, desconto: desc, valorOriginal: round2(valor + desc), clienteNome: String(venda.customer_name || '').trim(), telefone: venda.customer_phone || null, itens: Array.isArray(venda.items) ? venda.items : [], pagamentos };
+    if (u.ok && Array.isArray(u.corpo) && u.corpo.length > 0) return { restante, pago: novoPago, total: novoTotal, desconto: desc, valorOriginal: round2(valor + desc), clienteNome: String(venda.customer_name || '').trim(), telefone: venda.customer_phone || null, itens: Array.isArray(venda.items) ? venda.items : [], pagamentos, atendente: venda.seller_name || null, entrega: venda.scheduled_for || null };
     // Alguém alterou a nota entre a leitura e a gravação: relê e tenta de novo.
   }
   throw new Error('não foi possível atualizar a nota (conflito)');
@@ -189,6 +190,26 @@ async function avisarCliente(link, valor, restante, resultado) {
         const n = await rest(`vendas?id=eq.${encodeURIComponent(link.sale_id)}&select=customer_name&limit=1`);
         if (n.ok && Array.isArray(n.corpo) && n.corpo[0]?.customer_name) nomeCompleto = String(n.corpo[0].customer_name).trim();
       } catch { /* usa o nome do link */ }
+    }
+    // Cupom em imagem (texto vira só a legenda). Se a imagem falhar, cai no texto completo de sempre.
+    if (resultado?.total > 0 && Array.isArray(resultado?.pagamentos)) {
+      const nomeCliente = nomeCompleto || link.cliente_nome || 'Cliente';
+      const cupomUrl = await gerarCupomUrl({
+        pedido: link.sale_id, valorRecebido: valor, forma: 'pix', quando: new Date().toISOString(),
+        cliente: nomeCliente, atendente: resultado.atendente, itens: resultado.itens, total: resultado.total,
+        pagamentos: resultado.pagamentos, pago: resultado.pago, entrega: resultado.entrega, telefone,
+      });
+      if (cupomUrl) {
+        const quitado = !(Number(resultado.restante) > 0.009);
+        const legenda = `✅ Pagamento confirmado, ${primeiroNome(nomeCliente)}! Recebemos ${fmtBRL(valor)}.${quitado ? ' Pedido quitado.' : ''}\nSegue seu comprovante. Obrigado pela preferência!`;
+        const r = await fetch(`${APP_BASE_URL}/api/whatsapp-send`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-user-id': String(link.criado_por) },
+          body: JSON.stringify({ phone: telefone, mediaUrl: cupomUrl, mediaType: 'image', mimeType: 'image/png', fileName: 'comprovante.png', text: legenda, senderName: 'Sistema' }),
+        });
+        if (r.ok) return;
+        console.warn('[pagar-link] envio do cupom falhou, mandando em texto:', r.status);
+      }
     }
     const texto = (resultado?.total > 0 && Array.isArray(resultado?.pagamentos))
       ? montarMensagemPagamento({ nome: nomeCompleto || link.cliente_nome || 'Cliente', valor, pedido: link.sale_id, itens: resultado.itens, total: resultado.total, pagamentos: resultado.pagamentos, pago: resultado.pago })
