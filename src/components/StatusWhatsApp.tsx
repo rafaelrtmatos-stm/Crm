@@ -346,6 +346,19 @@ export const VisualizadorStatus: React.FC<{
   );
 };
 
+// Converte foto (inclusive HEIC no iPhone) para JPEG de até 1920 px.
+async function paraJpeg(arquivo: File): Promise<Blob> {
+  const url = URL.createObjectURL(arquivo);
+  try {
+    const img = await new Promise<HTMLImageElement>((ok, falha) => { const i = new Image(); i.onload = () => ok(i); i.onerror = falha; i.src = url; });
+    const escala = Math.min(1, 1920 / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement('canvas');
+    c.width = Math.round(img.naturalWidth * escala); c.height = Math.round(img.naturalHeight * escala);
+    c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height);
+    return await new Promise<Blob>((ok, falha) => c.toBlob((b) => (b ? ok(b) : falha(new Error('sem imagem'))), 'image/jpeg', 0.85));
+  } finally { URL.revokeObjectURL(url); }
+}
+
 const CORES = ['#128c7e', '#25d366', '#dc2626', '#7c3aed', '#2563eb', '#ea580c', '#0f172a', '#db2777'];
 
 /** Tela para postar status: texto com cor de fundo, ou imagem/vídeo com legenda. */
@@ -363,8 +376,7 @@ export const PostarStatusModal: React.FC<{ userId: string | undefined; onFechar:
 
   const escolher = (f: File | null) => {
     if (!f) return;
-    if (!/^image\/|^video\//.test(f.type)) { setErro('Escolha uma imagem ou um vídeo.'); return; }
-    if (f.size > 16 * 1024 * 1024) { setErro('Arquivo muito grande (máx. 16 MB).'); return; }
+    if (!/^image\/|^video\//.test(f.type) && !/\.(jpe?g|png|heic|heif|webp|mp4|mov|m4v)$/i.test(f.name)) { setErro('Escolha uma imagem ou um vídeo.'); return; }
     setErro(''); setArquivo(f); setPreview(URL.createObjectURL(f)); setModo('midia');
   };
 
@@ -377,11 +389,26 @@ export const PostarStatusModal: React.FC<{ userId: string | undefined; onFechar:
       let mediaUrl = '';
       let tipo: 'text' | 'image' | 'video' = 'text';
       if (modo === 'midia' && arquivo) {
-        tipo = arquivo.type.startsWith('video/') ? 'video' : 'image';
-        const ext = (arquivo.name.split('.').pop() || (tipo === 'video' ? 'mp4' : 'jpg')).toLowerCase().replace(/[^a-z0-9]/g, '');
-        const caminho = `enviados/status/${Date.now()}.${ext}`;
-        const { error } = await supabase.storage.from('whatsapp-media').upload(caminho, arquivo, { contentType: arquivo.type, upsert: false });
-        if (error) throw new Error('Não foi possível subir o arquivo.');
+        tipo = arquivo.type.startsWith('video/') || /\.(mp4|mov|m4v|3gp)$/i.test(arquivo.name) ? 'video' : 'image';
+        // Foto: sempre vira JPEG (até 1920 px). Assim foto do iPhone (HEIC) ou muito pesada sobe sem erro
+        // e o WhatsApp aceita. Vídeo sobe como está.
+        let corpo: Blob = arquivo;
+        let tipoConteudo = arquivo.type || (tipo === 'video' ? 'video/mp4' : 'image/jpeg');
+        let ext = tipo === 'video' ? ((arquivo.name.split('.').pop() || 'mp4').toLowerCase().replace(/[^a-z0-9]/g, '') || 'mp4') : 'jpg';
+        if (tipo === 'image') {
+          const jpeg = await paraJpeg(arquivo).catch(() => null);
+          if (jpeg) { corpo = jpeg; tipoConteudo = 'image/jpeg'; ext = 'jpg'; }
+        }
+        if (tipo === 'video' && corpo.size > 50 * 1024 * 1024) throw new Error('Vídeo muito grande (máx. 50 MB). Grave um vídeo mais curto.');
+        const caminho = `status/enviados/${Date.now()}.${ext}`;
+        const { error } = await supabase.storage.from('whatsapp-media').upload(caminho, corpo, { contentType: tipoConteudo, upsert: false });
+        if (error) {
+          console.error('Upload do status falhou:', error);
+          const msg = String((error as any)?.message || '');
+          throw new Error(/size|large|exceed/i.test(msg) ? 'Arquivo grande demais para subir. Tente um menor.'
+            : /mime|type/i.test(msg) ? `Esse tipo de arquivo não é aceito (${tipoConteudo}).`
+            : `Não foi possível subir o arquivo. ${msg}`.trim());
+        }
         mediaUrl = supabase.storage.from('whatsapp-media').getPublicUrl(caminho).data.publicUrl;
       }
       const r = await fetch('/api/whatsapp-send', {
