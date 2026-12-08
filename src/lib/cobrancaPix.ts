@@ -197,6 +197,17 @@ export async function enviarAvisoPagamentoPix(p: {
 }): Promise<boolean> {
   const phone = telefoneParaEnvio(p.phone);
   if (!phone) return false;
+  // 1º: o mesmo cupom em IMAGEM do link de pagamento (gerado no servidor). Se falhar, segue com o texto.
+  if (p.orderId) {
+    try {
+      const r = await fetch('/api/ai?rota=cupom-pagamento', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-user-id': idUsuarioLogado() },
+        body: JSON.stringify({ orderId: p.orderId, valor: p.valor, phone }),
+      });
+      if (r.ok) return true;
+    } catch { /* sem servidor: manda o texto */ }
+  }
   let texto: string;
   if (p.total != null && p.total > 0) {
     texto = montarMensagemPagamento({ customerName: p.customerName, valor: p.valor, itens: p.itens, total: p.total, pagamentos: p.pagamentos, pago: p.pago, orderId: p.orderId });
