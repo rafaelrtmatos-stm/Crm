@@ -4,7 +4,7 @@
 // no aparelho (localStorage), igual ao anel verde/cinza do WhatsApp.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { X, Plus, ChevronLeft, ChevronRight, Image as ImageIcon, Type, Send, Loader2, Reply } from 'lucide-react';
+import { X, Plus, ChevronLeft, ChevronRight, Image as ImageIcon, Type, Send, Loader2, Reply, Download, Trash2 } from 'lucide-react';
 import { supabase } from '../supabase';
 import { cn } from './SharedUI';
 
@@ -18,6 +18,7 @@ export interface StatusItem {
   corFundo: string | null;
   mediaUrl: string | null;
   criadoEm: string;
+  apagado?: boolean; // o autor apagou o status (mostrado a partir da cópia guardada no aparelho)
 }
 
 export interface GrupoStatus {
@@ -35,6 +36,75 @@ const gravarVistos = (s: Set<string>) => {
   try { localStorage.setItem(CHAVE_VISTOS, JSON.stringify([...s].slice(-500))); } catch { /* sem espaço: ignora */ }
 };
 
+// ---- Cópia no aparelho dos status já vistos (4 horas) ----
+// Guarda o status e a mídia (blob) quando você vê. Se o autor apagar, ele continua aparecendo aqui,
+// marcado como "Apagado", até completar 4 horas desde que foi guardado.
+const GUARDA_MS = 4 * 60 * 60 * 1000;
+interface Guardado { id: string; item: StatusItem; blob: Blob | null; salvoEm: number }
+const abrirBanco = (): Promise<IDBDatabase | null> => new Promise((ok) => {
+  try {
+    const req = indexedDB.open('crm-status', 1);
+    req.onupgradeneeded = () => { req.result.createObjectStore('vistos', { keyPath: 'id' }); };
+    req.onsuccess = () => ok(req.result);
+    req.onerror = () => ok(null);
+  } catch { ok(null); }
+});
+async function lerGuardados(): Promise<Guardado[]> {
+  const db = await abrirBanco(); if (!db) return [];
+  return new Promise((ok) => {
+    const tx = db.transaction('vistos', 'readwrite');
+    const st = tx.objectStore('vistos');
+    const r = st.getAll();
+    r.onsuccess = () => {
+      const agora = Date.now();
+      const todos = (r.result || []) as Guardado[];
+      todos.filter((g) => agora - g.salvoEm > GUARDA_MS).forEach((g) => st.delete(g.id)); // venceu: apaga
+      ok(todos.filter((g) => agora - g.salvoEm <= GUARDA_MS));
+    };
+    r.onerror = () => ok([]);
+  });
+}
+async function guardarStatus(item: StatusItem) {
+  const db = await abrirBanco(); if (!db) return;
+  let blob: Blob | null = null;
+  if (item.mediaUrl && !item.mediaUrl.startsWith('blob:')) {
+    try { const r = await fetch(item.mediaUrl); if (r.ok) blob = await r.blob(); } catch { /* sem mídia: guarda só o texto */ }
+  }
+  await new Promise<void>((ok) => {
+    const tx = db.transaction('vistos', 'readwrite');
+    const st = tx.objectStore('vistos');
+    const g = st.get(item.id);
+    g.onsuccess = () => {
+      if (!g.result) st.put({ id: item.id, item, blob, salvoEm: Date.now() } as Guardado);
+      else if (!g.result.blob && blob) st.put({ ...g.result, blob });
+    };
+    tx.oncomplete = () => ok(); tx.onerror = () => ok();
+  });
+}
+
+/** Baixa a mídia (ou o texto) do status. No celular abre o "Compartilhar/Salvar" quando dá. */
+export async function baixarStatus(item: StatusItem) {
+  const nomeBase = `status-${(item.nome || item.telefone || 'contato').replace(/[^\w-]+/g, '_')}-${item.id.slice(-6)}`;
+  let blob: Blob;
+  if (item.tipo === 'text') {
+    blob = new Blob([item.texto || ''], { type: 'text/plain' });
+  } else {
+    const r = await fetch(item.mediaUrl || '');
+    if (!r.ok) throw new Error('A mídia não está mais disponível.');
+    blob = await r.blob();
+  }
+  const ext = item.tipo === 'text' ? 'txt' : (blob.type.split('/')[1] || (item.tipo === 'video' ? 'mp4' : 'jpg')).split(';')[0];
+  const arquivo = new File([blob], `${nomeBase}.${ext}`, { type: blob.type });
+  const nav = navigator as any;
+  if (window.matchMedia?.('(pointer: coarse)').matches && nav.canShare?.({ files: [arquivo] })) {
+    try { await nav.share({ files: [arquivo] }); return; } catch (e: any) { if (e?.name === 'AbortError') return; }
+  }
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = arquivo.name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
 export const ultimos8 = (tel: string) => String(tel || '').replace(/\D/g, '').slice(-8);
 
 const horaRelativa = (iso: string) => {
@@ -49,6 +119,10 @@ export function useStatusWhatsApp(userId: string | undefined, ativo: boolean, no
   const [itens, setItens] = useState<StatusItem[]>([]);
   const [vistos, setVistos] = useState<Set<string>>(lerVistos);
   const [carregando, setCarregando] = useState(false);
+  const [guardados, setGuardados] = useState<Guardado[]>([]);
+  const urlsBlob = useRef<Map<string, string>>(new Map());
+  const atualizarGuardados = useCallback(() => { lerGuardados().then(setGuardados); }, []);
+  useEffect(() => { if (ativo) atualizarGuardados(); }, [ativo, atualizarGuardados]);
 
   const recarregar = useCallback(async () => {
     if (!userId) return;
@@ -71,15 +145,41 @@ export function useStatusWhatsApp(userId: string | undefined, ativo: boolean, no
     return () => clearInterval(t);
   }, [ativo, recarregar]);
 
+  // Ao ver: guarda a cópia (com a mídia) por 4 horas.
+  const guardar = useCallback((item: StatusItem) => {
+    if (item.deMim || item.apagado) return;
+    guardarStatus(item).then(atualizarGuardados);
+  }, [atualizarGuardados]);
+
   const marcarVisto = useCallback((ids: string[]) => {
     setVistos((prev) => {
       const prox = new Set<string>(prev); ids.forEach((i) => prox.add(i)); gravarVistos(prox); return prox;
     });
   }, []);
 
+  // Lista final: o que veio da Evolution + cópias guardadas que sumiram de lá (apagadas pelo autor).
+  const todos = useMemo(() => {
+    const doServidor = new Map(itens.map((i) => [i.id, i]));
+    const urlDe = (g: Guardado) => {
+      if (!g.blob) return g.item.mediaUrl;
+      let u = urlsBlob.current.get(g.id);
+      if (!u) { u = URL.createObjectURL(g.blob); urlsBlob.current.set(g.id, u); }
+      return u;
+    };
+    const lista = itens.map((i) => {
+      if (!i.apagado) return i;
+      const g = guardados.find((x) => x.id === i.id); // apagado: usa a mídia guardada (a da Evolution some)
+      return g ? { ...i, mediaUrl: urlDe(g) } : i;
+    });
+    for (const g of guardados) {
+      if (!doServidor.has(g.id)) lista.push({ ...g.item, apagado: true, mediaUrl: urlDe(g) });
+    }
+    return lista.sort((a, b) => new Date(a.criadoEm).getTime() - new Date(b.criadoEm).getTime());
+  }, [itens, guardados]);
+
   const grupos = useMemo(() => {
     const mapa = new Map<string, GrupoStatus>();
-    for (const it of itens) {
+    for (const it of todos) {
       const chave = it.deMim ? 'eu' : it.telefone;
       const g = mapa.get(chave) || {
         telefone: chave,
@@ -95,7 +195,7 @@ export function useStatusWhatsApp(userId: string | undefined, ativo: boolean, no
       .sort((a, b) => (Number(b.temNovo) - Number(a.temNovo))
         || (new Date(b.itens[b.itens.length - 1].criadoEm).getTime() - new Date(a.itens[a.itens.length - 1].criadoEm).getTime()));
     return { meu, outros };
-  }, [itens, vistos, nomeDoTelefone]);
+  }, [todos, vistos, nomeDoTelefone]);
 
   // Para o anel na foto da lista de conversas: últimos 8 dígitos -> 'novo' | 'visto'
   const anelPorTelefone = useMemo(() => {
@@ -104,10 +204,10 @@ export function useStatusWhatsApp(userId: string | undefined, ativo: boolean, no
     return m;
   }, [grupos]);
 
-  return { grupos, anelPorTelefone, recarregar, marcarVisto, carregando };
+  return { grupos, anelPorTelefone, recarregar, marcarVisto, guardar, carregando };
 }
 
-const Bolinha: React.FC<{ rotulo: string; anel: 'novo' | 'visto' | 'meu'; foto?: string | null; onClick: () => void; mais?: boolean }> = ({ rotulo, anel, foto, onClick, mais }) => (
+const Bolinha: React.FC<{ rotulo: string; anel: 'novo' | 'visto' | 'meu'; foto?: string | null; onClick: () => void; mais?: boolean; apagado?: boolean }> = ({ rotulo, anel, foto, onClick, mais, apagado }) => (
   <button type="button" onClick={onClick} className="flex flex-col items-center gap-1 w-[62px] shrink-0 cursor-pointer select-none">
     <div className={cn(
       'relative w-[56px] h-[56px] rounded-full flex items-center justify-center',
@@ -118,6 +218,7 @@ const Bolinha: React.FC<{ rotulo: string; anel: 'novo' | 'visto' | 'meu'; foto?:
       {foto
         ? <img src={foto} alt="" className="w-full h-full rounded-full object-cover" referrerPolicy="no-referrer" />
         : <div className="w-full h-full rounded-full bg-gradient-to-br from-slate-700 to-slate-900 flex items-center justify-center text-white font-bold">{rotulo.charAt(0).toUpperCase()}</div>}
+      {apagado && <span className="absolute -right-0.5 -bottom-0.5 w-5 h-5 rounded-full bg-rose-600 border-2 border-black flex items-center justify-center" title="Tem status apagado"><Trash2 size={10} className="text-white" /></span>}
       {mais && <span className="absolute -right-0.5 -bottom-0.5 w-5 h-5 rounded-full bg-emerald-500 border-2 border-black flex items-center justify-center"><Plus size={12} className="text-black stroke-[3]" /></span>}
     </div>
     <span className="text-[11px] text-slate-300 truncate max-w-[62px]">{rotulo}</span>
@@ -135,7 +236,7 @@ export const FaixaStatus: React.FC<{
   <div className="px-3 pb-3 flex gap-2 overflow-x-auto no-scrollbar bg-black flex-shrink-0">
     <Bolinha rotulo="Meu status" anel={meu ? 'visto' : 'meu'} mais onClick={() => (meu ? onAbrir(meu) : onPostar())} />
     {outros.map((g) => (
-      <Bolinha key={g.telefone} rotulo={g.nome.split(' ')[0]} anel={g.temNovo ? 'novo' : 'visto'} foto={fotoDoTelefone(g.telefone)} onClick={() => onAbrir(g)} />
+      <Bolinha key={g.telefone} rotulo={g.nome.split(' ')[0]} anel={g.temNovo ? 'novo' : 'visto'} foto={fotoDoTelefone(g.telefone)} apagado={g.itens.some((x) => x.apagado)} onClick={() => onAbrir(g)} />
     ))}
   </div>
 );
@@ -145,9 +246,12 @@ export const VisualizadorStatus: React.FC<{
   grupo: GrupoStatus;
   onFechar: () => void;
   onVisto: (ids: string[]) => void;
+  onGuardar?: (item: StatusItem) => void;
   onResponder?: (g: GrupoStatus) => void;
   onPostarNovo?: () => void;
-}> = ({ grupo, onFechar, onVisto, onResponder, onPostarNovo }) => {
+}> = ({ grupo, onFechar, onVisto, onGuardar, onResponder, onPostarNovo }) => {
+  const [baixando, setBaixando] = useState(false);
+  const [aviso, setAviso] = useState('');
   // Começa no primeiro status ainda não visto (ou no primeiro, se todos já foram vistos).
   const [i, setI] = useState(() => Math.max(0, grupo.itens.findIndex((it) => !lerVistos().has(it.id))));
   const [prog, setProg] = useState(0);
@@ -155,7 +259,13 @@ export const VisualizadorStatus: React.FC<{
   const atual = grupo.itens[i];
   const duracao = atual?.tipo === 'video' ? 15000 : 6000;
 
-  useEffect(() => { if (atual) onVisto([atual.id]); setProg(0); }, [i]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (atual) { onVisto([atual.id]); onGuardar?.(atual); } setProg(0); setAviso(''); }, [i]); // eslint-disable-line react-hooks/exhaustive-deps
+  const baixar = async () => {
+    if (!atual || baixando) return;
+    pausado.current = true; setBaixando(true); setAviso('');
+    try { await baixarStatus(atual); } catch (e: any) { setAviso(e?.message || 'Não foi possível baixar.'); }
+    finally { setBaixando(false); pausado.current = false; }
+  };
   useEffect(() => {
     const passo = 100;
     const t = setInterval(() => {
@@ -186,8 +296,14 @@ export const VisualizadorStatus: React.FC<{
         <div className="flex items-center gap-3">
           <div className="flex-1 min-w-0">
             <div className="text-white font-bold text-[15px] truncate">{grupo.nome}</div>
-            <div className="text-white/70 text-xs">{horaRelativa(atual.criadoEm)}</div>
+            <div className="text-white/70 text-xs flex items-center gap-1.5">
+              {horaRelativa(atual.criadoEm)}
+              {atual.apagado && <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-600/90 text-white text-[10px] font-bold"><Trash2 size={10} /> Apagado pelo contato</span>}
+            </div>
           </div>
+          <button type="button" onClick={baixar} disabled={baixando} className="w-10 h-10 rounded-full bg-black/40 flex items-center justify-center text-white cursor-pointer disabled:opacity-60" title="Baixar">
+            {baixando ? <Loader2 size={18} className="animate-spin" /> : <Download size={18} />}
+          </button>
           <button type="button" onClick={onFechar} className="w-10 h-10 rounded-full bg-black/40 flex items-center justify-center text-white cursor-pointer" title="Fechar"><X size={20} /></button>
         </div>
       </div>
@@ -215,6 +331,7 @@ export const VisualizadorStatus: React.FC<{
         <span className="hidden sm:flex absolute right-3 text-white/60 pointer-events-none"><ChevronRight size={28} /></span>
       </div>
 
+      {aviso && <div className="absolute top-24 inset-x-0 mx-auto w-fit px-3 py-1.5 rounded-lg bg-rose-600 text-white text-sm z-20">{aviso}</div>}
       {atual.tipo !== 'text' && atual.texto && (
         <div className="absolute bottom-20 inset-x-0 px-5 text-center text-white text-[15px] drop-shadow">{atual.texto}</div>
       )}

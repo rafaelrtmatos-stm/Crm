@@ -1328,6 +1328,7 @@ export const MessagesSidebarPopup: React.FC<MessagesSidebarPopupProps> = ({
           grupo={statusAberto}
           onFechar={() => setStatusAberto(null)}
           onVisto={statusWA.marcarVisto}
+          onGuardar={statusWA.guardar}
           onResponder={responderStatus}
           onPostarNovo={() => { setStatusAberto(null); setPostandoStatus(true); }}
         />

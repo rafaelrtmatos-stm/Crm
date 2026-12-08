@@ -163,9 +163,15 @@ export default async function handler(req, res) {
       const evoHeaders = { apikey: EVOLUTION_API_KEY, 'Content-Type': 'application/json' };
       const registros = await buscarMensagensDoChat(evoHeaders, 'status@broadcast', 100, 1);
       const limite = Date.now() - 24 * 60 * 60 * 1000;
+      // Status apagado pelo autor: chega como protocolMessage REVOKE apontando para o id do status.
+      const apagados = new Set(registros
+        .map((r) => r?.message?.protocolMessage)
+        .filter((pm) => pm && (pm.type === 'REVOKE' || pm.type === 0))
+        .map((pm) => pm?.key?.id).filter(Boolean));
       const status = registros.map(paraStatus).filter((x) => x && new Date(x.criadoEm).getTime() >= limite)
+        .map((x) => (apagados.has(x.id) ? { ...x, apagado: true } : x))
         .sort((a, b) => new Date(a.criadoEm).getTime() - new Date(b.criadoEm).getTime());
-      res.status(200).json({ ok: true, status });
+      res.status(200).json({ ok: true, status, apagados: [...apagados] });
     } catch (err) {
       console.error('[whatsapp-messages] status:', err?.message || err);
       res.status(200).json({ ok: false, status: [], error: 'Não foi possível buscar os status.' });
