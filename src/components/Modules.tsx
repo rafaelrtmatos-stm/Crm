@@ -1,4 +1,5 @@
 import { ModoConversaSelector } from './robozinho/ModoConversaSelector';
+import { VisualizadorStatus, type GrupoStatus } from './StatusWhatsApp';
 import { AcoesTarefa } from './AcoesTarefa';
 import { pegarPedidoTarefa, EVENTO_ABRIR_TAREFA } from '../lib/abrirTarefa';
 import { TrocarPinCard } from './PinGuard';
@@ -5843,6 +5844,8 @@ export const ChatPanel = ({
   const [sidebarActiveTab, setSidebarActiveTab] = useState<'data' | 'notes' | 'tasks' | 'sales' | 'participants' | 'media'>('sales');
   // Aberto pelo aviso da tarefa (ou pela tarefa em Serviços): painel do contato na aba Tarefas, tarefa destacada.
   const [tarefaDestaque, setTarefaDestaque] = useState<string | null>(null);
+  // Status aberto a partir de uma resposta ao status (citação no chat)
+  const [statusCitado, setStatusCitado] = useState<GrupoStatus | null>(null);
   useEffect(() => {
     const aplicar = () => {
       const pedido = pegarPedidoTarefa(conversation?.phone);
@@ -9365,6 +9368,23 @@ export const ChatPanel = ({
                                 return (
                                   <div
                                     onClick={() => {
+                                      // Resposta a status: abre o status (como no WhatsApp), não procura a mensagem.
+                                      if (ehRespostaStatus && m.quotedMessageId) {
+                                        const tipoSt = m.quotedMediaType === 'video' ? 'video' : m.quotedMediaType === 'image' ? 'image' : 'text';
+                                        setStatusCitado({
+                                          telefone: isOutgoing ? (conversation.phone || '') : 'eu',
+                                          nome: isOutgoing ? `Status de ${conversation.name || 'cliente'}` : 'Meu status',
+                                          temNovo: false,
+                                          itens: [{
+                                            id: m.quotedMessageId, deMim: !isOutgoing, telefone: isOutgoing ? (conversation.phone || '') : 'eu',
+                                            nome: null, tipo: tipoSt, texto: m.quotedText && !/^(📷 Foto|🎥 Vídeo|Status)$/.test(m.quotedText) ? m.quotedText : '',
+                                            corFundo: null,
+                                            mediaUrl: tipoSt === 'text' ? null : `/api/whatsapp-media?messageId=${encodeURIComponent(m.quotedMessageId)}`,
+                                            criadoEm: (m as any).createdAt || (m as any).timestamp || new Date().toISOString(),
+                                          }],
+                                        });
+                                        return;
+                                      }
                                       if (m.quotedMessageId) {
                                         setPendingOpenMessageId(m.quotedMessageId);
                                       }
@@ -9375,7 +9395,7 @@ export const ChatPanel = ({
                                         ? "bg-slate-100/90 border-emerald-500 text-slate-700"
                                         : "bg-slate-100/90 border-primary-500 text-slate-700"
                                     )}
-                                    title="Clique para localizar a mensagem original"
+                                    title={ehRespostaStatus ? 'Ver o status' : 'Clique para localizar a mensagem original'}
                                   >
                                     <div className="min-w-0 flex-1">
                                       <div className="flex items-center gap-1 text-[10px] font-black uppercase tracking-wider text-emerald-600 mb-0.5">
@@ -11325,6 +11345,9 @@ export const ChatPanel = ({
         </Modal>
       )}
 
+      {statusCitado && (
+        <VisualizadorStatus grupo={statusCitado} onFechar={() => setStatusCitado(null)} onVisto={() => {}} />
+      )}
       {notaNaConversa && (
         <NotaNaConversaModal
           tipo={notaNaConversa.tipo}

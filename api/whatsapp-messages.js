@@ -174,10 +174,19 @@ export default async function handler(req, res) {
       const porId = new Map();
       for (const x of registros.map(paraStatus)) if (x) porId.set(x.id, x);
       for (const g of guardados) porId.set(g.id, { ...(porId.get(g.id) || {}), ...g, mediaUrl: g.mediaUrl || porId.get(g.id)?.mediaUrl || null });
-      console.log(`[status] evolution=${registros.length} guardados=${guardados.length}`);
+      // Autor em código escondido (@lid, 14+ dígitos): troca pelo telefone de verdade quando o CRM já aprendeu.
+      const { telefoneDoLid } = await import('./_lib/ligacao.js');
+      for (const x of porId.values()) {
+        if (x && x.telefone && x.telefone !== 'eu' && x.telefone.length > 13) {
+          const tel = await telefoneDoLid(`${x.telefone}@lid`, { perguntar: false }).catch(() => null);
+          if (tel) x.telefone = String(tel).replace(/\D/g, '');
+        }
+      }
       const status = [...porId.values()].filter((x) => x && new Date(x.criadoEm).getTime() >= limite)
         .map((x) => (apagados.has(x.id) ? { ...x, apagado: true } : x))
         .sort((a, b) => new Date(a.criadoEm).getTime() - new Date(b.criadoEm).getTime());
+      const amostra = status.slice(-3).map((x) => `${x.deMim ? 'eu' : `${String(x.telefone).length}dig`}/${x.tipo}/${x.criadoEm}`).join(' | ');
+      console.log(`[status] evolution=${registros.length} guardados=${guardados.length} enviados=${status.length} meus=${status.filter((x) => x.deMim).length} contatos=${new Set(status.filter((x) => !x.deMim).map((x) => x.telefone)).size} amostra: ${amostra}`);
       res.status(200).json({ ok: true, status, apagados: [...apagados] });
     } catch (err) {
       console.error('[whatsapp-messages] status:', err?.message || err);
