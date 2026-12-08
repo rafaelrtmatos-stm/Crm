@@ -1,6 +1,7 @@
 import { ModoConversaSelector } from './robozinho/ModoConversaSelector';
 import { VisualizadorStatus, buscarStatusWhatsApp, apagarMeuStatus, type GrupoStatus } from './StatusWhatsApp';
 import { ReacoesLista } from './ReacoesLista';
+import { CartaoLocalizacao, CartaoContatos, lerLocalizacao, lerContatos } from './CartaoMensagemEspecial';
 import { AcoesTarefa } from './AcoesTarefa';
 import { pegarPedidoTarefa, EVENTO_ABRIR_TAREFA } from '../lib/abrirTarefa';
 import { TrocarPinCard } from './PinGuard';
@@ -9630,6 +9631,10 @@ export const ChatPanel = ({
                                   hasError={!!audiosComErro[m.id]}
                                   initialDuration={m.mediaDuration}
                                 />
+                              ) : lerLocalizacao(m.text) ? (
+                                <CartaoLocalizacao loc={lerLocalizacao(m.text)!} />
+                              ) : lerContatos(m.text) ? (
+                                <CartaoContatos contatos={lerContatos(m.text)!} onConversar={(dig, nome) => handleOpenChatWithPhone(dig, nome)} />
                               ) : <span className="whitespace-pre-wrap break-words select-text">{textoComLinks(m.text)}</span>}
                               {/* Distintivo de Reações (Badge estilo WhatsApp) */}
                               {!isApagada && Array.isArray(m.reactions) && m.reactions.length > 0 && (() => {
