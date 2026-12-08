@@ -8,6 +8,7 @@ import { useLeadsCompartilhados, recarregarLeads } from '../lib/leadsStore';
 import { AppContext } from '../AppContext';
 import { Lead, Company, AppUser } from '../types';
 import { cn, Button, AvatarPhoto } from './SharedUI';
+import { NovaConversaModal, type ContatoConversa } from './NovaConversaModal';
 import { useStatusWhatsApp, FaixaStatus, VisualizadorStatus, PostarStatusModal, ultimos8, type GrupoStatus } from './StatusWhatsApp';
 import {
   Search, RefreshCw, Clock, CheckCircle2, X, Instagram, Facebook, Send, Mail, MessageCircle, Globe,
@@ -671,6 +672,11 @@ export const MessagesSidebarPopup: React.FC<MessagesSidebarPopupProps> = ({
   }, [leads]);
   const nomeDoTelefone = useCallback((tel: string) => { const l = leadPorFinal.get(ultimos8(tel)); return l ? nomeDaConversa(l) : null; }, [leadPorFinal]);
   const fotoDoTelefone = useCallback((tel: string) => leadPorFinal.get(ultimos8(tel))?.photoUrl || null, [leadPorFinal]);
+  // Contatos do funil para a "Nova conversa" (sem grupos), conversa mais recente primeiro.
+  const contatosParaNovaConversa = useMemo<ContatoConversa[]>(() => leads
+    .filter((l) => l.phone && !gruposTodos.has((l.phone || '').replace(/\D/g, '')))
+    .sort((a, b) => (new Date((b.lastMessageAt as any) || 0).getTime()) - (new Date((a.lastMessageAt as any) || 0).getTime()))
+    .map((l) => ({ chave: l.id, nome: nomeDaConversa(l), telefone: l.phone || '', foto: l.photoUrl || null })), [leads, gruposTodos]); // eslint-disable-line react-hooks/exhaustive-deps
   const statusWA = useStatusWhatsApp(user?.id, isOpen, nomeDoTelefone);
   const [statusAberto, setStatusAberto] = useState<GrupoStatus | null>(null);
   const [postandoStatus, setPostandoStatus] = useState(false);
@@ -1266,62 +1272,14 @@ export const MessagesSidebarPopup: React.FC<MessagesSidebarPopupProps> = ({
         </div>
       </div>
 
-      {/* Modal de Nova Conversa (acionado pelo botão '+') */}
+      {/* Nova conversa (botão '+'): novo contato, contatos frequentes e todos os contatos do sistema */}
       {isNewChatOpen && (
-        <div className="fixed inset-0 z-[150] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => setIsNewChatOpen(false)}>
-          <div className="bg-[#1c1c1e] border border-white/10 rounded-2xl w-full max-w-sm p-5 space-y-4 shadow-2xl animate-in zoom-in-95 text-white" onClick={e => e.stopPropagation()}>
-            <div className="flex items-center justify-between pb-3 border-b border-white/10">
-              <h3 className="text-lg font-bold text-white flex items-center gap-2">
-                <MessageCircle size={18} className="text-emerald-400" />
-                Nova Conversa
-              </h3>
-              <button onClick={() => setIsNewChatOpen(false)} className="text-slate-400 hover:text-white p-1 rounded-lg">
-                <X size={18} />
-              </button>
-            </div>
-
-            <div className="space-y-3">
-              <div>
-                <label className="text-xs text-slate-400 mb-1 block">Número de WhatsApp (com DDD)</label>
-                <input
-                  type="text"
-                  placeholder="Ex: 93 98417-5343"
-                  value={newChatPhone}
-                  onChange={(e) => setNewChatPhone(e.target.value)}
-                  className="w-full bg-black/50 border border-white/10 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 outline-none focus:border-emerald-500"
-                  autoFocus
-                />
-              </div>
-
-              <div>
-                <label className="text-xs text-slate-400 mb-1 block">Nome do Contato (opcional)</label>
-                <input
-                  type="text"
-                  placeholder="Nome ou empresa"
-                  value={newChatName}
-                  onChange={(e) => setNewChatName(e.target.value)}
-                  className="w-full bg-black/50 border border-white/10 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 outline-none focus:border-emerald-500"
-                />
-              </div>
-
-              <button
-                type="button"
-                disabled={!newChatPhone.trim() || isCreatingLead}
-                onClick={handleStartNewChat}
-                className="w-full h-11 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-black font-bold text-sm rounded-xl transition-all flex items-center justify-center gap-2 cursor-pointer mt-2"
-              >
-                {isCreatingLead ? (
-                  <RefreshCw size={16} className="animate-spin" />
-                ) : (
-                  <>
-                    <MessageCircle size={16} />
-                    <span>Iniciar conversa</span>
-                  </>
-                )}
-              </button>
-            </div>
-          </div>
-        </div>
+        <NovaConversaModal
+          leads={contatosParaNovaConversa}
+          companyId={currentCompany?.id}
+          onFechar={() => setIsNewChatOpen(false)}
+          onEscolher={(tel, nome) => iniciarConversaCom(tel, nome)}
+        />
       )}
       {statusAberto && (
         <VisualizadorStatus
