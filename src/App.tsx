@@ -8,6 +8,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { pedirAbrirTarefa } from './lib/abrirTarefa';
 import { PinGuard } from './components/PinGuard';
 import React, { useState, useEffect, createContext, useContext, Suspense, useMemo, useRef } from 'react';
 import { 
@@ -1808,15 +1809,17 @@ export default function App() {
   useEffect(() => {
     if (!('serviceWorker' in navigator)) return;
     let ultimoAberto = { chave: '', em: 0 };
-    const abrir = (phone?: string | null, messageId?: string | null) => {
+    const abrir = (phone?: string | null, messageId?: string | null, agendamentoId?: string | null) => {
       const chave = `${phone || ''}|${messageId || ''}`;
       if (chave === ultimoAberto.chave && Date.now() - ultimoAberto.em < 5000) return; // recado + postMessage do mesmo toque
       ultimoAberto = { chave, em: Date.now() };
+      // Aviso de TAREFA: abre a conversa já no painel do contato, aba Tarefas, com a tarefa destacada.
+      if (agendamentoId) pedirAbrirTarefa(phone, agendamentoId);
       openNotificationLead(phone, messageId);
     };
     const onSwMessage = (event: MessageEvent) => {
       if (event.data?.type !== 'open-message-notification') return;
-      abrir(event.data.phone, event.data.messageId);
+      abrir(event.data.phone, event.data.messageId, event.data.agendamentoId);
     };
     // Recado deixado pelo public/sw.js no toque da notificação (vale quando o postMessage se perde no iPhone)
     const lerRecadoNotificacao = async () => {
@@ -1827,7 +1830,7 @@ export default function App() {
         if (!resp) return;
         await cache.delete('/__abrir-conversa');
         const r = await resp.json();
-        if (r?.em && Date.now() - r.em < 2 * 60000) abrir(r.phone, r.messageId);
+        if (r?.em && Date.now() - r.em < 2 * 60000) abrir(r.phone, r.messageId, r.agendamentoId);
       } catch { /* sem Cache Storage: segue só com o postMessage */ }
     };
     const aoVoltar = () => { if (document.visibilityState === 'visible') void lerRecadoNotificacao(); };
@@ -1847,7 +1850,10 @@ export default function App() {
     const params = new URLSearchParams(window.location.search);
     const tel = params.get('conversa');
     if (!tel) return;
+    const tarefa = params.get('tarefa');
+    if (tarefa) pedirAbrirTarefa(tel, tarefa);
     params.delete('conversa');
+    params.delete('tarefa');
     window.history.replaceState(null, '', `${window.location.pathname}${params.toString() ? `?${params}` : ''}${window.location.hash}`);
     setTimeout(() => openNotificationLead(tel, null), 800);
   }, [user?.id]);
@@ -3421,7 +3427,8 @@ export default function App() {
                       <AgendaModule
                         user={user}
                         company={currentCompany}
-                        onOpenLead={(leadId) => {
+                        onOpenLead={(leadId, item) => {
+                          if (item?.tipo === 'tarefa') pedirAbrirTarefa(item.cliente_telefone, item.id);
                           setPendingOpenLeadId(leadId);
                           setActiveTab('crm');
                         }}

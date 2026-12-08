@@ -397,6 +397,9 @@ export default async function handler(req, res) {
       const { conferirPagamentosRelogio } = await import('./_lib/pagar-link.js');
       await conferirPagamentosRelogio();
     }
+    // Tarefas na hora marcada: notificação push para todos (o toque abre a conversa na aba Tarefas).
+    try { const { avisarTarefasVencidas } = await import('./_lib/avisar-tarefas.js'); await avisarTarefasVencidas(); }
+    catch (e) { console.warn('[enviar-agendadas] avisar tarefas:', e?.message || e); }
     // Agente de IA: acompanhamento depois de 23h (só faz algo se estiver ligado). Antes do envio das agendadas.
     const { enviarAcompanhamentos } = await import('./_lib/agente.js');
     await enviarAcompanhamentos();

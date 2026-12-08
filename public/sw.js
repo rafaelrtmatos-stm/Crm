@@ -104,20 +104,21 @@ self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const phone = event.notification.data && event.notification.data.phone;
   const messageId = event.notification.data && event.notification.data.messageId;
+  const agendamentoId = (event.notification.data && event.notification.data.agendamentoId) || null;
   // No iPhone, com o app em segundo plano, o postMessage às vezes chega antes de a página "acordar" e se
   // perde -- o app voltava na última conversa aberta. Por isso também deixa um recado guardado
   // (Cache Storage), que o app lê quando volta para a frente.
-  const recado = caches.open(CACHE_RECADO).then((c) => c.put(URL_RECADO, new Response(JSON.stringify({ phone, messageId, em: Date.now() }), { headers: { 'Content-Type': 'application/json' } }))).catch(() => {});
+  const recado = caches.open(CACHE_RECADO).then((c) => c.put(URL_RECADO, new Response(JSON.stringify({ phone, messageId, agendamentoId, em: Date.now() }), { headers: { 'Content-Type': 'application/json' } }))).catch(() => {});
   event.waitUntil(
     recado.then(() => self.clients.matchAll({ type: 'window', includeUncontrolled: true })).then((clientList) => {
       for (const client of clientList) {
         if ('focus' in client) {
-          client.postMessage({ type: 'open-message-notification', phone, messageId });
+          client.postMessage({ type: 'open-message-notification', phone, messageId, agendamentoId });
           return client.focus();
         }
       }
       // CRM fechado (notificação push): abre já na conversa (App.tsx lê ?conversa=).
-      if (self.clients.openWindow) return self.clients.openWindow(phone ? `/?conversa=${encodeURIComponent(phone)}` : '/');
+      if (self.clients.openWindow) return self.clients.openWindow(phone ? `/?conversa=${encodeURIComponent(phone)}${agendamentoId ? `&tarefa=${encodeURIComponent(agendamentoId)}` : ''}` : '/');
     })
   );
 });
@@ -132,7 +133,7 @@ self.addEventListener('push', (event) => {
     const ios = /iPhone|iPad|iPod/i.test(self.navigator.userAgent || '');
     const janelas = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     const crmNaFrente = janelas.some((c) => c.visibilityState === 'visible' && c.focused);
-    if (crmNaFrente && !ios && d.tipo !== 'teste') return;
+    if (crmNaFrente && !ios && d.tipo !== 'teste' && d.tipo !== 'tarefa') return;
     const ligacao = d.tipo === 'ligacao';
     await self.registration.showNotification(d.titulo || 'Rafa Arts CRM', {
       body: d.corpo || '',
@@ -140,9 +141,9 @@ self.addEventListener('push', (event) => {
       badge: '/icon-192.png',
       tag: d.tag || undefined,
       renotify: !!d.tag,
-      requireInteraction: ligacao,
-      vibrate: ligacao ? [500, 250, 500, 250, 500] : [200, 100, 200],
-      data: { phone: d.phone || null },
+      requireInteraction: ligacao || d.tipo === 'tarefa',
+      vibrate: ligacao ? [500, 250, 500, 250, 500] : d.tipo === 'tarefa' ? [300, 150, 300, 150, 300] : [200, 100, 200],
+      data: { phone: d.phone || null, agendamentoId: d.agendamentoId || null },
     });
   })());
 });
