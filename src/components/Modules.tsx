@@ -1,5 +1,6 @@
 import { ModoConversaSelector } from './robozinho/ModoConversaSelector';
 import { VisualizadorStatus, buscarStatusWhatsApp, apagarMeuStatus, type GrupoStatus } from './StatusWhatsApp';
+import { ReacoesLista } from './ReacoesLista';
 import { AcoesTarefa } from './AcoesTarefa';
 import { pegarPedidoTarefa, EVENTO_ABRIR_TAREFA } from '../lib/abrirTarefa';
 import { TrocarPinCard } from './PinGuard';
@@ -5846,6 +5847,8 @@ export const ChatPanel = ({
   const [tarefaDestaque, setTarefaDestaque] = useState<string | null>(null);
   // Status aberto a partir de uma resposta ao status (citação no chat)
   const [statusCitado, setStatusCitado] = useState<GrupoStatus | null>(null);
+  // Lista de quem reagiu (toque nas reações embaixo da mensagem)
+  const [reacoesAbertas, setReacoesAbertas] = useState<{ m: any; ancora: DOMRect } | null>(null);
   useEffect(() => {
     const aplicar = () => {
       const pedido = pegarPedidoTarefa(conversation?.phone);
@@ -9638,11 +9641,9 @@ export const ChatPanel = ({
                                     type="button"
                                     onClick={(e) => {
                                       e.stopPropagation();
-                                      if (minhaReacao) {
-                                        handleReactMessage(m, '');
-                                      }
+                                      setReacoesAbertas({ m, ancora: e.currentTarget.getBoundingClientRect() });
                                     }}
-                                    title={m.reactions.map((r: any) => `${r.sender}: ${r.emoji}`).join('\n') + (minhaReacao ? ' (Clique para remover sua reação)' : '')}
+                                    title="Ver quem reagiu"
                                     className={cn(
                                       "absolute -bottom-2.5 z-10 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full shadow-md border text-[11px] font-semibold cursor-pointer active:scale-90 transition-transform select-none bg-slate-900/95 border-white/20 text-white",
                                       isOutgoing ? "right-2" : "left-2"
@@ -11357,6 +11358,27 @@ export const ChatPanel = ({
         </Modal>
       )}
 
+      {reacoesAbertas && (
+        <ReacoesLista
+          reacoes={reacoesAbertas.m.reactions || []}
+          ancora={reacoesAbertas.ancora}
+          onFechar={() => setReacoesAbertas(null)}
+          onRemoverMinha={() => handleReactMessage(reacoesAbertas.m, '')}
+          buscarFoto={(tel) => buscarFotoRemetente(tel, user?.id)}
+          nomeDoTelefone={(tel) => {
+            const dig = String(tel).replace(/\D/g, '');
+            if (!isGroup) return dig.slice(-8) === String(conversation.phone || '').replace(/\D/g, '').slice(-8) ? (conversation.name || null) : null;
+            const p = (groupParticipants || []).find((x: any) => [x?.phoneNumber, x?.phone, typeof x?.id === 'string' ? x.id.split('@')[0] : x?.id]
+              .some((c: any) => String(c || '').replace(/\D/g, '') === dig));
+            return p?.name || null;
+          }}
+          onAbrirConversa={(tel, nome) => {
+            // Conversa individual: quem reagiu é o próprio contato desta conversa.
+            if (!isGroup && tel.slice(-8) === String(conversation.phone || '').replace(/\D/g, '').slice(-8)) return;
+            handleOpenChatWithPhone(tel, nome);
+          }}
+        />
+      )}
       {statusCitado && (
         <VisualizadorStatus
           key={(statusCitado as any).inicioId || statusCitado.itens[0]?.id}
