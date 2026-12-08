@@ -679,6 +679,33 @@ export default async function handler(req, res) {
           continue;
         }
 
+        // Mensagem fixada/desafixada pelo celular (pinInChatMessage: type 1 = fixar, 2 = desafixar):
+        // guarda para a faixa "📌" no topo da conversa do CRM (src/lib/fixados.ts).
+        if (msg?.message?.pinInChatMessage) {
+          const pin = msg.message.pinInChatMessage;
+          const remoto = String(msg?.key?.remoteJidAlt && String(msg?.key?.remoteJid || '').endsWith('@lid') ? msg.key.remoteJidAlt : (msg?.key?.remoteJid || ''));
+          const dig = remoto.replace(/@.*$/, '').replace(/\D/g, '');
+          const chave = dig.length > 13 ? dig : dig.slice(-8);
+          const waId = pin?.key?.id;
+          if (chave && waId) {
+            waitUntil((async () => {
+              const h = { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${SUPABASE_ANON_KEY}`, 'Content-Type': 'application/json' };
+              const fixar = Number(pin.type) === 1 || pin.type === 'PIN_FOR_ALL';
+              let campos = {};
+              if (fixar) {
+                const r = await fetch(`${SUPABASE_URL}/rest/v1/crm_messages?company_id=eq.${COMPANY_ID}&whatsapp_message_id=eq.${encodeURIComponent(waId)}&select=id,text&limit=1`, { headers: h }).catch(() => null);
+                const linha = (await r?.json().catch(() => []))?.[0];
+                campos = { messageId: linha?.id || null, waId, texto: String(linha?.text || 'Mensagem'), autor: 'Celular', em: new Date().toISOString() };
+              }
+              const base = `${SUPABASE_URL}/rest/v1/robozinho_knowledge?company_id=eq.${COMPANY_ID}&tipo=eq.mensagem_fixada&titulo=eq.${chave}`;
+              const ja = await fetch(`${base}&select=id`, { headers: h }).then((x) => x.json()).catch(() => []);
+              if (ja?.[0]) await fetch(`${SUPABASE_URL}/rest/v1/robozinho_knowledge?id=eq.${ja[0].id}`, { method: 'PATCH', headers: { ...h, Prefer: 'return=minimal' }, body: JSON.stringify({ campos }) });
+              else if (fixar) await fetch(`${SUPABASE_URL}/rest/v1/robozinho_knowledge`, { method: 'POST', headers: { ...h, Prefer: 'return=minimal' }, body: JSON.stringify({ company_id: COMPANY_ID, tipo: 'mensagem_fixada', titulo: chave, conteudo: '', status: 'approved', campos }) });
+            })().catch((e) => console.warn('[CRM WEBHOOK] mensagem fixada:', e?.message || e)));
+          }
+          continue;
+        }
+
         // Mensagem apagada (REVOKE): chega como um MESSAGES_UPSERT proprio, sem texto novo --
         // so um protocolMessage apontando (via key.id) pra mensagem original que sumiu do
         // WhatsApp. fromMe aqui e' de QUEM APAGOU (cliente apagando a propria mensagem = false;

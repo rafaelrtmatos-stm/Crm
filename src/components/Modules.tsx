@@ -2,6 +2,7 @@ import { ModoConversaSelector } from './robozinho/ModoConversaSelector';
 import { VisualizadorStatus, buscarStatusWhatsApp, apagarMeuStatus, type GrupoStatus } from './StatusWhatsApp';
 import { ReacoesLista } from './ReacoesLista';
 import { CartaoLocalizacao, CartaoContatos, lerLocalizacao, lerContatos } from './CartaoMensagemEspecial';
+import { lerMensagemFixada, definirMensagemFixada, chaveFixar, type MensagemFixada } from '../lib/fixados';
 import { AcoesTarefa } from './AcoesTarefa';
 import { pegarPedidoTarefa, EVENTO_ABRIR_TAREFA } from '../lib/abrirTarefa';
 import { TrocarPinCard } from './PinGuard';
@@ -194,7 +195,8 @@ import {
   Wand2,
   Truck,
   Paintbrush,
-  CheckCircle
+  CheckCircle,
+  Pin,
 } from 'lucide-react';
 
 const sale = {} as any;
@@ -5848,6 +5850,34 @@ export const ChatPanel = ({
   const [tarefaDestaque, setTarefaDestaque] = useState<string | null>(null);
   // Status aberto a partir de uma resposta ao status (citação no chat)
   const [statusCitado, setStatusCitado] = useState<GrupoStatus | null>(null);
+  // Mensagem fixada no topo da conversa (src/lib/fixados.ts)
+  const [mensagemFixada, setMensagemFixada] = useState<MensagemFixada | null>(null);
+  useEffect(() => {
+    setMensagemFixada(null);
+    const tel = conversation?.phone;
+    if (!tel) return;
+    let vivo = true;
+    const carregarFixada = () => lerMensagemFixada(tel).then((f) => { if (vivo) setMensagemFixada(f); }).catch(() => {});
+    carregarFixada();
+    const chave = chaveFixar(tel);
+    const canal = supabase.channel(`msg-fixada-${chave}-${Math.random().toString(36).slice(2)}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'robozinho_knowledge', filter: 'company_id=eq.rafa-arts' },
+        (p: any) => { if (p.new?.tipo === 'mensagem_fixada' && p.new?.titulo === chave) carregarFixada(); })
+      .subscribe();
+    return () => { vivo = false; supabase.removeChannel(canal); };
+  }, [conversation?.phone]);
+  const ehAFixada = (m: any) => !!mensagemFixada && ((!!mensagemFixada.messageId && String(mensagemFixada.messageId) === String(m.id)) || (!!mensagemFixada.waId && mensagemFixada.waId === m.whatsappMessageId));
+  const alternarFixarMensagem = async (m: any) => {
+    const tel = conversation?.phone; if (!tel) return;
+    const nova: MensagemFixada | null = ehAFixada(m) ? null : {
+      messageId: String(m.id), waId: m.whatsappMessageId || null,
+      texto: String(m.text || m.transcription?.text || (m.mediaContentType ? `[${m.mediaContentType}]` : '') || m.fileName || 'Mensagem').slice(0, 300),
+      autor: user?.name || 'CRM', em: new Date().toISOString(),
+    };
+    const antes = mensagemFixada;
+    setMensagemFixada(nova);
+    try { await definirMensagemFixada(tel, nova); } catch { setMensagemFixada(antes); showAlert('Não foi possível fixar a mensagem.'); }
+  };
   // Lista de quem reagiu (toque nas reações embaixo da mensagem)
   const [reacoesAbertas, setReacoesAbertas] = useState<{ m: any; ancora: DOMRect } | null>(null);
   useEffect(() => {
@@ -9175,6 +9205,35 @@ export const ChatPanel = ({
                   onNext={handleNextSearchMatch}
                   onPrev={handlePrevSearchMatch}
                 />
+              {mensagemFixada && (
+                <div className="flex items-center gap-2 px-3 py-2 bg-slate-900/90 claro:bg-white border-b border-white/10 claro:border-slate-200 flex-shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const alvo = mensagemFixada.messageId
+                        || chatMessages.find((cm: any) => cm.whatsappMessageId && cm.whatsappMessageId === mensagemFixada.waId)?.id;
+                      if (alvo) setPendingOpenMessageId(String(alvo));
+                    }}
+                    className="flex-1 min-w-0 flex items-center gap-2 text-left cursor-pointer"
+                    title="Ir até a mensagem fixada"
+                  >
+                    <Pin size={15} className="text-amber-400 rotate-45 shrink-0" />
+                    <span className="text-[13px] text-white/85 claro:text-slate-700 truncate">{mensagemFixada.texto}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const antes = mensagemFixada;
+                      setMensagemFixada(null);
+                      try { await definirMensagemFixada(conversation.phone, null); } catch { setMensagemFixada(antes); }
+                    }}
+                    className="w-7 h-7 rounded-full flex items-center justify-center text-white/50 hover:text-white hover:bg-white/10 claro:text-slate-500 cursor-pointer shrink-0"
+                    title="Desafixar"
+                  >
+                    <X size={14} />
+                  </button>
+                </div>
+              )}
               <div ref={messagesScrollRef} className={cn("flex-1 min-h-0 relative claro:bg-slate-100/70", chatMessages.length === 0 && "p-4 overflow-y-auto space-y-4 custom-scrollbar")}>
                  {chatMessages.length === 0 && (
                    <div className="flex flex-col items-center justify-center h-full space-y-3 py-10">
@@ -9316,6 +9375,8 @@ export const ChatPanel = ({
                              onSaveSticker={() => handleSaveStickerFromMessage(m)}
                              onForward={!isApagada ? () => setForwardingMessage(m) : undefined}
                              onSelect={!isApagada && !selectionMode ? () => { setSelectionMode(true); setSelectedMsgIds(new Set([String(m.id)])); } : undefined}
+                             onPin={!isApagada && !m.isNote ? () => alternarFixarMensagem(m) : undefined}
+                             isPinned={ehAFixada(m)}
                              onReact={!isApagada ? (emoji) => handleReactMessage(m, emoji) : undefined}
                              userReaction={m.reactions?.find((r: any) => r.fromMe === true)?.emoji}
                              isDeleting={deletingWaMessageId === m.id}

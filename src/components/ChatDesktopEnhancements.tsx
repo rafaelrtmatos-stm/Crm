@@ -41,6 +41,8 @@ import {
   PanelRightClose,
   Forward,
   CheckSquare,
+  Pin,
+  PinOff,
   ArrowLeft,
   User,
   Image as ImageIcon,
@@ -356,6 +358,8 @@ export const MessageHoverActions = ({
   onQuote,
   onForward,
   onSelect,
+  onPin,
+  isPinned = false,
   onSaveSticker,
   onReact,
   userReaction,
@@ -379,6 +383,9 @@ export const MessageHoverActions = ({
   onForward?: () => void;
   /** Entra no modo "Selecionar mensagens" já com esta mensagem marcada. */
   onSelect?: () => void;
+  /** Fixar / desafixar esta mensagem no topo da conversa. */
+  onPin?: () => void;
+  isPinned?: boolean;
   onSaveSticker?: () => void;
   onReact?: (emoji: string) => void;
   userReaction?: string;
@@ -558,6 +565,17 @@ export const MessageHoverActions = ({
           </button>
         )}
 
+        {onPin && (
+          <button
+            type="button"
+            onClick={(e) => { e.stopPropagation(); onPin(); }}
+            title={isPinned ? 'Desafixar mensagem' : 'Fixar mensagem'}
+            className="w-6 h-6 rounded-full flex items-center justify-center text-white/70 hover:text-amber-400 hover:bg-white/10 active:bg-white/20 transition-colors"
+          >
+            {isPinned ? <PinOff size={12} /> : <Pin size={12} />}
+          </button>
+        )}
+
         {onSelect && (
           <button
             type="button"
@@ -682,6 +700,17 @@ export const MessageHoverActions = ({
                 >
                   <span className="text-white/90">Encaminhar</span>
                   <Forward size={16} className="text-white/50" />
+                </button>
+              )}
+
+              {onPin && (
+                <button
+                  type="button"
+                  onClick={() => { onPin(); setIsActionSheetOpen(false); }}
+                  className="w-full px-4 py-3 flex items-center justify-between gap-6 whitespace-nowrap hover:bg-white/5 active:bg-white/10 transition-colors text-left"
+                >
+                  <span className="text-white/90">{isPinned ? 'Desafixar' : 'Fixar'}</span>
+                  {isPinned ? <PinOff size={16} className="text-white/50" /> : <Pin size={16} className="text-white/50" />}
                 </button>
               )}
 
