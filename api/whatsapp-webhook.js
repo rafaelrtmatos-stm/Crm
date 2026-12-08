@@ -516,40 +516,58 @@ async function registrarEdicaoMensagem(whatsappMessageId, textoNovo, editadoPor)
 
 // Reação enviada pelo cliente no WhatsApp (ou por nós pelo celular/CRM):
 // salva a reação na lista dentro de crm_messages.versions (tipo: 'reactions')
-async function registrarReacaoMensagem(whatsappMessageId, emoji, quemReagiu, ehMinha) {
-  try {
-    const buscaResp = await fetch(
+// Reação de alguém numa mensagem: guarda em crm_messages.versions ({type:'reactions', list}). Cada pessoa
+// tem uma reação só (identificada pelo telefone; nas antigas, pelo nome). Várias reações chegam juntas em
+// grupo: depois de gravar confere se ficou gravado e tenta de novo, para uma não apagar a outra.
+async function registrarReacaoMensagem(whatsappMessageId, emoji, quemReagiu, ehMinha, telefone = '') {
+  const headers = { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${SUPABASE_ANON_KEY}` };
+  const emojiReaction = typeof emoji === 'string' ? emoji.trim() : '';
+  const mesmaPessoa = (r) => (ehMinha
+    ? r.fromMe === true
+    : r.fromMe !== true && (telefone && r.phone ? r.phone === telefone : r.sender === quemReagiu));
+  const buscar = async () => {
+    const resp = await fetch(
       `${SUPABASE_URL}/rest/v1/crm_messages?company_id=eq.${COMPANY_ID}&whatsapp_message_id=eq.${encodeURIComponent(whatsappMessageId)}&select=id,versions`,
-      { headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${SUPABASE_ANON_KEY}` } }
+      { headers }
     );
-    const linhas = await buscaResp.json().catch(() => []);
-    const msg = Array.isArray(linhas) ? linhas[0] : null;
-    if (!msg) return;
-
-    const versoesAtuais = Array.isArray(msg.versions) ? [...msg.versions] : [];
-    let reacoesObj = versoesAtuais.find(v => v && v.type === 'reactions');
-    if (!reacoesObj) {
-      reacoesObj = { type: 'reactions', list: [] };
-      versoesAtuais.push(reacoesObj);
+    const linhas = await resp.json().catch(() => []);
+    return Array.isArray(linhas) ? linhas[0] : null;
+  };
+  try {
+    for (let tentativa = 0; tentativa < 4; tentativa += 1) {
+      const msg = await buscar();
+      if (!msg) return;
+      const versoesAtuais = Array.isArray(msg.versions) ? [...msg.versions] : [];
+      let reacoesObj = versoesAtuais.find(v => v && v.type === 'reactions');
+      if (!reacoesObj) {
+        reacoesObj = { type: 'reactions', list: [] };
+        versoesAtuais.push(reacoesObj);
+      }
+      const lista = Array.isArray(reacoesObj.list) ? [...reacoesObj.list] : [];
+      const indexExistente = lista.findIndex(mesmaPessoa);
+      if (!emojiReaction) {
+        if (indexExistente < 0) return;
+        lista.splice(indexExistente, 1);
+      } else {
+        const novaReacao = { emoji: emojiReaction, sender: quemReagiu, fromMe: ehMinha, at: new Date().toISOString(), ...(telefone ? { phone: telefone } : {}) };
+        if (indexExistente >= 0) lista[indexExistente] = novaReacao;
+        else lista.push(novaReacao);
+      }
+      reacoesObj.list = lista;
+      await fetch(`${SUPABASE_URL}/rest/v1/crm_messages?id=eq.${encodeURIComponent(msg.id)}`, {
+        method: 'PATCH',
+        headers: { ...headers, 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+        body: JSON.stringify({ versions: versoesAtuais }),
+      });
+      // Confere: outra reação gravada ao mesmo tempo pode ter passado por cima desta.
+      await new Promise((ok) => setTimeout(ok, 250 + Math.random() * 400));
+      const depois = await buscar();
+      const listaDepois = (Array.isArray(depois?.versions) ? depois.versions : []).find(v => v && v.type === 'reactions')?.list || [];
+      const atual = listaDepois.find(mesmaPessoa);
+      const ficou = emojiReaction ? atual?.emoji === emojiReaction : !atual;
+      if (ficou) return;
     }
-    const lista = Array.isArray(reacoesObj.list) ? [...reacoesObj.list] : [];
-    const indexExistente = lista.findIndex(r => r.fromMe === ehMinha && (ehMinha || r.sender === quemReagiu));
-
-    const emojiReaction = typeof emoji === 'string' ? emoji.trim() : '';
-    if (!emojiReaction) {
-      if (indexExistente >= 0) lista.splice(indexExistente, 1);
-    } else {
-      const novaReacao = { emoji: emojiReaction, sender: quemReagiu, fromMe: ehMinha, at: new Date().toISOString() };
-      if (indexExistente >= 0) lista[indexExistente] = novaReacao;
-      else lista.push(novaReacao);
-    }
-    reacoesObj.list = lista;
-
-    await fetch(`${SUPABASE_URL}/rest/v1/crm_messages?id=eq.${encodeURIComponent(msg.id)}`, {
-      method: 'PATCH',
-      headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${SUPABASE_ANON_KEY}`, 'Content-Type': 'application/json', Prefer: 'return=minimal' },
-      body: JSON.stringify({ versions: versoesAtuais }),
-    });
+    console.warn('[CRM WEBHOOK] reação não ficou gravada depois de 4 tentativas', whatsappMessageId);
   } catch (err) {
     console.error('[CRM WEBHOOK] falha ao registrar reação da mensagem:', err);
   }
@@ -637,8 +655,26 @@ export default async function handler(req, res) {
           const targetId = rm?.key?.id;
           const emoji = rm?.text || '';
           const quem = msg?.key?.fromMe ? 'Você' : (msg?.pushName || 'Cliente');
+          // Telefone de quem reagiu (grupo: participant; conversa: o próprio contato). Código @lid: troca
+          // pelo telefone quando vier junto ou o CRM já aprendeu.
+          let telReacao = '';
+          if (!msg?.key?.fromMe) {
+            const remoto = String(msg?.key?.remoteJid || '');
+            const ehGrupoReacao = remoto.endsWith('@g.us');
+            let jid = String(ehGrupoReacao ? (msg?.key?.participant || msg?.participant || '') : remoto);
+            if (jid.endsWith('@lid')) {
+              const alt = ehGrupoReacao ? (msg?.key?.participantAlt || msg?.key?.participantPn) : (msg?.key?.remoteJidAlt || msg?.key?.senderPn);
+              if (String(alt || '').endsWith('@s.whatsapp.net')) jid = String(alt);
+              else {
+                const { telefoneDoLid } = await import('./_lib/ligacao.js');
+                const t = await telefoneDoLid(jid, { perguntar: false }).catch(() => null);
+                if (t) jid = String(t);
+              }
+            }
+            telReacao = jid.endsWith('@lid') ? '' : jid.replace(/@.*$/, '').replace(/\D/g, '');
+          }
           if (targetId) {
-            waitUntil(registrarReacaoMensagem(targetId, emoji, quem, !!msg?.key?.fromMe));
+            waitUntil(registrarReacaoMensagem(targetId, emoji, quem, !!msg?.key?.fromMe, telReacao));
           }
           continue;
         }
