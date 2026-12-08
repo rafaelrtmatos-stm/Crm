@@ -11,6 +11,25 @@ import { fmtTel, fmtHora } from './LigacaoBanner';
 
 type Grupo = { chave: string; phone: string; nome: string; vezes: number[]; perdidas: number[] }; // vezes = timestamps (mais recente primeiro)
 const CHAVE_VISTO = 'rpro_ligacoes_vistas_em';
+// "Já vi as ligações até tal hora" também fica no servidor (robozinho_knowledge tipo 'ligacoes_vistas', uma linha
+// por usuário), para valer em todos os aparelhos: antes ficava só no navegador e as chamadas voltavam como novas.
+const TIPO_VISTO = 'ligacoes_vistas';
+async function lerVistoServidor(userId?: string): Promise<number> {
+  if (!userId) return 0;
+  const { data } = await supabase.from('robozinho_knowledge').select('campos')
+    .eq('company_id', 'rafa-arts').eq('tipo', TIPO_VISTO).eq('titulo', userId).limit(1).maybeSingle();
+  return Number((data as any)?.campos?.em || 0);
+}
+async function gravarVistoServidor(userId: string | undefined, em: number) {
+  if (!userId) return;
+  const { data } = await supabase.from('robozinho_knowledge').select('id')
+    .eq('company_id', 'rafa-arts').eq('tipo', TIPO_VISTO).eq('titulo', userId).limit(1).maybeSingle();
+  if ((data as any)?.id) {
+    await supabase.from('robozinho_knowledge').update({ campos: { em }, updated_at: new Date().toISOString() }).eq('id', (data as any).id);
+  } else {
+    await supabase.from('robozinho_knowledge').insert({ company_id: 'rafa-arts', tipo: TIPO_VISTO, status: 'approved', titulo: userId, conteudo: '', campos: { em } });
+  }
+}
 
 const rotuloDia = (ms: number) => {
   const d = new Date(ms); const hoje = new Date(); hoje.setHours(0, 0, 0, 0);
@@ -19,7 +38,7 @@ const rotuloDia = (ms: number) => {
   return diff === 0 ? 'Hoje' : diff === 1 ? 'Ontem' : d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
 };
 
-export const HistoricoLigacoes = ({ onAbrirConversa }: { onAbrirConversa: (phone: string, nome: string) => void }) => {
+export const HistoricoLigacoes = ({ onAbrirConversa, userId }: { onAbrirConversa: (phone: string, nome: string) => void; userId?: string }) => {
   const [aberto, setAberto] = useState(false);
   const [grupos, setGrupos] = useState<Grupo[]>([]);
   const [carregando, setCarregando] = useState(false);
@@ -81,7 +100,9 @@ export const HistoricoLigacoes = ({ onAbrirConversa }: { onAbrirConversa: (phone
       }
       const lista = [...mapa.values()];
       setGrupos(lista);
-      const visto = Number(localStorage.getItem(CHAVE_VISTO) || 0);
+      const vistoServidor = await lerVistoServidor(userId).catch(() => 0);
+      const visto = Math.max(Number(localStorage.getItem(CHAVE_VISTO) || 0), vistoServidor);
+      if (vistoServidor > Number(localStorage.getItem(CHAVE_VISTO) || 0)) { try { localStorage.setItem(CHAVE_VISTO, String(vistoServidor)); } catch { /* */ } }
       setNovas(lista.reduce((n, g) => n + g.perdidas.filter(t => t > visto).length, 0));
     } finally { setCarregando(false); }
   };
@@ -92,6 +113,7 @@ export const HistoricoLigacoes = ({ onAbrirConversa }: { onAbrirConversa: (phone
     const canal = supabase.channel(`historico-ligacoes-${Math.random().toString(36).slice(2)}`)
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'robozinho_knowledge', filter: 'company_id=eq.rafa-arts' },
         (p: any) => {
+          if (p.new?.tipo === TIPO_VISTO) { if (p.new?.titulo === userId) carregar(); return; } // visto em outro aparelho
           if (p.new?.tipo !== 'ligacao') return;
           const c = p.new.campos || {};
           if (c.status === 'tocando' && Date.now() - (Date.parse(c.em) || Date.now()) < 120000) setTocando(String(p.new.titulo));
@@ -100,13 +122,14 @@ export const HistoricoLigacoes = ({ onAbrirConversa }: { onAbrirConversa: (phone
         })
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'robozinho_knowledge', filter: 'company_id=eq.rafa-arts' },
         (p: any) => {
+          if (p.new?.tipo === TIPO_VISTO) { if (p.new?.titulo === userId) carregar(); return; } // visto em outro aparelho
           if (p.new?.tipo !== 'ligacao' || p.new?.campos?.status !== 'encerrada') return;
           setTocando(t => (t === String(p.new.titulo) ? null : t));
           carregar();
         })
       .subscribe();
     return () => { supabase.removeChannel(canal); };
-  }, []);
+  }, [userId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Para de "tocar" sozinho em 60 s se o fim da ligação nunca chegar.
   useEffect(() => {
@@ -126,7 +149,18 @@ export const HistoricoLigacoes = ({ onAbrirConversa }: { onAbrirConversa: (phone
   const abrir = () => {
     const v = !aberto;
     setAberto(v);
-    if (v) { localStorage.setItem(CHAVE_VISTO, String(Date.now())); setNovas(0); carregar(); }
+    if (v) {
+      const agora = Date.now();
+      try { localStorage.setItem(CHAVE_VISTO, String(agora)); } catch { /* */ }
+      setNovas(0);
+      // Tira do celular as notificações de ligação que ficaram presas (elas só saíam tocando nelas).
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.getRegistration().then((reg) => reg?.getNotifications())
+          .then((lista) => (lista || []).filter((n) => String(n.tag || '').startsWith('ligacao-')).forEach((n) => n.close()))
+          .catch(() => {});
+      }
+      gravarVistoServidor(userId, agora).catch(() => {}).finally(() => carregar());
+    }
   };
 
   return (
