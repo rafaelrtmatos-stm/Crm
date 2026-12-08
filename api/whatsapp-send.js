@@ -202,6 +202,15 @@ export default async function handler(req, res) {
 
   // Postar STATUS do WhatsApp (body.status = { tipo: 'text'|'image'|'video'|'audio', texto, mediaUrl, corFundo }).
   // Vai para todos os contatos (allContacts). Usa /message/sendStatus da Evolution v2.
+  // Apagar MEU status (todas as cópias dos lotes de uma vez): body.apagarStatus = { ids: [...], postId? }
+  if (req.body?.apagarStatus && Array.isArray(req.body.apagarStatus.ids)) {
+    const ids = req.body.apagarStatus.ids.map(String).filter(Boolean).slice(0, 200);
+    const { apagarMeusStatus } = await import('./_lib/status-captura.js');
+    const apagados = await apagarMeusStatus(ids, req.body.apagarStatus.postId || null).catch(() => 0);
+    res.status(200).json({ ok: apagados > 0, apagados, total: ids.length, error: apagados > 0 ? undefined : 'O WhatsApp não deixou apagar este status.' });
+    return;
+  }
+
   if (req.body?.status && typeof req.body.status === 'object') {
     await postarStatus(req.body.status, res);
     return;

@@ -4,7 +4,7 @@
 // no aparelho (localStorage), igual ao anel verde/cinza do WhatsApp.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { X, Plus, ChevronLeft, ChevronRight, Image as ImageIcon, Type, Send, Loader2, Reply, Download, Trash2 } from 'lucide-react';
+import { X, Plus, ChevronLeft, ChevronRight, Image as ImageIcon, Type, Send, Loader2, Reply, Download, Trash2, Eye, MessageCircle } from 'lucide-react';
 import { supabase } from '../supabase';
 import { cn } from './SharedUI';
 import { showAlert } from '../lib/notify';
@@ -20,6 +20,29 @@ export interface StatusItem {
   mediaUrl: string | null;
   criadoEm: string;
   apagado?: boolean; // o autor apagou o status (mostrado a partir da cópia guardada no aparelho)
+  // Só nos MEUS status: o CRM posta em lotes; aqui chega como uma postagem só.
+  ids?: string[]; // ids de todas as cópias (uma por lote)
+  postId?: string | null;
+  vistos?: { telefone: string; em: string }[]; // quem viu (sem repetir)
+}
+
+/** Busca a lista de status (já com os meus agrupados). */
+export async function buscarStatusWhatsApp(userId: string): Promise<StatusItem[]> {
+  const r = await fetch('/api/whatsapp-messages', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'x-user-id': userId }, body: JSON.stringify({ status: true }),
+  });
+  const j = await r.json().catch(() => null);
+  return j?.ok && Array.isArray(j.status) ? j.status : [];
+}
+
+/** Apaga o meu status para todos (todas as cópias dos lotes). */
+export async function apagarMeuStatus(userId: string, item: StatusItem): Promise<void> {
+  const r = await fetch('/api/whatsapp-send', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'x-user-id': userId },
+    body: JSON.stringify({ apagarStatus: { ids: item.ids?.length ? item.ids : [item.id], postId: item.postId || null } }),
+  });
+  const j = await r.json().catch(() => null);
+  if (!j?.ok) throw new Error(j?.error || 'Não foi possível apagar o status.');
 }
 
 export interface GrupoStatus {
@@ -205,7 +228,8 @@ export function useStatusWhatsApp(userId: string | undefined, ativo: boolean, no
     return m;
   }, [grupos]);
 
-  return { grupos, anelPorTelefone, recarregar, marcarVisto, guardar, carregando };
+  const removerLocal = useCallback((id: string) => setItens((prev) => prev.filter((x) => x.id !== id)), []);
+  return { grupos, anelPorTelefone, recarregar, marcarVisto, guardar, carregando, removerLocal };
 }
 
 const Bolinha: React.FC<{ rotulo: string; anel: 'novo' | 'visto' | 'meu'; foto?: string | null; onClick: () => void; mais?: boolean; apagado?: boolean }> = ({ rotulo, anel, foto, onClick, mais, apagado }) => (
@@ -250,17 +274,44 @@ export const VisualizadorStatus: React.FC<{
   onGuardar?: (item: StatusItem) => void;
   onResponder?: (g: GrupoStatus) => void;
   onPostarNovo?: () => void;
-}> = ({ grupo, onFechar, onVisto, onGuardar, onResponder, onPostarNovo }) => {
+  /** Meu status: apagar para todos (todas as cópias). */
+  onApagar?: (item: StatusItem) => Promise<void>;
+  /** Meu status: tocar em quem viu abre a conversa. */
+  onConversar?: (telefone: string, nome: string) => void;
+  fotoDoTelefone?: (tel: string) => string | null;
+  nomeDoTelefone?: (tel: string) => string | null;
+  /** Abrir direto neste status (ex.: tocou na resposta ao status). */
+  inicioId?: string;
+}> = ({ grupo, onFechar, onVisto, onGuardar, onResponder, onPostarNovo, onApagar, onConversar, fotoDoTelefone, nomeDoTelefone, inicioId }) => {
   const [baixando, setBaixando] = useState(false);
   const [aviso, setAviso] = useState('');
-  // Começa no primeiro status ainda não visto (ou no primeiro, se todos já foram vistos).
-  const [i, setI] = useState(() => Math.max(0, grupo.itens.findIndex((it) => !lerVistos().has(it.id))));
+  const [vendoQuemViu, setVendoQuemViu] = useState(false);
+  const [confirmandoApagar, setConfirmandoApagar] = useState(false);
+  const [apagando, setApagando] = useState(false);
+  // Começa no status pedido, ou no primeiro ainda não visto (ou no primeiro, se todos já foram vistos).
+  const [i, setI] = useState(() => {
+    const k = inicioId ? grupo.itens.findIndex((it) => it.id === inicioId || it.ids?.includes(inicioId)) : -1;
+    return k >= 0 ? k : Math.max(0, grupo.itens.findIndex((it) => !lerVistos().has(it.id)));
+  });
   const [prog, setProg] = useState(0);
   const pausado = useRef(false);
   const atual = grupo.itens[i];
   const duracao = atual?.tipo === 'video' ? 15000 : 6000;
 
-  useEffect(() => { if (atual) { onVisto([atual.id]); onGuardar?.(atual); } setProg(0); setAviso(''); }, [i]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (atual) { onVisto([atual.id]); onGuardar?.(atual); } setProg(0); setAviso(''); setVendoQuemViu(false); setConfirmandoApagar(false); }, [i]); // eslint-disable-line react-hooks/exhaustive-deps
+  const ehMeu = grupo.telefone === 'eu' || !!atual?.deMim;
+  const vistos = atual?.vistos || [];
+  // Com a lista de quem viu ou a confirmação aberta, o status fica parado.
+  useEffect(() => { pausado.current = vendoQuemViu || confirmandoApagar || apagando; }, [vendoQuemViu, confirmandoApagar, apagando]);
+  const apagar = async () => {
+    if (!atual || !onApagar || apagando) return;
+    setApagando(true); setAviso('');
+    try {
+      await onApagar(atual);
+      setConfirmandoApagar(false);
+      if (grupo.itens.length <= 1) onFechar(); else if (i < grupo.itens.length - 1) setI(i + 1); else onFechar();
+    } catch (e: any) { setAviso(e?.message || 'Não foi possível apagar.'); } finally { setApagando(false); }
+  };
   const baixar = async () => {
     if (!atual || baixando) return;
     pausado.current = true; setBaixando(true); setAviso('');
@@ -302,6 +353,11 @@ export const VisualizadorStatus: React.FC<{
               {atual.apagado && <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-600/90 text-white text-[10px] font-bold"><Trash2 size={10} /> Apagado pelo contato</span>}
             </div>
           </div>
+          {ehMeu && onApagar && (
+            <button type="button" onClick={() => setConfirmandoApagar(true)} className="w-10 h-10 rounded-full bg-black/40 flex items-center justify-center text-white cursor-pointer" title="Apagar status">
+              <Trash2 size={18} />
+            </button>
+          )}
           <button type="button" onClick={baixar} disabled={baixando} className="w-10 h-10 rounded-full bg-black/40 flex items-center justify-center text-white cursor-pointer disabled:opacity-60" title="Baixar">
             {baixando ? <Loader2 size={18} className="animate-spin" /> : <Download size={18} />}
           </button>
@@ -336,11 +392,61 @@ export const VisualizadorStatus: React.FC<{
       {atual.tipo !== 'text' && atual.texto && (
         <div className="absolute bottom-20 inset-x-0 px-5 text-center text-white text-[15px] drop-shadow">{atual.texto}</div>
       )}
-      <div className="p-3 pb-[max(12px,env(safe-area-inset-bottom))] flex justify-center">
-        {grupo.telefone === 'eu'
-          ? onPostarNovo && <button type="button" onClick={onPostarNovo} className="h-11 px-5 rounded-full bg-emerald-500 text-black font-bold flex items-center gap-2 cursor-pointer"><Plus size={18} /> Novo status</button>
+      <div className="p-3 pb-[max(12px,env(safe-area-inset-bottom))] flex justify-center items-center gap-3">
+        {ehMeu
+          ? <>
+            <button type="button" onClick={() => setVendoQuemViu(true)} className="h-11 px-5 rounded-full bg-white/15 text-white font-bold flex items-center gap-2 cursor-pointer" title="Quem viu">
+              <Eye size={18} /> {vistos.length} {vistos.length === 1 ? 'visualização' : 'visualizações'}
+            </button>
+            {onPostarNovo && <button type="button" onClick={onPostarNovo} className="h-11 px-5 rounded-full bg-emerald-500 text-black font-bold flex items-center gap-2 cursor-pointer"><Plus size={18} /> Novo</button>}
+          </>
           : onResponder && <button type="button" onClick={() => onResponder(grupo)} className="h-11 px-5 rounded-full bg-white/15 text-white font-bold flex items-center gap-2 cursor-pointer"><Reply size={18} /> Responder</button>}
       </div>
+
+      {vendoQuemViu && (
+        <div className="absolute inset-0 z-30 flex flex-col justify-end bg-black/50" onClick={() => setVendoQuemViu(false)}>
+          <div className="tema-proprio bg-[#111b21] text-white rounded-t-2xl max-h-[70%] flex flex-col" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between px-4 py-3 border-b border-white/10">
+              <div className="font-bold flex items-center gap-2"><Eye size={18} /> Visto por {vistos.length}</div>
+              <button type="button" onClick={() => setVendoQuemViu(false)} className="w-9 h-9 rounded-full flex items-center justify-center text-white/80 cursor-pointer" title="Fechar"><X size={18} /></button>
+            </div>
+            <div className="overflow-y-auto">
+              {vistos.length === 0 && <div className="px-4 py-8 text-center text-white/60 text-sm">Ninguém viu ainda. As visualizações aparecem aqui conforme os contatos abrem o status.</div>}
+              {vistos.map((v) => {
+                const nome = nomeDoTelefone?.(v.telefone) || `+${v.telefone}`;
+                const foto = fotoDoTelefone?.(v.telefone) || null;
+                return (
+                  <button key={v.telefone} type="button" onClick={() => onConversar?.(v.telefone, nome.startsWith('+') ? '' : nome)}
+                    className="w-full flex items-center gap-3 px-4 py-2.5 hover:bg-white/5 text-left cursor-pointer" title="Abrir conversa">
+                    {foto
+                      ? <img src={foto} alt="" className="w-11 h-11 rounded-full object-cover shrink-0" referrerPolicy="no-referrer" />
+                      : <div className="w-11 h-11 rounded-full bg-gradient-to-br from-slate-600 to-slate-800 flex items-center justify-center font-bold shrink-0">{nome.replace('+', '').charAt(0).toUpperCase()}</div>}
+                    <div className="min-w-0 flex-1">
+                      <div className="font-semibold truncate">{nome}</div>
+                      <div className="text-xs text-white/60">{horaRelativa(v.em)}</div>
+                    </div>
+                    <MessageCircle size={18} className="text-emerald-400 shrink-0" />
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+      {confirmandoApagar && (
+        <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/60 p-6">
+          <div className="tema-proprio bg-[#111b21] text-white rounded-2xl p-5 w-full max-w-sm">
+            <div className="font-bold text-lg mb-1">Apagar este status?</div>
+            <p className="text-sm text-white/70 mb-4">Ele será apagado para todos os contatos.</p>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setConfirmandoApagar(false)} disabled={apagando} className="h-10 px-4 rounded-full text-emerald-400 font-bold cursor-pointer">Cancelar</button>
+              <button type="button" onClick={apagar} disabled={apagando} className="h-10 px-4 rounded-full bg-rose-600 text-white font-bold flex items-center gap-2 cursor-pointer disabled:opacity-60">
+                {apagando ? <Loader2 size={16} className="animate-spin" /> : <Trash2 size={16} />} Apagar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>,
     document.body,
   );

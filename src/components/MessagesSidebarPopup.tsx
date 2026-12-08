@@ -9,7 +9,7 @@ import { AppContext } from '../AppContext';
 import { Lead, Company, AppUser } from '../types';
 import { cn, Button, AvatarPhoto } from './SharedUI';
 import { NovaConversaModal, type ContatoConversa } from './NovaConversaModal';
-import { useStatusWhatsApp, FaixaStatus, VisualizadorStatus, PostarStatusModal, ultimos8, type GrupoStatus } from './StatusWhatsApp';
+import { useStatusWhatsApp, FaixaStatus, VisualizadorStatus, PostarStatusModal, ultimos8, apagarMeuStatus, type GrupoStatus } from './StatusWhatsApp';
 import {
   Search, RefreshCw, Clock, CheckCircle2, X, Instagram, Facebook, Send, Mail, MessageCircle, Globe,
   MoreVertical, MoreHorizontal, CirclePlus, VolumeX, CheckSquare, Check, Archive, Trash2, Flag, MailOpen, GitMerge, ArrowUp, ArrowDown,
@@ -1289,6 +1289,19 @@ export const MessagesSidebarPopup: React.FC<MessagesSidebarPopupProps> = ({
           onGuardar={statusWA.guardar}
           onResponder={responderStatus}
           onPostarNovo={() => { setStatusAberto(null); setPostandoStatus(true); }}
+          fotoDoTelefone={fotoDoTelefone}
+          nomeDoTelefone={nomeDoTelefone}
+          onConversar={(tel, nome) => {
+            setStatusAberto(null);
+            const lead = leadPorFinal.get(ultimos8(tel));
+            if (lead) handleSelectLead(lead); else iniciarConversaCom(tel, nome);
+          }}
+          onApagar={async (item) => {
+            if (!user?.id) throw new Error('Entre novamente no CRM.');
+            await apagarMeuStatus(user.id, item);
+            statusWA.removerLocal(item.id);
+            setTimeout(statusWA.recarregar, 3000);
+          }}
         />
       )}
       {postandoStatus && (

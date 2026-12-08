@@ -182,9 +182,32 @@ export default async function handler(req, res) {
           if (tel) x.telefone = String(tel).replace(/\D/g, '');
         }
       }
-      const status = [...porId.values()].filter((x) => x && new Date(x.criadoEm).getTime() >= limite)
+      let status = [...porId.values()].filter((x) => x && new Date(x.criadoEm).getTime() >= limite)
         .map((x) => (apagados.has(x.id) ? { ...x, apagado: true } : x))
         .sort((a, b) => new Date(a.criadoEm).getTime() - new Date(b.criadoEm).getTime());
+      // Meus status: o CRM posta em lotes (várias cópias), mas aqui vira UMA postagem com todos os ids e quem viu.
+      const { postagensRecentes, vistosRecentes, idsApagadosPeloCrm } = await import('./_lib/status-captura.js');
+      const [postagens, vistos, apagadosCrm] = await Promise.all([postagensRecentes().catch(() => []), vistosRecentes().catch(() => new Map()), idsApagadosPeloCrm().catch(() => new Set())]);
+      const grupoDoId = new Map();
+      for (const p of postagens) for (const id of p.ids || []) grupoDoId.set(id, p.postId);
+      const meus = status.filter((x) => x.deMim && !x.apagado && !apagadosCrm.has(x.id));
+      const grupos = [];
+      for (const x of meus) {
+        const chave = grupoDoId.get(x.id);
+        const t = new Date(x.criadoEm).getTime();
+        let g = chave ? grupos.find((y) => y.postId === chave) : null;
+        // Sem registro (postado antes desta versão): mesmo tipo + mesmo texto dentro de 3h = mesma postagem.
+        if (!g && !chave) g = grupos.find((y) => !y.postId && y.tipo === x.tipo && (y.texto || '') === (x.texto || '') && t - y.t0 <= 3 * 3600 * 1000);
+        if (!g) { g = { ...x, postId: chave || null, t0: t, ids: [], vistoPor: new Map() }; grupos.push(g); }
+        g.ids.push(x.id);
+        if (!g.mediaUrl && x.mediaUrl) g.mediaUrl = x.mediaUrl;
+        for (const v of vistos.get(x.id) || []) if (!g.vistoPor.has(v.telefone) || v.em < g.vistoPor.get(v.telefone)) g.vistoPor.set(v.telefone, v.em);
+      }
+      const postagensMinhas = grupos.map(({ t0, vistoPor, ...g }) => ({
+        ...g, vistos: [...vistoPor.entries()].map(([telefone, em]) => ({ telefone, em })).sort((a2, b2) => String(b2.em).localeCompare(String(a2.em))),
+      }));
+      status = [...status.filter((x) => !x.deMim), ...postagensMinhas]
+        .sort((a2, b2) => new Date(a2.criadoEm).getTime() - new Date(b2.criadoEm).getTime());
       const amostra = status.slice(-3).map((x) => `${x.deMim ? 'eu' : `${String(x.telefone).length}dig`}/${x.tipo}/${x.criadoEm}`).join(' | ');
       console.log(`[status] evolution=${registros.length} guardados=${guardados.length} enviados=${status.length} meus=${status.filter((x) => x.deMim).length} contatos=${new Set(status.filter((x) => !x.deMim).map((x) => x.telefone)).size} amostra: ${amostra}`);
       res.status(200).json({ ok: true, status, apagados: [...apagados] });
