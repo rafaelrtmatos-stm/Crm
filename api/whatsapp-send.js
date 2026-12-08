@@ -155,6 +155,40 @@ async function registrarMensagemEnviada({ phone, text, senderName, leadId, whats
   }
 }
 
+const FONTES_STATUS = { padrao: 1 };
+async function postarStatus(st, res) {
+  const tipo = ['text', 'image', 'video', 'audio'].includes(st.tipo) ? st.tipo : 'text';
+  const texto = String(st.texto || '').slice(0, 700);
+  const mediaUrl = typeof st.mediaUrl === 'string' ? st.mediaUrl : '';
+  if (tipo === 'text' && !texto.trim()) { res.status(400).json({ error: 'Escreva o texto do status.' }); return; }
+  if (tipo !== 'text' && !/^https?:\/\//.test(mediaUrl)) { res.status(400).json({ error: 'Faltou a imagem/vídeo do status.' }); return; }
+  const corFundo = /^#[0-9a-f]{6}$/i.test(String(st.corFundo || '')) ? st.corFundo : '#128c7e';
+  const corpo = {
+    type: tipo,
+    content: tipo === 'text' ? texto : mediaUrl,
+    ...(tipo !== 'text' && texto ? { caption: texto } : {}),
+    ...(tipo === 'text' ? { backgroundColor: corFundo, font: FONTES_STATUS.padrao } : {}),
+    allContacts: true,
+  };
+  try {
+    const r = await fetch(`${EVOLUTION_API_URL}/message/sendStatus/${INSTANCE_NAME}`, {
+      method: 'POST',
+      headers: { apikey: EVOLUTION_API_KEY, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ statusMessage: corpo, ...corpo }),
+    });
+    const dados = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      console.error('[whatsapp-send] sendStatus falhou:', r.status, JSON.stringify(dados).slice(0, 400));
+      res.status(502).json({ error: 'A Evolution não aceitou o status.', detalhe: dados?.response?.message || dados?.message || r.status });
+      return;
+    }
+    res.status(200).json({ ok: true, id: dados?.key?.id || null });
+  } catch (err) {
+    console.error('[whatsapp-send] sendStatus erro:', err?.message || err);
+    res.status(502).json({ error: 'Não foi possível falar com a Evolution.' });
+  }
+}
+
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
     res.status(405).json({ error: 'Method not allowed' });
@@ -170,6 +204,13 @@ export default async function handler(req, res) {
   // sem essa checagem, qualquer pessoa que descobrisse essa URL conseguia mandar
   // mensagem em nome do numero conectado.
   if (!(await exigirUsuarioAutorizado(req, res))) return;
+
+  // Postar STATUS do WhatsApp (body.status = { tipo: 'text'|'image'|'video'|'audio', texto, mediaUrl, corFundo }).
+  // Vai para todos os contatos (allContacts). Usa /message/sendStatus da Evolution v2.
+  if (req.body?.status && typeof req.body.status === 'object') {
+    await postarStatus(req.body.status, res);
+    return;
+  }
 
   const { phone, text, senderName, leadId, mediaUrl, mediaType, fileName, mimeType, quotedMessageId, quotedText, quotedSender, quotedMediaUrl, quotedMediaType } = req.body || {};
   const ehMidia = !!mediaUrl;

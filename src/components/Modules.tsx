@@ -9326,8 +9326,13 @@ export const ChatPanel = ({
                               {/* Citação / Mensagem Respondida no estilo WhatsApp */}
                               {(m.quotedText || m.quotedMessageId) && !isApagada && (() => {
                                 const origMsg = m.quotedMessageId ? chatMessages.find(cm => cm.whatsappMessageId === m.quotedMessageId || cm.id === m.quotedMessageId) : null;
-                                const quoteImgUrl = m.quotedMediaUrl || (origMsg?.mediaUrl && (origMsg?.mediaContentType === 'image' || origMsg?.contentType === 'image') ? origMsg.mediaUrl : null);
-                                const quoteSender = m.quotedSender || (origMsg ? (origMsg.direction === 'outgoing' ? 'Você' : (origMsg.senderName || conversation.name || 'Cliente')) : (isOutgoing ? 'Cliente' : 'Você'));
+                                // Resposta a STATUS (api/_lib/wa-parse.js marca quotedSender = 'STATUS'): mostra de quem era o
+                                // status e a miniatura dele (a mídia vem ao vivo da Evolution pelo id do status).
+                                const ehRespostaStatus = m.quotedSender === 'STATUS';
+                                const quoteImgUrl = m.quotedMediaUrl
+                                  || (ehRespostaStatus && m.quotedMessageId && (m.quotedMediaType === 'image' || m.quotedMediaType === 'video') ? `/api/whatsapp-media?messageId=${encodeURIComponent(m.quotedMessageId)}` : null)
+                                  || (origMsg?.mediaUrl && (origMsg?.mediaContentType === 'image' || origMsg?.contentType === 'image') ? origMsg.mediaUrl : null);
+                                const quoteSender = ehRespostaStatus ? (isOutgoing ? `Status de ${conversation.name || 'cliente'}` : '📢 Respondeu ao seu status') : m.quotedSender || (origMsg ? (origMsg.direction === 'outgoing' ? 'Você' : (origMsg.senderName || conversation.name || 'Cliente')) : (isOutgoing ? 'Cliente' : 'Você'));
                                 const quoteText = m.quotedText || origMsg?.text || (quoteImgUrl ? '📷 Foto' : 'Mensagem');
 
                                 return (

@@ -124,6 +124,28 @@ function paraFormatoDoFront(msg, numero, ehGrupo) {
   };
 }
 
+// Um status (mensagem em status@broadcast) no formato usado pela faixa de status das Conversas.
+function paraStatus(msg) {
+  const m = msg?.message || {};
+  if (m.protocolMessage || m.reactionMessage) return null;
+  const id = msg?.key?.id; if (!id) return null;
+  const deMim = !!msg?.key?.fromMe;
+  let part = String(msg?.key?.participant || msg?.participant || '');
+  if (part.endsWith('@lid')) part = String(msg?.key?.participantAlt || msg?.key?.participantPn || part);
+  const telefone = deMim ? 'eu' : part.replace(/@.*$/, '').replace(/\D/g, '');
+  if (!telefone) return null;
+  const midia = extrairInfoMidia(msg, APP_BASE_URL);
+  const tipo = m.imageMessage ? 'image' : m.videoMessage ? 'video' : m.audioMessage ? 'audio' : 'text';
+  const texto = m.conversation || m.extendedTextMessage?.text || m.imageMessage?.caption || m.videoMessage?.caption || '';
+  const cor = m.extendedTextMessage?.backgroundArgb;
+  const corFundo = typeof cor === 'number' ? `#${(cor >>> 0).toString(16).padStart(8, '0').slice(2)}` : null;
+  return {
+    id, deMim, telefone, nome: deMim ? 'Meu status' : (String(msg?.pushName || '').trim() || null),
+    tipo, texto, corFundo, mediaUrl: tipo === 'text' ? null : (midia?.mediaUrl || `/api/whatsapp-media?messageId=${encodeURIComponent(id)}`),
+    criadoEm: timestampParaIso(msg?.messageTimestamp) || new Date().toISOString(),
+  };
+}
+
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
     res.status(405).json({ error: 'Method not allowed' });
@@ -134,6 +156,22 @@ export default async function handler(req, res) {
     return;
   }
   if (!(await exigirUsuarioAutorizado(req, res))) return;
+
+  // Status do WhatsApp (últimas 24h): body { status: true }
+  if (req.body?.status) {
+    try {
+      const evoHeaders = { apikey: EVOLUTION_API_KEY, 'Content-Type': 'application/json' };
+      const registros = await buscarMensagensDoChat(evoHeaders, 'status@broadcast', 100, 1);
+      const limite = Date.now() - 24 * 60 * 60 * 1000;
+      const status = registros.map(paraStatus).filter((x) => x && new Date(x.criadoEm).getTime() >= limite)
+        .sort((a, b) => new Date(a.criadoEm).getTime() - new Date(b.criadoEm).getTime());
+      res.status(200).json({ ok: true, status });
+    } catch (err) {
+      console.error('[whatsapp-messages] status:', err?.message || err);
+      res.status(200).json({ ok: false, status: [], error: 'Não foi possível buscar os status.' });
+    }
+    return;
+  }
 
   const numero = String(req.body?.phone || '').replace(/\D/g, '');
   if (!numero) {
