@@ -7,6 +7,7 @@ import { createPortal } from 'react-dom';
 import { X, Plus, ChevronLeft, ChevronRight, Image as ImageIcon, Type, Send, Loader2, Reply, Download, Trash2 } from 'lucide-react';
 import { supabase } from '../supabase';
 import { cn } from './SharedUI';
+import { showAlert } from '../lib/notify';
 
 export interface StatusItem {
   id: string;
@@ -390,6 +391,7 @@ export const PostarStatusModal: React.FC<{ userId: string | undefined; onFechar:
       });
       const j = await r.json().catch(() => ({}));
       if (!r.ok || !j?.ok) throw new Error(j?.error || 'O WhatsApp não aceitou o status.');
+      if (j.lotes > 1) showAlert(`Status publicado! Vai chegando aos ${j.total} contatos em ${j.lotes} lotes (cerca de ${j.lotes} min).`);
       onPostado();
     } catch (e: any) {
       setErro(e?.message || 'Falha ao postar o status.');
@@ -434,7 +436,7 @@ export const PostarStatusModal: React.FC<{ userId: string | undefined; onFechar:
           </>
         )}
 
-        <p className="text-[11px] text-white/45">Vai para todos os seus contatos e some sozinho em 24 horas.</p>
+        <p className="text-[11px] text-white/45">Vai para todos os seus contatos aos poucos (em lotes, um por minuto). Só vê quem tem o seu número salvo. Some sozinho em 24 horas.</p>
         {erro && <p className="text-sm text-rose-400">{erro}</p>}
         <button type="button" disabled={enviando} onClick={publicar}
           className="h-12 rounded-xl bg-emerald-500 text-black font-extrabold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60">
