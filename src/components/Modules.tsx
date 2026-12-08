@@ -1,4 +1,6 @@
 import { ModoConversaSelector } from './robozinho/ModoConversaSelector';
+import { AcoesTarefa } from './AcoesTarefa';
+import { pegarPedidoTarefa, EVENTO_ABRIR_TAREFA } from '../lib/abrirTarefa';
 import { TrocarPinCard } from './PinGuard';
 import { BuscaFunilCampo, salvarBuscaNoHistorico } from './BuscaFunilCampo';
 import { ImagemComZoom } from './ImagemComZoom';
@@ -5839,6 +5841,21 @@ export const ChatPanel = ({
   // 1. Painel lateral de contexto/perfil (Desktop) - SEMPRE inicia fechado por padrão
   const [showDesktopSidebar, setShowDesktopSidebar] = useState<boolean>(false);
   const [sidebarActiveTab, setSidebarActiveTab] = useState<'data' | 'notes' | 'tasks' | 'sales' | 'participants' | 'media'>('sales');
+  // Aberto pelo aviso da tarefa (ou pela tarefa em Serviços): painel do contato na aba Tarefas, tarefa destacada.
+  const [tarefaDestaque, setTarefaDestaque] = useState<string | null>(null);
+  useEffect(() => {
+    const aplicar = () => {
+      const pedido = pegarPedidoTarefa(conversation?.phone);
+      if (!pedido) return;
+      setSidebarActiveTab('tasks');
+      setShowDesktopSidebar(true);
+      setTarefaDestaque(pedido.agendamentoId);
+      setTimeout(() => setTarefaDestaque(null), 12000);
+    };
+    aplicar();
+    window.addEventListener(EVENTO_ABRIR_TAREFA, aplicar);
+    return () => window.removeEventListener(EVENTO_ABRIR_TAREFA, aplicar);
+  }, [conversation?.id, conversation?.phone]);
 
   // Detecção se esta conversa aberta é um GRUPO de WhatsApp
   const phoneDigits = (conversation?.phone || '').replace(/\D/g, '');
@@ -6622,6 +6639,16 @@ export const ChatPanel = ({
       }
     }
     catch (err) { console.error('Erro ao atualizar tarefa:', err); }
+  };
+  // Remarcar/Adiar: nova data na tarefa e no agendamento (volta a ficar pendente e avisa de novo na nova hora).
+  const handleReagendarTask = async (task: any, novaIso: string) => {
+    try {
+      await updateDoc(doc(db, 'tasks', task.id), { dueAt: novaIso, completedAt: null });
+      if (task.agendamentoId) {
+        await supabase.from('crm_agendamentos').update({ data_hora: novaIso, status: 'pendente', updated_at: new Date().toISOString() }).eq('id', task.agendamentoId);
+      }
+      showAlert(`Tarefa remarcada para ${new Date(novaIso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}.`);
+    } catch (err) { console.error('Erro ao remarcar tarefa:', err); showAlert('Não foi possível remarcar a tarefa.'); }
   };
   const handleDeleteTask = async (task: any) => {
     if (!(await showConfirm('Excluir esta tarefa?'))) return;
@@ -10688,7 +10715,7 @@ export const ChatPanel = ({
                   {tasks.map((task) => {
                     const concluida = !!task.completedAt;
                     return (
-                      <div key={task.id} className={cn("flex items-center gap-3 p-3 rounded-xl border transition-all", concluida ? "bg-white/[0.02] border-white/5 opacity-50" : "bg-white/5 border-white/10")}>
+                      <div key={task.id} className={cn("flex flex-wrap items-center gap-3 p-3 rounded-xl border transition-all", concluida ? "bg-white/[0.02] border-white/5 opacity-50" : "bg-white/5 border-white/10", tarefaDestaque && task.agendamentoId === tarefaDestaque && "ring-2 ring-amber-400 border-amber-400/50")}>
                          <button onClick={() => handleToggleTask(task)} className={cn("w-6 h-6 rounded-lg border flex items-center justify-center shrink-0", concluida ? "bg-emerald-500 border-emerald-500" : "border-white/20 hover:border-primary-500")}>
                            {concluida && <Check size={12} className="text-slate-900" />}
                          </button>
@@ -10701,6 +10728,9 @@ export const ChatPanel = ({
                            )}
                          </div>
                          <Button variant="ghost" size="sm" icon={Trash2} onClick={() => handleDeleteTask(task)} className="p-1 h-6 w-6 text-rose-400 shrink-0" />
+                         {!concluida && task.dueAt && (
+                           <AcoesTarefa dueAt={task.dueAt} onConcluir={() => handleToggleTask(task)} onNovaData={(iso) => handleReagendarTask(task, iso)} />
+                         )}
                       </div>
                     );
                   })}
@@ -11069,6 +11099,8 @@ export const ChatPanel = ({
                 onClose={() => setShowDesktopSidebar(false)}
                 activeTab={sidebarActiveTab}
                 setActiveTab={setSidebarActiveTab}
+                handleReagendarTask={handleReagendarTask}
+                tarefaDestaque={tarefaDestaque}
                 isGroup={isGroup}
                 groupParticipants={groupParticipants}
                 groupMedia={groupMedia}
@@ -11142,6 +11174,8 @@ export const ChatPanel = ({
                 onClose={() => setShowDesktopSidebar(false)}
                 activeTab={sidebarActiveTab}
                 setActiveTab={setSidebarActiveTab}
+                handleReagendarTask={handleReagendarTask}
+                tarefaDestaque={tarefaDestaque}
                 isGroup={isGroup}
                 groupParticipants={groupParticipants}
                 groupMedia={groupMedia}
@@ -11208,6 +11242,8 @@ export const ChatPanel = ({
                 onClose={() => setShowDesktopSidebar(false)}
                 activeTab={sidebarActiveTab}
                 setActiveTab={setSidebarActiveTab}
+                handleReagendarTask={handleReagendarTask}
+                tarefaDestaque={tarefaDestaque}
                 isGroup={isGroup}
                 groupParticipants={groupParticipants}
                 groupMedia={groupMedia}

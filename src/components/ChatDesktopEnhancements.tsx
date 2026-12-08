@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { AcoesTarefa } from './AcoesTarefa';
 import { createPortal } from 'react-dom';
 import { 
   Play, 
@@ -891,6 +892,8 @@ export const CustomerContextSidebar = ({
   isSavingTask,
   handleToggleTask,
   handleDeleteTask,
+  handleReagendarTask,
+  tarefaDestaque,
   taskInputRef,
   clienteVendas,
   isLoadingVendas,
@@ -950,6 +953,8 @@ export const CustomerContextSidebar = ({
   isSavingTask: boolean;
   handleToggleTask: (t: any) => void;
   handleDeleteTask: (t: any) => void;
+  handleReagendarTask?: (t: any, iso: string) => void;
+  tarefaDestaque?: string | null;
   taskInputRef: React.RefObject<HTMLInputElement | null>;
   clienteVendas: any[];
   isLoadingVendas: boolean;
@@ -1591,7 +1596,7 @@ export const CustomerContextSidebar = ({
                 tasks.map(task => {
                   const concluida = !!task.completedAt;
                   return (
-                    <div key={task.id} className={cn("flex items-center gap-2 p-2 rounded-xl border transition-all text-[11px]", concluida ? "bg-white/[0.02] border-white/5 opacity-50" : "bg-white/5 border-white/10")}>
+                    <div key={task.id} className={cn("flex flex-wrap items-center gap-2 p-2 rounded-xl border transition-all text-[11px]", concluida ? "bg-white/[0.02] border-white/5 opacity-50" : "bg-white/5 border-white/10", tarefaDestaque && task.agendamentoId === tarefaDestaque && "ring-2 ring-amber-400 border-amber-400/50")}>
                       <button
                         type="button"
                         onClick={() => handleToggleTask(task)}
@@ -1614,6 +1619,9 @@ export const CustomerContextSidebar = ({
                       >
                         <Trash2 size={11} />
                       </button>
+                      {!concluida && task.dueAt && handleReagendarTask && (
+                        <AcoesTarefa compacto dueAt={task.dueAt} onConcluir={() => handleToggleTask(task)} onNovaData={(iso) => handleReagendarTask(task, iso)} />
+                      )}
                     </div>
                   );
                 })

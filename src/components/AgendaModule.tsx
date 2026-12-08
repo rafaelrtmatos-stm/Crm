@@ -50,7 +50,7 @@ export interface Agendamento {
 interface AgendaModuleProps {
   user: AppUser | null;
   company: Company | null;
-  onOpenLead?: (leadId: string) => void;
+  onOpenLead?: (leadId: string, item?: Agendamento) => void;
 }
 
 const TIPO_CONFIG = {
@@ -638,11 +638,11 @@ export const AgendaModule: React.FC<AgendaModuleProps> = ({ user, company, onOpe
                     )}
                     {item.lead_id && onOpenLead && (
                       <button
-                        onClick={() => onOpenLead(item.lead_id!)}
-                        className="p-2 rounded-xl bg-primary-500/10 hover:bg-primary-500/20 text-primary-300 border border-primary-500/20 transition-all cursor-pointer"
-                        title="Abrir no CRM"
+                        onClick={() => onOpenLead(item.lead_id!, item)}
+                        className="h-[34px] px-2.5 rounded-xl bg-primary-500/10 hover:bg-primary-500/20 text-primary-300 border border-primary-500/20 transition-all cursor-pointer flex items-center gap-1.5 text-xs font-bold"
+                        title={item.tipo === 'tarefa' ? 'Abrir a conversa na aba Tarefas' : 'Abrir a conversa'}
                       >
-                        <ExternalLink size={15} />
+                        <ExternalLink size={15} /> Conversa
                       </button>
                     )}
                     <button

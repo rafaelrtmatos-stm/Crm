@@ -39,17 +39,17 @@ export async function removerInscricao(endpoint) {
  * `soQuemVeMensagens`: só para usuários com acesso a Mensagens. `apenasEndpoint`: teste de um aparelho.
  * Nunca lança erro. Devolve quantos receberam.
  */
-export async function enviarPush({ titulo, corpo, tag, phone = null, tipo = 'mensagem', soQuemVeMensagens = true, apenasEndpoint = null }) {
+export async function enviarPush({ titulo, corpo, tag, phone = null, tipo = 'mensagem', soQuemVeMensagens = true, apenasEndpoint = null, agendamentoId = null }) {
   if (!pushConfigurado()) return 0;
   try {
     const filtro = apenasEndpoint ? `&titulo=eq.${encodeURIComponent(apenasEndpoint)}` : '';
     const linhas = await rest(`robozinho_knowledge?company_id=eq.${COMPANY_ID}&tipo=eq.push_inscricao${filtro}&select=id,titulo,campos&limit=200`);
     const alvo = (linhas || []).filter((l) => l.campos?.inscricao && (!soQuemVeMensagens || l.campos.podeVerMensagens !== false));
-    const dados = JSON.stringify({ titulo, corpo, tag, phone, tipo });
+    const dados = JSON.stringify({ titulo, corpo, tag, phone, tipo, agendamentoId });
     let ok = 0;
     await Promise.all(alvo.map(async (l) => {
       try {
-        await webpush.sendNotification(l.campos.inscricao, dados, { TTL: tipo === 'ligacao' ? 60 : 3600, urgency: 'high', topic: String(tag || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 32) || undefined });
+        await webpush.sendNotification(l.campos.inscricao, dados, { TTL: tipo === 'ligacao' ? 60 : tipo === 'tarefa' ? 6 * 3600 : 3600, urgency: 'high', topic: String(tag || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 32) || undefined });
         ok++;
       } catch (err) {
         // 404/410 = aparelho desinstalou ou tirou a permissão: apaga a inscrição.
