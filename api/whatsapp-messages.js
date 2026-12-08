@@ -168,7 +168,14 @@ export default async function handler(req, res) {
         .map((r) => r?.message?.protocolMessage)
         .filter((pm) => pm && (pm.type === 'REVOKE' || pm.type === 0))
         .map((pm) => pm?.key?.id).filter(Boolean));
-      const status = registros.map(paraStatus).filter((x) => x && new Date(x.criadoEm).getTime() >= limite)
+      // + os guardados pelo webhook (api/_lib/status-captura.js), sem repetir; o guardado tem a mídia no Storage.
+      const { statusGuardados } = await import('./_lib/status-captura.js');
+      const guardados = await statusGuardados().catch(() => []);
+      const porId = new Map();
+      for (const x of registros.map(paraStatus)) if (x) porId.set(x.id, x);
+      for (const g of guardados) porId.set(g.id, { ...(porId.get(g.id) || {}), ...g, mediaUrl: g.mediaUrl || porId.get(g.id)?.mediaUrl || null });
+      console.log(`[status] evolution=${registros.length} guardados=${guardados.length}`);
+      const status = [...porId.values()].filter((x) => x && new Date(x.criadoEm).getTime() >= limite)
         .map((x) => (apagados.has(x.id) ? { ...x, apagado: true } : x))
         .sort((a, b) => new Date(a.criadoEm).getTime() - new Date(b.criadoEm).getTime());
       res.status(200).json({ ok: true, status, apagados: [...apagados] });

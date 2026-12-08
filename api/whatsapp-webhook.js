@@ -666,6 +666,13 @@ export default async function handler(req, res) {
         // SEND_MESSAGE = mensagem enviada pela API (sempre nossa), mesmo se o payload nao trouxer fromMe.
         const ehMinhaMensagem = !!msg?.key?.fromMe || evento === 'send.message';
 
+        // STATUS (stories) dos contatos e os meus: guarda para a faixa de status das Conversas e não vira conversa.
+        if (String(msg?.key?.remoteJid || '') === 'status@broadcast') {
+          const { capturarStatus } = await import('./_lib/status-captura.js');
+          waitUntil(capturarStatus(msg));
+          continue;
+        }
+
         // Contato em formato @lid: versoes novas da Evolution mandam o numero real em remoteJidAlt/senderPn.
         // Sem isso o telefone gravado era o "lid" e a mensagem nunca casava com o lead do contato.
         let phoneRaw = msg?.key?.remoteJid || '';
