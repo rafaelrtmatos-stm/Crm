@@ -487,7 +487,7 @@ const Navbar = () => {
         {/* Sino: notificacoes pendentes (contador + lista). Clicar num item abre a conversa na
             mensagem que gerou a notificacao -- NAO resolve; so o botao "Marcar como resolvido". */}
         {/* Histórico de ligações recebidas no WhatsApp (agrupado por contato) */}
-        <HistoricoLigacoes onAbrirConversa={(phone, nome) => openWhatsAppChat(phone, nome)} />
+        <HistoricoLigacoes userId={user?.id} onAbrirConversa={(phone, nome) => openWhatsAppChat(phone, nome)} />
 
         <NotificacoesPendentesBell
           itens={notificacoesPendentes}
