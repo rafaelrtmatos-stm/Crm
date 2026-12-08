@@ -172,10 +172,13 @@ export function citacaoDeContexto(ctx) {
   const quotedMessageId = ctx.stanzaId || null;
   const participantRaw = String(ctx.participant || '').replace(/@.*$/, '').replace(/\D/g, '');
   const midiaCitada = ctx.quotedMessage ? encontrarNodeMidia(ctx.quotedMessage) : null;
+  // Resposta a um STATUS (o cliente respondeu o seu status, ou você respondeu o dele): o contextInfo
+  // aponta para status@broadcast. quotedSender 'STATUS' faz o chat mostrar "Respondeu ao status".
+  const ehStatus = String(ctx.remoteJid || '') === 'status@broadcast';
   return {
     quotedMessageId,
-    quotedText: quotedText || (midiaCitada?.tipo === 'image' ? '📷 Foto' : null),
-    quotedSender: participantRaw || null,
+    quotedText: quotedText || (midiaCitada?.tipo === 'image' ? '📷 Foto' : midiaCitada?.tipo === 'video' ? '🎥 Vídeo' : (ehStatus ? 'Status' : null)),
+    quotedSender: ehStatus ? 'STATUS' : (participantRaw || null),
     quotedMediaType: midiaCitada?.tipo || null,
   };
 }

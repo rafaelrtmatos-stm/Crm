@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useContext, useRef } from 'react';
+import React, { useState, useEffect, useContext, useRef, useMemo, useCallback } from 'react';
 import { Virtuoso } from 'react-virtuoso';
 import { createPortal } from 'react-dom';
 import { collection, query, where, orderBy, onSnapshot, getDocs, doc, writeBatch, addDoc, Timestamp } from 'firebase/firestore';
@@ -8,6 +8,7 @@ import { useLeadsCompartilhados, recarregarLeads } from '../lib/leadsStore';
 import { AppContext } from '../AppContext';
 import { Lead, Company, AppUser } from '../types';
 import { cn, Button, AvatarPhoto } from './SharedUI';
+import { useStatusWhatsApp, FaixaStatus, VisualizadorStatus, PostarStatusModal, ultimos8, type GrupoStatus } from './StatusWhatsApp';
 import {
   Search, RefreshCw, Clock, CheckCircle2, X, Instagram, Facebook, Send, Mail, MessageCircle, Globe,
   MoreVertical, MoreHorizontal, CirclePlus, VolumeX, CheckSquare, Check, Archive, Trash2, Flag, MailOpen, GitMerge, ArrowUp, ArrowDown,
@@ -589,8 +590,9 @@ export const MessagesSidebarPopup: React.FC<MessagesSidebarPopupProps> = ({
       })
   );
 
-  const handleStartNewChat = async () => {
-    const raw = newChatPhone.trim();
+  const handleStartNewChat = () => iniciarConversaCom(newChatPhone.trim(), newChatName.trim());
+  // Abre a conversa com um telefone: usa o lead que já existe (últimos 8 dígitos) ou cria um novo.
+  const iniciarConversaCom = async (raw: string, nome: string) => {
     const digits = raw.replace(/\D/g, '');
     if (digits.length < 8) return;
     setIsCreatingLead(true);
@@ -616,8 +618,8 @@ export const MessagesSidebarPopup: React.FC<MessagesSidebarPopupProps> = ({
         .insert({
           company_id: 'rafa-arts',
           phone: digits,
-          full_name: newChatName.trim() || digits,
-          contact_name: newChatName.trim() || digits,
+          full_name: nome || digits,
+          contact_name: nome || digits,
           source_type: 'WhatsApp',
           status: 'ENTRADA',
           created_at: new Date().toISOString(),
@@ -659,6 +661,23 @@ export const MessagesSidebarPopup: React.FC<MessagesSidebarPopupProps> = ({
     setPendingOpenLeadId(lead.id);
     setActiveTab('crm');
     onClose();
+  };
+
+  // ---- Status do WhatsApp (faixa no topo, anel na foto, visualizador e postar) ----
+  const leadPorFinal = useMemo(() => {
+    const m = new Map<string, Lead>();
+    for (const l of leads) { const k = ultimos8(l.phone || ''); if (k && !m.has(k)) m.set(k, l); }
+    return m;
+  }, [leads]);
+  const nomeDoTelefone = useCallback((tel: string) => { const l = leadPorFinal.get(ultimos8(tel)); return l ? nomeDaConversa(l) : null; }, [leadPorFinal]);
+  const fotoDoTelefone = useCallback((tel: string) => leadPorFinal.get(ultimos8(tel))?.photoUrl || null, [leadPorFinal]);
+  const statusWA = useStatusWhatsApp(user?.id, isOpen, nomeDoTelefone);
+  const [statusAberto, setStatusAberto] = useState<GrupoStatus | null>(null);
+  const [postandoStatus, setPostandoStatus] = useState(false);
+  const responderStatus = (g: GrupoStatus) => {
+    setStatusAberto(null);
+    const lead = leadPorFinal.get(ultimos8(g.telefone));
+    if (lead) handleSelectLead(lead); else iniciarConversaCom(g.telefone, g.nome.startsWith('+') ? '' : g.nome);
   };
 
   const startSelection = (mode: Exclude<SelectionMode, null>) => {
@@ -911,6 +930,15 @@ export const MessagesSidebarPopup: React.FC<MessagesSidebarPopupProps> = ({
             </h2>
           </div>
 
+          {/* Status do WhatsApp: "Meu status" (+ para postar) e contatos com status das últimas 24h */}
+          <FaixaStatus
+            meu={statusWA.grupos.meu}
+            outros={statusWA.grupos.outros}
+            fotoDoTelefone={fotoDoTelefone}
+            onAbrir={setStatusAberto}
+            onPostar={() => setPostandoStatus(true)}
+          />
+
           {/* Search Bar (WhatsApp iOS style) */}
           <div className="px-4 pb-3 bg-black flex-shrink-0">
             <div className="relative flex items-center">
@@ -1093,6 +1121,7 @@ export const MessagesSidebarPopup: React.FC<MessagesSidebarPopupProps> = ({
                   : 'Áudio';
                 const timeStr = formatWhatsAppDate(leadLastMessageDate(l)) || formatListTime(leadLastMessageDate(l));
 
+                const anelStatus = statusWA.anelPorTelefone.get(ultimos8(l.phone || ''));
                 const hasStatusRing = l.priority === 'alta';
                 const isPinned = l.priority === 'alta' || (l as any).pinned;
                 const isGroup = groupPhones.has((l.phone || '').replace(/\D/g, ''));
@@ -1118,9 +1147,19 @@ export const MessagesSidebarPopup: React.FC<MessagesSidebarPopupProps> = ({
                     )}
 
                     {/* Avatar 52x52 circular */}
-                    <div className={cn(
+                    <div
+                      onClick={anelStatus ? (e) => {
+                        if (selectionMode) return;
+                        e.stopPropagation();
+                        const g = statusWA.grupos.outros.find((x) => ultimos8(x.telefone) === ultimos8(l.phone || ''));
+                        if (g) setStatusAberto(g);
+                      } : undefined}
+                      title={anelStatus ? 'Ver status' : undefined}
+                      className={cn(
                       "w-[52px] h-[52px] rounded-full shrink-0 relative flex items-center justify-center overflow-hidden transition-transform",
-                      hasStatusRing && "p-[2px] ring-2 ring-emerald-500 ring-offset-2 ring-offset-black"
+                      anelStatus === 'novo' && "p-[2px] ring-[2.5px] ring-emerald-500 ring-offset-2 ring-offset-black",
+                      anelStatus === 'visto' && "p-[2px] ring-[2.5px] ring-slate-500 ring-offset-2 ring-offset-black",
+                      !anelStatus && hasStatusRing && "p-[2px] ring-2 ring-amber-500 ring-offset-2 ring-offset-black"
                     )}>
                       {l.photoUrl ? (
                         <img
@@ -1283,6 +1322,22 @@ export const MessagesSidebarPopup: React.FC<MessagesSidebarPopupProps> = ({
             </div>
           </div>
         </div>
+      )}
+      {statusAberto && (
+        <VisualizadorStatus
+          grupo={statusAberto}
+          onFechar={() => setStatusAberto(null)}
+          onVisto={statusWA.marcarVisto}
+          onResponder={responderStatus}
+          onPostarNovo={() => { setStatusAberto(null); setPostandoStatus(true); }}
+        />
+      )}
+      {postandoStatus && (
+        <PostarStatusModal
+          userId={user?.id}
+          onFechar={() => setPostandoStatus(false)}
+          onPostado={() => { setPostandoStatus(false); setTimeout(statusWA.recarregar, 2500); }}
+        />
       )}
     </>
   );
