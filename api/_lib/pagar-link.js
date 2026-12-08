@@ -358,6 +358,40 @@ async function conferirLinksAbertos({ saleId = null, prazoMs = PRAZO_CONFERENCIA
   }
 }
 
+/**
+ * Cupom de pagamento a pedido do navegador (PIX do QR Code confirmado com o CRM aberto: quem dá a baixa
+ * é o navegador, que antes mandava só o texto). Lê a nota já com a baixa e manda o mesmo cupom em imagem
+ * do link. POST /api/ai?rota=cupom-pagamento { orderId, valor, phone } (usuário logado em x-user-id).
+ */
+export async function handleCupomPagamento(req, res, userId) {
+  const { orderId, valor, phone } = req.body || {};
+  const v = Number(valor);
+  if (!orderId || !(v > 0)) { res.status(400).json({ error: 'Dados incompletos.' }); return; }
+  const r = await rest(`vendas?id=eq.${encodeURIComponent(orderId)}&select=total,down_payment,payments,status,customer_name,customer_phone,items,seller_name,scheduled_for&limit=1`);
+  const venda = r.ok && Array.isArray(r.corpo) ? r.corpo[0] : null;
+  if (!venda || venda.status === 'canceled') { res.status(404).json({ error: 'Nota não encontrada.' }); return; }
+  const total = round2(Number(venda.total) || 0);
+  const pago = round2(Number(venda.down_payment) || 0);
+  const telefone = phone || venda.customer_phone;
+  if (!telefone || !(total > 0)) { res.status(400).json({ error: 'Nota sem telefone ou total.' }); return; }
+  const nomeCliente = String(venda.customer_name || '').trim() || 'Cliente';
+  const cupomUrl = await gerarCupomUrl({
+    pedido: orderId, valorRecebido: v, forma: 'pix', quando: new Date().toISOString(),
+    cliente: nomeCliente, atendente: venda.seller_name || null, itens: Array.isArray(venda.items) ? venda.items : [], total,
+    pagamentos: Array.isArray(venda.payments) ? venda.payments : [], pago, entrega: venda.scheduled_for || null, telefone,
+  });
+  if (!cupomUrl) { res.status(502).json({ error: 'Não foi possível gerar o cupom.' }); return; }
+  const quitado = !(total - pago > 0.009);
+  const legenda = `✅ Pagamento confirmado, ${primeiroNome(nomeCliente)}! Recebemos ${fmtBRL(v)}.${quitado ? ' Pedido quitado.' : ''}\nSegue seu comprovante. Obrigado pela preferência!`;
+  const envio = await fetch(`${APP_BASE_URL}/api/whatsapp-send`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-user-id': String(userId || '') },
+    body: JSON.stringify({ phone: telefone, mediaUrl: cupomUrl, mediaType: 'image', mimeType: 'image/png', fileName: 'comprovante.png', text: legenda, senderName: 'Sistema' }),
+  });
+  if (!envio.ok) { res.status(502).json({ error: 'Envio do cupom falhou.' }); return; }
+  res.status(200).json({ ok: true });
+}
+
 let conferindoCardAgora = false;
 
 function resumoDosItens(itens) {

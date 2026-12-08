@@ -372,6 +372,13 @@ export default async function handler(req, res) {
     await handlePixEmailCheck(req, res);
     return;
   }
+  if (rota === 'cupom-pagamento') {
+    // Cupom em imagem do PIX confirmado pelo navegador (QR Code) — lógica em _lib/pagar-link.js
+    if (!(await exigirUsuarioAutorizado(req, res))) return;
+    const { handleCupomPagamento } = await import('./_lib/pagar-link.js');
+    await handleCupomPagamento(req, res, req.headers['x-user-id']);
+    return;
+  }
   if (rota === 'pagar-link') {
     // Rota PÚBLICA do link de pagamento PIX (/pagar/:token) — lógica em _lib/pagar-link.js
     const { handlePagarLink } = await import('./_lib/pagar-link.js');
