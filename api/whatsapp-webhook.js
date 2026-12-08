@@ -904,6 +904,14 @@ export default async function handler(req, res) {
       const atualizacoes = extrairAtualizacoesStatus(body.data);
       for (const a of atualizacoes) {
         const remoto = String(a.remoteJid || '');
+        // Alguém viu o MEU status: guarda para o "Visto por" das Conversas.
+        if (remoto === 'status@broadcast') {
+          if (a.participant && (a.status === 'read' || a.status === 'played')) {
+            const { registrarVistoStatus } = await import('./_lib/status-captura.js');
+            waitUntil(registrarVistoStatus(a.id, a.participant, a.timestamp));
+          }
+          continue;
+        }
         if (remoto && !remoto.endsWith('@g.us') && !remoto.endsWith('@s.whatsapp.net') && !remoto.endsWith('@lid')) continue;
         const ehGrupoUpd = remoto.endsWith('@g.us');
         const digitos = remoto.replace('@s.whatsapp.net', '').replace('@g.us', '').replace('@lid', '').replace(/\D/g, '');

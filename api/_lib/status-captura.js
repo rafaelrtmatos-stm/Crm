@@ -100,3 +100,68 @@ export async function statusGuardados() {
   rest(`robozinho_knowledge?company_id=eq.${COMPANY_ID}&tipo=eq.status_wa&campos->>criadoEm=lt.${encodeURIComponent(velho)}`, { method: 'DELETE', headers: { Prefer: 'return=minimal' } }).catch(() => null);
   return (linhas || []).map((l) => l.campos).filter((c) => c && c.id && new Date(c.criadoEm).getTime() >= desde);
 }
+
+/** Alguém viu o meu status (recibo 'read'/'played' de status@broadcast). */
+export async function registrarVistoStatus(keyId, participante, quando) {
+  try {
+    let tel = String(participante || '');
+    if (tel.endsWith('@lid')) {
+      const { telefoneDoLid } = await import('./ligacao.js');
+      tel = (await telefoneDoLid(tel, { perguntar: false }).catch(() => null)) || tel;
+    }
+    tel = String(tel).replace(/@.*$/, '').replace(/\D/g, '');
+    if (!keyId || !tel) return;
+    await rest('robozinho_knowledge', {
+      method: 'POST', headers: { Prefer: 'return=minimal,resolution=ignore-duplicates' },
+      body: JSON.stringify({ company_id: COMPANY_ID, tipo: 'status_visto', titulo: `${keyId}:${tel}`, conteudo: '', status: 'approved', campos: { keyId, telefone: tel, em: quando || new Date().toISOString() } }),
+    });
+  } catch (err) { /* repetido ou falhou: ignora */ }
+}
+
+/** Vistos das últimas 48h: Map keyId -> [{telefone, em}] */
+export async function vistosRecentes() {
+  const linhas = await rest(`robozinho_knowledge?company_id=eq.${COMPANY_ID}&tipo=eq.status_visto&select=campos&order=id.desc&limit=3000`).catch(() => []);
+  const limite = Date.now() - 48 * 3600 * 1000;
+  const m = new Map();
+  for (const l of linhas || []) {
+    const c = l.campos || {};
+    if (!c.keyId || new Date(c.em).getTime() < limite) continue;
+    if (!m.has(c.keyId)) m.set(c.keyId, []);
+    m.get(c.keyId).push({ telefone: c.telefone, em: c.em });
+  }
+  return m;
+}
+
+/** Postagens (status_post) das últimas 24h. */
+export async function postagensRecentes() {
+  const linhas = await rest(`robozinho_knowledge?company_id=eq.${COMPANY_ID}&tipo=eq.status_post&select=id,titulo,campos&order=id.desc&limit=50`).catch(() => []);
+  const limite = Date.now() - 24 * 3600 * 1000;
+  return (linhas || []).filter((l) => l.campos && new Date(l.campos.criadoEm).getTime() >= limite).map((l) => ({ postId: l.titulo, ...l.campos }));
+}
+
+/** Apaga (para todos) cada cópia do meu status e limpa os registros. */
+export async function apagarMeusStatus(ids, postId) {
+  if (postId) { const { cancelarFilaDaPostagem } = await import('./status-fila.js'); await cancelarFilaDaPostagem(postId); }
+  let ok = 0;
+  const apagarUm = async (id) => {
+    const r = await fetch(`${EVOLUTION_API_URL}/chat/deleteMessageForEveryone/${INSTANCE_NAME}`, {
+      method: 'DELETE', headers: { apikey: EVOLUTION_API_KEY, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id, remoteJid: 'status@broadcast', fromMe: true }), signal: AbortSignal.timeout(15000),
+    }).catch(() => null);
+    if (r?.ok) ok += 1; else console.warn('[status] não apagou', id, r?.status);
+    await rest(`robozinho_knowledge?company_id=eq.${COMPANY_ID}&tipo=eq.status_wa&titulo=eq.${encodeURIComponent(id)}`, { method: 'DELETE', headers: { Prefer: 'return=minimal' } }).catch(() => null);
+  };
+  // 8 de cada vez: rápido sem sobrecarregar a Evolution.
+  for (let i = 0; i < ids.length; i += 8) await Promise.all(ids.slice(i, i + 8).map(apagarUm));
+  if (postId) await rest(`robozinho_knowledge?company_id=eq.${COMPANY_ID}&tipo=eq.status_post&titulo=eq.${encodeURIComponent(postId)}`, { method: 'DELETE', headers: { Prefer: 'return=minimal' } }).catch(() => null);
+  // Lembra que foram apagados, para não voltarem na lista mesmo se a Evolution ainda devolver as cópias.
+  if (ok > 0) await rest('robozinho_knowledge', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ company_id: COMPANY_ID, tipo: 'status_apagado', titulo: postId || ids[0], conteudo: '', status: 'approved', campos: { ids, em: new Date().toISOString() } }) }).catch(() => null);
+  console.log(`[status] apagados ${ok}/${ids.length}`);
+  return ok;
+}
+
+/** Ids dos meus status que o CRM apagou (últimas 48h). */
+export async function idsApagadosPeloCrm() {
+  const linhas = await rest(`robozinho_knowledge?company_id=eq.${COMPANY_ID}&tipo=eq.status_apagado&select=campos&order=id.desc&limit=100`).catch(() => []);
+  return new Set((linhas || []).flatMap((l) => l.campos?.ids || []));
+}

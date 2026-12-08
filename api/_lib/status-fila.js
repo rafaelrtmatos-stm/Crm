@@ -35,12 +35,26 @@ export async function todosOsContatos() {
   return [...jids];
 }
 
-async function enviarLote(corpo, jids) {
+// Postagem = o status como VOCÊ vê: um só, mesmo saindo em vários lotes. Guarda os ids de cada lote
+// (robozinho_knowledge tipo 'status_post') para mostrar como um, somar quem viu e apagar todos de uma vez.
+async function anotarIdNaPostagem(postId, id) {
+  if (!postId || !id) return;
+  const ja = await rest(`robozinho_knowledge?company_id=eq.${COMPANY_ID}&tipo=eq.status_post&titulo=eq.${encodeURIComponent(postId)}&select=id,campos&limit=1`).catch(() => []);
+  if (!ja?.[0]) return;
+  const ids = [...new Set([...(ja[0].campos?.ids || []), id])];
+  await rest(`robozinho_knowledge?id=eq.${ja[0].id}`, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ campos: { ...ja[0].campos, ids } }) }).catch(() => null);
+}
+
+async function enviarLote(corpo, jids, postId) {
   const payload = { ...corpo, allContacts: false, statusJidList: jids };
   const r = await fetch(`${EVOLUTION_API_URL}/message/sendStatus/${INSTANCE_NAME}`, {
     method: 'POST', headers: evo, body: JSON.stringify({ statusMessage: payload, ...payload }), signal: AbortSignal.timeout(50000),
   }).catch((e) => ({ ok: false, status: 0, erro: e?.message }));
-  if (r.ok) return 'ok';
+  if (r.ok) {
+    const d = await r.json().catch(() => null);
+    await anotarIdNaPostagem(postId, d?.key?.id);
+    return 'ok';
+  }
   if (r.status === 408) return 'ok'; // a Evolution desistiu de esperar, mas o envio costuma terminar
   const txt = r.text ? await r.text().catch(() => '') : (r.erro || '');
   console.warn('[status-fila] lote falhou:', r.status, String(txt).slice(0, 200));
@@ -52,14 +66,20 @@ export async function postarStatusEmLotes(corpo) {
   const jids = await todosOsContatos();
   if (!jids.length) throw new Error('Nenhum contato encontrado na Evolution.');
   const lotes = Math.ceil(jids.length / LOTE_STATUS);
-  const primeiro = await enviarLote(corpo, jids.slice(0, LOTE_STATUS));
+  const postId = `post-${Date.now()}`;
+  await rest('robozinho_knowledge', {
+    method: 'POST', headers: { Prefer: 'return=minimal' },
+    body: JSON.stringify({ company_id: COMPANY_ID, tipo: 'status_post', titulo: postId, conteudo: '', status: 'approved',
+      campos: { ids: [], tipo: corpo.type, texto: corpo.type === 'text' ? corpo.content : (corpo.caption || ''), mediaUrl: corpo.type === 'text' ? null : corpo.content, corFundo: corpo.backgroundColor || null, criadoEm: new Date().toISOString(), total: jids.length } }),
+  }).catch(() => null);
+  const primeiro = await enviarLote(corpo, jids.slice(0, LOTE_STATUS), postId);
   const posicao = primeiro === 'ok' ? Math.min(LOTE_STATUS, jids.length) : 0;
   if (posicao < jids.length) {
     await rest('robozinho_knowledge', {
       method: 'POST', headers: { Prefer: 'return=minimal' },
       body: JSON.stringify({
         company_id: COMPANY_ID, tipo: 'status_fila', titulo: `status-${Date.now()}`, conteudo: '', status: 'approved',
-        campos: { corpo, jids, posicao, falhas: 0, criadoEm: new Date().toISOString() },
+        campos: { corpo, jids, posicao, falhas: 0, postId, criadoEm: new Date().toISOString() },
       }),
     });
   }
@@ -82,7 +102,7 @@ export async function processarFilaStatus() {
         continue;
       }
       const lote = jids.slice(pos, pos + LOTE_STATUS);
-      const r = await enviarLote(c.corpo, lote);
+      const r = await enviarLote(c.corpo, lote, c.postId);
       const campos = r === 'ok' ? { ...c, posicao: pos + lote.length } : { ...c, falhas: (c.falhas || 0) + 1 };
       await rest(`robozinho_knowledge?id=eq.${f.id}`, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ campos }) });
       console.log(`[status-fila] lote ${r}: ${campos.posicao}/${jids.length}`);
@@ -91,4 +111,10 @@ export async function processarFilaStatus() {
   } catch (err) {
     console.warn('[status-fila] erro:', err?.message || err);
   }
+}
+
+/** Para o envio que ainda está em andamento desta postagem (usado ao apagar). */
+export async function cancelarFilaDaPostagem(postId) {
+  if (!postId) return;
+  await rest(`robozinho_knowledge?company_id=eq.${COMPANY_ID}&tipo=eq.status_fila&campos->>postId=eq.${encodeURIComponent(postId)}`, { method: 'DELETE', headers: { Prefer: 'return=minimal' } }).catch(() => null);
 }

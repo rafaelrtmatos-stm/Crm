@@ -1,5 +1,5 @@
 import { ModoConversaSelector } from './robozinho/ModoConversaSelector';
-import { VisualizadorStatus, type GrupoStatus } from './StatusWhatsApp';
+import { VisualizadorStatus, buscarStatusWhatsApp, apagarMeuStatus, type GrupoStatus } from './StatusWhatsApp';
 import { AcoesTarefa } from './AcoesTarefa';
 import { pegarPedidoTarefa, EVENTO_ABRIR_TAREFA } from '../lib/abrirTarefa';
 import { TrocarPinCard } from './PinGuard';
@@ -9383,6 +9383,18 @@ export const ChatPanel = ({
                                             criadoEm: (m as any).createdAt || (m as any).timestamp || new Date().toISOString(),
                                           }],
                                         });
+                                        // Meu status: troca pela postagem de verdade (com mídia, quem viu e apagar).
+                                        if (!isOutgoing && user?.id) {
+                                          const qid = m.quotedMessageId;
+                                          buscarStatusWhatsApp(user.id).then((lista) => {
+                                            const meus = lista.filter((x) => x.deMim);
+                                            const achado = meus.find((x) => x.id === qid || x.ids?.includes(qid));
+                                            if (!achado) return;
+                                            setStatusCitado((atualSt) => (atualSt && atualSt.telefone === 'eu'
+                                              ? { telefone: 'eu', nome: 'Meu status', temNovo: false, itens: meus, inicioId: achado.id } as any
+                                              : atualSt));
+                                          }).catch(() => {});
+                                        }
                                         return;
                                       }
                                       if (m.quotedMessageId) {
@@ -11346,7 +11358,14 @@ export const ChatPanel = ({
       )}
 
       {statusCitado && (
-        <VisualizadorStatus grupo={statusCitado} onFechar={() => setStatusCitado(null)} onVisto={() => {}} />
+        <VisualizadorStatus
+          key={(statusCitado as any).inicioId || statusCitado.itens[0]?.id}
+          grupo={statusCitado}
+          inicioId={(statusCitado as any).inicioId}
+          onFechar={() => setStatusCitado(null)}
+          onVisto={() => {}}
+          onApagar={statusCitado.telefone === 'eu' && user?.id ? async (item) => { await apagarMeuStatus(user.id, item); } : undefined}
+        />
       )}
       {notaNaConversa && (
         <NotaNaConversaModal
