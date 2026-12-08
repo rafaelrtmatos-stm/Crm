@@ -6,7 +6,7 @@
 // pode aparecer repetido (um por lote) — os contatos veem só o deles.
 import { EVOLUTION_API_URL, EVOLUTION_API_KEY, INSTANCE_NAME, SUPABASE_URL, COMPANY_ID, supabaseHeaders } from './whatsapp-config.js';
 
-export const LOTE_STATUS = 100;
+export const LOTE_STATUS = 250;
 const evo = { apikey: EVOLUTION_API_KEY, 'Content-Type': 'application/json' };
 
 async function rest(caminho, init = {}) {
