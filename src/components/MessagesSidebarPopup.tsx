@@ -9,11 +9,13 @@ import { AppContext } from '../AppContext';
 import { Lead, Company, AppUser } from '../types';
 import { cn, Button, AvatarPhoto } from './SharedUI';
 import { NovaConversaModal, type ContatoConversa } from './NovaConversaModal';
+import { lerConversasFixadas, definirConversaFixada, chaveFixar } from '../lib/fixados';
+import { showAlert } from '../lib/notify';
 import { useStatusWhatsApp, FaixaStatus, VisualizadorStatus, PostarStatusModal, ultimos8, apagarMeuStatus, type GrupoStatus } from './StatusWhatsApp';
 import {
   Search, RefreshCw, Clock, CheckCircle2, X, Instagram, Facebook, Send, Mail, MessageCircle, Globe,
   MoreVertical, MoreHorizontal, CirclePlus, VolumeX, CheckSquare, Check, Archive, Trash2, Flag, MailOpen, GitMerge, ArrowUp, ArrowDown,
-  Camera, Plus, CheckCheck, Pin, Mic, Sparkles, FileText, PhoneIncoming, Phone, Store, Settings, CircleDot, User, ArrowLeft, ChevronLeft, ChevronRight, Smile, Music, Users,
+  Camera, Plus, CheckCheck, Pin, PinOff, Mic, Sparkles, FileText, PhoneIncoming, Phone, Store, Settings, CircleDot, User, ArrowLeft, ChevronLeft, ChevronRight, Smile, Music, Users,
 } from 'lucide-react';
 import { MergeLeadsModal } from './MergeLeadsModal';
 import { format } from 'date-fns';
@@ -573,11 +575,36 @@ export const MessagesSidebarPopup: React.FC<MessagesSidebarPopupProps> = ({
     });
   };
 
+  // Conversas fixadas no topo (até 3, como no WhatsApp) -- src/lib/fixados.ts
+  const [fixadas, setFixadas] = useState<string[]>([]);
+  const [menuConversa, setMenuConversa] = useState<{ lead: Lead; x: number; y: number } | null>(null);
+  const seguraConversaRef = useRef<{ x: number; y: number; timer: number } | null>(null);
+  const conversaSeguradaRef = useRef(false); // segurou: o toque que vem depois não abre a conversa
+  useEffect(() => {
+    if (!isOpen) return;
+    const carregarFixadas = () => lerConversasFixadas().then(setFixadas).catch(() => {});
+    carregarFixadas();
+    const canal = supabase.channel(`conversas-fixadas-${Math.random().toString(36).slice(2)}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'robozinho_knowledge', filter: 'company_id=eq.rafa-arts' },
+        (p: any) => { if (p.new?.tipo === 'conversas_fixadas') carregarFixadas(); })
+      .subscribe();
+    return () => { supabase.removeChannel(canal); };
+  }, [isOpen]);
+  const alternarFixarConversa = async (l: Lead) => {
+    const chave = chaveFixar(l.phone);
+    const fixar = !fixadas.includes(chave);
+    try { setFixadas(await definirConversaFixada(l.phone, fixar)); }
+    catch (e: any) { showAlert(e?.message || 'Não foi possível fixar a conversa.'); }
+  };
+  const abrirMenuConversa = (l: Lead, x: number, y: number) => {
+    setMenuConversa({ lead: l, x: Math.min(x, window.innerWidth - 210), y: Math.min(y, window.innerHeight - 70) });
+  };
+
   const baseList = activeLeads;
   // Mostra as 50 conversas mais recentes; "Carregar mais" mostra mais 50.
   const [limiteConversas, setLimiteConversas] = useState(50);
 
-  const filteredLeads = sortLeads(
+  const filteredLeadsSemFixar = sortLeads(
     baseList
       .filter(l =>
         nomeDaConversa(l).toLowerCase().includes(filter.toLowerCase()) ||
@@ -590,6 +617,12 @@ export const MessagesSidebarPopup: React.FC<MessagesSidebarPopupProps> = ({
         return true;
       })
   );
+
+  // Fixadas primeiro (na ordem em que foram fixadas: a última fixada fica em cima).
+  const filteredLeads = fixadas.length === 0 ? filteredLeadsSemFixar : [
+    ...fixadas.map((c) => filteredLeadsSemFixar.find((l) => chaveFixar(l.phone) === c)).filter(Boolean) as Lead[],
+    ...filteredLeadsSemFixar.filter((l) => !fixadas.includes(chaveFixar(l.phone))),
+  ];
 
   const handleStartNewChat = () => iniciarConversaCom(newChatPhone.trim(), newChatName.trim());
   // Abre a conversa com um telefone: usa o lead que já existe (últimos 8 dígitos) ou cria um novo.
@@ -1129,7 +1162,7 @@ export const MessagesSidebarPopup: React.FC<MessagesSidebarPopupProps> = ({
 
                 const anelStatus = statusWA.anelPorTelefone.get(ultimos8(l.phone || ''));
                 const hasStatusRing = l.priority === 'alta';
-                const isPinned = l.priority === 'alta' || (l as any).pinned;
+                const isPinned = fixadas.includes(chaveFixar(l.phone));
                 const isGroup = groupPhones.has((l.phone || '').replace(/\D/g, ''));
                 const isMuted = l.muted || (isGroup && gruposSilenciados.has((l.phone || '').replace(/\D/g, '')));
                 const isUnread = !!l.unread || (!!l.waitingSince && l.lastMessageDirection !== 'resolved') || Number((l as any).unreadCount || 0) > 0;
@@ -1140,7 +1173,25 @@ export const MessagesSidebarPopup: React.FC<MessagesSidebarPopupProps> = ({
                 return (
                   <div
                     key={l.id}
-                    onClick={() => handleSelectLead(l)}
+                    onClick={() => { if (conversaSeguradaRef.current) { conversaSeguradaRef.current = false; return; } handleSelectLead(l); }}
+                    // Botão direito (computador) ou segurar (celular): menu Fixar / Desafixar
+                    onContextMenu={selectionMode ? undefined : (e) => { e.preventDefault(); abrirMenuConversa(l, e.clientX, e.clientY); }}
+                    onTouchStart={selectionMode ? undefined : (e) => {
+                      if (e.touches.length !== 1) return;
+                      const t = e.touches[0];
+                      conversaSeguradaRef.current = false;
+                      seguraConversaRef.current = { x: t.clientX, y: t.clientY, timer: window.setTimeout(() => {
+                        seguraConversaRef.current = null;
+                        conversaSeguradaRef.current = true;
+                        try { (navigator as any).vibrate?.(15); } catch { /* */ }
+                        abrirMenuConversa(l, t.clientX, t.clientY);
+                      }, 500) };
+                    }}
+                    onTouchMove={(e) => {
+                      const s0 = seguraConversaRef.current; const t = e.touches[0];
+                      if (s0 && t && Math.hypot(t.clientX - s0.x, t.clientY - s0.y) > 10) { clearTimeout(s0.timer); seguraConversaRef.current = null; }
+                    }}
+                    onTouchEnd={() => { if (seguraConversaRef.current) { clearTimeout(seguraConversaRef.current.timer); seguraConversaRef.current = null; } }}
                     className="relative px-4 py-3 flex items-center gap-3.5 hover:bg-[#111b21] active:bg-[#182229] cursor-pointer transition-colors group select-none bg-black"
                   >
                     {selectionMode && (
@@ -1280,6 +1331,26 @@ export const MessagesSidebarPopup: React.FC<MessagesSidebarPopupProps> = ({
           onFechar={() => setIsNewChatOpen(false)}
           onEscolher={(tel, nome) => iniciarConversaCom(tel, nome)}
         />
+      )}
+      {menuConversa && createPortal(
+        <div className="fixed inset-0 z-[600]" onClick={() => setMenuConversa(null)} onContextMenu={(e) => { e.preventDefault(); setMenuConversa(null); }}>
+          <div
+            className="tema-proprio fixed w-[200px] rounded-xl bg-[#233138] border border-white/10 shadow-2xl py-1 text-white"
+            style={{ top: menuConversa.y, left: menuConversa.x }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              onClick={() => { const l = menuConversa.lead; setMenuConversa(null); alternarFixarConversa(l); }}
+              className="w-full flex items-center gap-2.5 px-3.5 py-2.5 hover:bg-white/10 text-left text-[14px] cursor-pointer"
+            >
+              {fixadas.includes(chaveFixar(menuConversa.lead.phone))
+                ? <><PinOff size={16} className="text-white/70" /> Desafixar conversa</>
+                : <><Pin size={16} className="text-white/70" /> Fixar conversa</>}
+            </button>
+          </div>
+        </div>,
+        document.body,
       )}
       {statusAberto && (
         <VisualizadorStatus
