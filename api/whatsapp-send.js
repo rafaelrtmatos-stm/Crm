@@ -17,6 +17,9 @@ import { timestampParaIso } from './_lib/timestamp.js';
 import { sinalizarMensagemNova } from './_lib/realtime-signal.js';
 import { waitUntil } from '@vercel/functions';
 
+// Postar status pode demorar (a Evolution criptografa para cada contato da lista).
+export const config = { maxDuration: 60 };
+
 // Depois que o WhatsApp CONFIRMA o envio: a conversa passa a ter essa mensagem como ultima
 // (leads.last_message_at/direction/text), sobe pro topo da aba Mensagens e sai do estado de
 // "aguardando resposta". NAO cria notificacao (notificacao e so de mensagem do cliente).
@@ -156,6 +159,31 @@ async function registrarMensagemEnviada({ phone, text, senderName, leadId, whats
 }
 
 const FONTES_STATUS = { padrao: 1 };
+const LIMITE_STATUS = 250;
+
+// Quem vê o status: os contatos que conversaram com você nos últimos 90 dias (até 250, os mais recentes).
+// "Todos os contatos" (allContacts) travava a Evolution: com a agenda inteira ela demora demais,
+// devolve 408 e chega a derrubar a conexão por um instante ("Connection Closed").
+async function listaDoStatus() {
+  const desde = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000).toISOString();
+  const r = await fetch(
+    `${SUPABASE_URL}/rest/v1/leads?company_id=eq.${COMPANY_ID}&last_message_at=gte.${encodeURIComponent(desde)}&select=phone&order=last_message_at.desc&limit=600`,
+    { headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${SUPABASE_ANON_KEY}` } },
+  );
+  const linhas = r.ok ? await r.json().catch(() => []) : [];
+  const jids = [];
+  const vistos = new Set();
+  for (const l of linhas || []) {
+    const d = String(l?.phone || '').replace(/\D/g, '');
+    if (d.length < 10 || d.length > 13) continue; // fora: grupos (JID longo) e números incompletos
+    const tel = d.length <= 11 ? `55${d}` : d;
+    if (vistos.has(tel)) continue;
+    vistos.add(tel);
+    jids.push(`${tel}@s.whatsapp.net`);
+    if (jids.length >= LIMITE_STATUS) break;
+  }
+  return jids;
+}
 async function postarStatus(st, res) {
   const tipo = ['text', 'image', 'video', 'audio'].includes(st.tipo) ? st.tipo : 'text';
   const texto = String(st.texto || '').slice(0, 700);
@@ -168,21 +196,31 @@ async function postarStatus(st, res) {
     content: tipo === 'text' ? texto : mediaUrl,
     ...(tipo !== 'text' && texto ? { caption: texto } : {}),
     ...(tipo === 'text' ? { backgroundColor: corFundo, font: FONTES_STATUS.padrao } : {}),
-    allContacts: true,
+    allContacts: false,
+    statusJidList: await listaDoStatus(),
   };
+  if (!corpo.statusJidList.length) { res.status(400).json({ error: 'Nenhum contato recente para receber o status.' }); return; }
   try {
     const r = await fetch(`${EVOLUTION_API_URL}/message/sendStatus/${INSTANCE_NAME}`, {
       method: 'POST',
       headers: { apikey: EVOLUTION_API_KEY, 'Content-Type': 'application/json' },
       body: JSON.stringify({ statusMessage: corpo, ...corpo }),
+      signal: AbortSignal.timeout(55000),
     });
     const dados = await r.json().catch(() => ({}));
+    if (r.status === 408) {
+      // A Evolution desistiu de esperar, mas o envio costuma terminar sozinho: avisa em vez de dar erro.
+      console.warn('[whatsapp-send] sendStatus 408 (pode ter sido publicado mesmo assim)');
+      res.status(200).json({ ok: true, demorou: true, contatos: corpo.statusJidList.length });
+      return;
+    }
     if (!r.ok) {
       console.error('[whatsapp-send] sendStatus falhou:', r.status, JSON.stringify(dados).slice(0, 400));
       res.status(502).json({ error: 'A Evolution não aceitou o status.', detalhe: dados?.response?.message || dados?.message || r.status });
       return;
     }
-    res.status(200).json({ ok: true, id: dados?.key?.id || null });
+    console.log(`[whatsapp-send] status publicado para ${corpo.statusJidList.length} contatos`);
+    res.status(200).json({ ok: true, id: dados?.key?.id || null, contatos: corpo.statusJidList.length });
   } catch (err) {
     console.error('[whatsapp-send] sendStatus erro:', err?.message || err);
     res.status(502).json({ error: 'Não foi possível falar com a Evolution.' });

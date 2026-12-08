@@ -434,7 +434,7 @@ export const PostarStatusModal: React.FC<{ userId: string | undefined; onFechar:
           </>
         )}
 
-        <p className="text-[11px] text-white/45">Vai para todos os seus contatos e some sozinho em 24 horas.</p>
+        <p className="text-[11px] text-white/45">Vai para quem conversou com você nos últimos 90 dias (até 250 contatos) e some sozinho em 24 horas.</p>
         {erro && <p className="text-sm text-rose-400">{erro}</p>}
         <button type="button" disabled={enviando} onClick={publicar}
           className="h-12 rounded-xl bg-emerald-500 text-black font-extrabold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60">
