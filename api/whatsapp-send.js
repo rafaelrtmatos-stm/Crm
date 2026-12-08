@@ -17,6 +17,9 @@ import { timestampParaIso } from './_lib/timestamp.js';
 import { sinalizarMensagemNova } from './_lib/realtime-signal.js';
 import { waitUntil } from '@vercel/functions';
 
+// Postar status (1º lote) pode demorar até ~50 s.
+export const config = { maxDuration: 60 };
+
 // Depois que o WhatsApp CONFIRMA o envio: a conversa passa a ter essa mensagem como ultima
 // (leads.last_message_at/direction/text), sobe pro topo da aba Mensagens e sai do estado de
 // "aguardando resposta". NAO cria notificacao (notificacao e so de mensagem do cliente).
@@ -168,24 +171,16 @@ async function postarStatus(st, res) {
     content: tipo === 'text' ? texto : mediaUrl,
     ...(tipo !== 'text' && texto ? { caption: texto } : {}),
     ...(tipo === 'text' ? { backgroundColor: corFundo, font: FONTES_STATUS.padrao } : {}),
-    allContacts: true,
   };
+  // Para TODOS os contatos, em lotes (api/_lib/status-fila.js): o 1º lote agora, os outros um por minuto.
   try {
-    const r = await fetch(`${EVOLUTION_API_URL}/message/sendStatus/${INSTANCE_NAME}`, {
-      method: 'POST',
-      headers: { apikey: EVOLUTION_API_KEY, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ statusMessage: corpo, ...corpo }),
-    });
-    const dados = await r.json().catch(() => ({}));
-    if (!r.ok) {
-      console.error('[whatsapp-send] sendStatus falhou:', r.status, JSON.stringify(dados).slice(0, 400));
-      res.status(502).json({ error: 'A Evolution não aceitou o status.', detalhe: dados?.response?.message || dados?.message || r.status });
-      return;
-    }
-    res.status(200).json({ ok: true, id: dados?.key?.id || null });
+    const { postarStatusEmLotes } = await import('./_lib/status-fila.js');
+    const r = await postarStatusEmLotes(corpo);
+    if (r.primeiro !== 'ok' && r.lotes <= 1) { res.status(502).json({ error: 'A Evolution não aceitou o status. Tente de novo em instantes.' }); return; }
+    res.status(200).json({ ok: true, total: r.total, lotes: r.lotes });
   } catch (err) {
-    console.error('[whatsapp-send] sendStatus erro:', err?.message || err);
-    res.status(502).json({ error: 'Não foi possível falar com a Evolution.' });
+    console.error('[whatsapp-send] status em lotes:', err?.message || err);
+    res.status(502).json({ error: 'Não foi possível postar o status agora.' });
   }
 }
 
