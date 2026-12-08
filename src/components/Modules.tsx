@@ -12676,7 +12676,7 @@ export const CRMModule = ({ currentCompany, user }: { currentCompany: Company | 
         ) : (
           <>
         {/* Topo: Pesquisar + Filtros + Ordenar + "+" para novo lead */}
-        <div className="bg-slate-900/60 border border-white/10 rounded-2xl p-2 sm:px-3 sm:py-2 flex items-center gap-1.5 sm:gap-2 shadow-sm backdrop-blur-md shrink-0 w-full">
+        <div className="relative z-30 bg-slate-900/60 border border-white/10 rounded-2xl p-2 sm:px-3 sm:py-2 flex items-center gap-1.5 sm:gap-2 shadow-sm backdrop-blur-md shrink-0 w-full">
           {/* Pesquisar (com as 3 últimas pesquisas) */}
           <BuscaFunilCampo
             value={funnelSearchTerm}

@@ -99,10 +99,15 @@ html.scrollable-route body {
 }
 
 /* Proteção global de layout responsivo: impede estouro de largura e quebra palavras longas se necessário */
-*,
-*::before,
-*::after {
-  max-width: 100%;
+/* Em @layer base: classes max-w-* do Tailwind (utilities) vencem esta regra.
+   Menus/painéis flutuantes (absolute/fixed) ficam de fora: "100%" neles seria a largura do botão
+   que os abre, e o texto acabava uma letra por linha (ex.: Filtros e Classificar no celular). */
+@layer base {
+  *:not(.absolute):not(.fixed),
+  *::before,
+  *::after {
+    max-width: 100%;
+  }
 }
 
 /* Evita que textos longos, links, telefones ou descrições esturem a largura de cards ou da tela */
