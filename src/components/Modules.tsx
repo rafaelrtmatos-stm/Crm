@@ -2889,10 +2889,9 @@ export const DashboardModule = ({ user, currentCompany, companies = [], pendingO
               <GlassCard
                 onClick={() => {
                   // Mesmo comportamento do item "Conversas" no menu lateral (ver App.tsx):
-                  // em desktop abre o balão flutuante MessagesSidebarPopup — o MESMO
-                  // componente de chat usado ali —, em vez de navegar pra uma tela separada.
-                  // Em mobile (sem espaço pro balão flutuante) cai na navegação normal.
-                  if (window.innerWidth >= 1024 && setIsMessagePopupOpen) {
+                  // abre o painel MessagesSidebarPopup no PC e no celular (no celular ele
+                  // ocupa a tela toda). Só cai na aba se o painel não estiver disponível.
+                  if (setIsMessagePopupOpen) {
                     setIsMessagePopupOpen(true);
                   } else {
                     setActiveTab?.('messages');
