@@ -4,10 +4,10 @@
 // no aparelho (localStorage), igual ao anel verde/cinza do WhatsApp.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { X, Plus, ChevronLeft, ChevronRight, Image as ImageIcon, Type, Send, Loader2, Reply, Download, Trash2, Eye, MessageCircle } from 'lucide-react';
+import { X, Plus, ChevronLeft, ChevronRight, Image as ImageIcon, Type, Send, Loader2, Reply, Download, Trash2, Eye, MessageCircle, CalendarClock } from 'lucide-react';
 import { supabase } from '../supabase';
 import { cn } from './SharedUI';
-import { showAlert } from '../lib/notify';
+import { showAlert, showConfirm } from '../lib/notify';
 
 export interface StatusItem {
   id: string;
@@ -468,7 +468,168 @@ async function paraJpeg(arquivo: File): Promise<Blob> {
 const CORES = ['#128c7e', '#25d366', '#dc2626', '#7c3aed', '#2563eb', '#ea580c', '#0f172a', '#db2777'];
 
 /** Tela para postar status: texto com cor de fundo, ou imagem/vídeo com legenda. */
-export const PostarStatusModal: React.FC<{ userId: string | undefined; onFechar: () => void; onPostado: () => void }> = ({ userId, onFechar, onPostado }) => {
+// ---------- Agendar status ----------
+export interface StatusAgendado {
+  id: string; quando: string; estado: 'pendente' | 'postando' | 'postado' | 'falhou'; erro?: string | null;
+  st: { tipo: 'text' | 'image' | 'video' | 'audio'; texto?: string; mediaUrl?: string; corFundo?: string | null };
+  total?: number; lotes?: number;
+}
+
+export async function chamarAgendaStatus(userId: string | undefined, corpo: Record<string, any>) {
+  const r = await fetch('/api/whatsapp-send', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'x-user-id': userId || '' },
+    body: JSON.stringify({ statusAgenda: corpo }),
+  });
+  const j = await r.json().catch(() => null);
+  if (!j?.ok) throw new Error(j?.error || 'Falha no agendamento.');
+  return j;
+}
+
+const doisDig = (n: number) => String(n).padStart(2, '0');
+/** "2026-12-10T09:00" (hora local) para o <input type="datetime-local"> */
+export const paraInputLocal = (d: Date) => `${d.getFullYear()}-${doisDig(d.getMonth() + 1)}-${doisDig(d.getDate())}T${doisDig(d.getHours())}:${doisDig(d.getMinutes())}`;
+export const textoQuando = (d: Date) => {
+  const hoje = new Date(); const amanha = new Date(); amanha.setDate(hoje.getDate() + 1);
+  const hora = `${doisDig(d.getHours())}:${doisDig(d.getMinutes())}`;
+  if (d.toDateString() === hoje.toDateString()) return `hoje às ${hora}`;
+  if (d.toDateString() === amanha.toDateString()) return `amanhã às ${hora}`;
+  return `${d.toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit' })} às ${hora}`;
+};
+/** Opções rápidas de horário (só as que ainda não passaram). */
+export function opcoesRapidas(): { rotulo: string; quando: Date }[] {
+  const agora = new Date();
+  const em = (dias: number, h: number, m = 0) => { const d = new Date(); d.setDate(d.getDate() + dias); d.setHours(h, m, 0, 0); return d; };
+  const umaHora = new Date(agora.getTime() + 60 * 60000); umaHora.setMinutes(Math.ceil(umaHora.getMinutes() / 5) * 5, 0, 0);
+  const lista = [
+    { rotulo: 'Daqui a 1 hora', quando: umaHora },
+    { rotulo: 'Hoje às 12:00', quando: em(0, 12) },
+    { rotulo: 'Hoje às 18:00', quando: em(0, 18) },
+    { rotulo: 'Hoje às 20:00', quando: em(0, 20) },
+    { rotulo: 'Amanhã às 9:00', quando: em(1, 9) },
+    { rotulo: 'Amanhã às 12:00', quando: em(1, 12) },
+    { rotulo: 'Amanhã às 18:00', quando: em(1, 18) },
+  ];
+  return lista.filter((o) => o.quando.getTime() > agora.getTime() + 20 * 60000);
+}
+
+/** Escolher o horário: opções rápidas + "Escolher dia e hora". */
+export const EscolherHorario: React.FC<{ valor: Date | null; onMudar: (d: Date | null) => void }> = ({ valor, onMudar }) => {
+  const [livre, setLivre] = useState(false);
+  const rapidas = opcoesRapidas();
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex flex-wrap gap-1.5">
+        {rapidas.map((o) => {
+          const sel = !livre && valor && Math.abs(valor.getTime() - o.quando.getTime()) < 60000;
+          return (
+            <button key={o.rotulo} type="button" onClick={() => { setLivre(false); onMudar(o.quando); }}
+              className={cn('h-8 px-3 rounded-full text-[12px] font-bold cursor-pointer border', sel ? 'bg-emerald-500 text-black border-emerald-500' : 'bg-white/5 text-white/80 border-white/10 hover:bg-white/10')}>
+              {o.rotulo}
+            </button>
+          );
+        })}
+        <button type="button" onClick={() => { setLivre(true); if (!valor) { const d = new Date(Date.now() + 2 * 3600000); d.setMinutes(0, 0, 0); onMudar(d); } }}
+          className={cn('h-8 px-3 rounded-full text-[12px] font-bold cursor-pointer border', livre ? 'bg-emerald-500 text-black border-emerald-500' : 'bg-white/5 text-white/80 border-white/10 hover:bg-white/10')}>
+          Escolher dia e hora
+        </button>
+      </div>
+      {livre && (
+        <input type="datetime-local" value={valor ? paraInputLocal(valor) : ''} min={paraInputLocal(new Date())}
+          onChange={(e) => onMudar(e.target.value ? new Date(e.target.value) : null)}
+          className="h-11 rounded-xl bg-white/5 border border-white/10 px-3 text-white outline-none focus:border-emerald-500 [color-scheme:dark]" />
+      )}
+    </div>
+  );
+};
+
+const ROTULO_ESTADO: Record<StatusAgendado['estado'], { t: string; c: string }> = {
+  pendente: { t: 'Agendado', c: 'bg-sky-500/20 text-sky-300' },
+  postando: { t: 'Postando…', c: 'bg-amber-500/20 text-amber-300' },
+  postado: { t: 'Postado', c: 'bg-emerald-500/20 text-emerald-300' },
+  falhou: { t: 'Falhou', c: 'bg-rose-500/20 text-rose-300' },
+};
+
+/** Miniatura de um status (texto colorido, foto ou vídeo). */
+export const MiniaturaStatus: React.FC<{ st: StatusAgendado['st']; className?: string }> = ({ st, className }) => (
+  st.tipo === 'text'
+    ? <div className={cn('rounded-lg flex items-center justify-center p-1 text-[8px] leading-tight text-white text-center overflow-hidden', className)} style={{ background: st.corFundo || '#128c7e' }}>{(st.texto || '').slice(0, 40)}</div>
+    : st.tipo === 'video'
+      ? <video src={st.mediaUrl} muted playsInline className={cn('rounded-lg object-cover bg-black', className)} />
+      : <img src={st.mediaUrl} alt="" className={cn('rounded-lg object-cover bg-black', className)} />
+);
+
+/** Lista dos status agendados, com Remarcar e Cancelar. */
+export const ListaStatusAgendados: React.FC<{ userId: string | undefined; onFechar: () => void }> = ({ userId, onFechar }) => {
+  const [itens, setItens] = useState<StatusAgendado[] | null>(null);
+  const [erro, setErro] = useState('');
+  const [remarcando, setRemarcando] = useState<string | null>(null);
+  const [novoQuando, setNovoQuando] = useState<Date | null>(null);
+  const carregar = useCallback(() => {
+    chamarAgendaStatus(userId, { acao: 'listar' }).then((j) => setItens(j.itens || [])).catch((e) => setErro(e.message));
+  }, [userId]);
+  useEffect(() => { carregar(); }, [carregar]);
+  const cancelar = async (it: StatusAgendado) => {
+    if (!(await showConfirm('Cancelar este status agendado?'))) return;
+    try { await chamarAgendaStatus(userId, { acao: 'cancelar', id: it.id }); carregar(); } catch (e: any) { showAlert(e.message); }
+  };
+  const salvarRemarcar = async (it: StatusAgendado) => {
+    if (!novoQuando) return;
+    try { await chamarAgendaStatus(userId, { acao: 'alterar', id: it.id, quando: novoQuando.toISOString() }); setRemarcando(null); carregar(); } catch (e: any) { showAlert(e.message); }
+  };
+  const futuros = (itens || []).filter((x) => x.estado !== 'postado' || new Date(x.quando).getTime() > Date.now() - 24 * 3600000);
+  return createPortal(
+    <div className="fixed inset-0 z-[410] bg-black/80 flex items-end sm:items-center justify-center tela-visivel area-segura-modal" onClick={onFechar}>
+      <div className="tema-proprio w-full sm:w-[440px] bg-[#111] border border-white/10 rounded-t-3xl sm:rounded-3xl p-4 flex flex-col gap-3 max-h-[88vh]" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-center justify-between">
+          <h3 className="text-white font-extrabold text-lg flex items-center gap-2"><CalendarClock size={19} /> Status agendados</h3>
+          <button type="button" onClick={onFechar} className="w-9 h-9 rounded-full bg-white/10 text-white flex items-center justify-center cursor-pointer" title="Fechar"><X size={18} /></button>
+        </div>
+        <div className="overflow-y-auto flex flex-col gap-2">
+          {itens === null && !erro && <div className="py-8 flex justify-center"><Loader2 className="animate-spin text-white/60" /></div>}
+          {erro && <p className="text-sm text-rose-400">{erro}</p>}
+          {itens && futuros.length === 0 && <p className="text-sm text-white/55 py-6 text-center">Nenhum status agendado.</p>}
+          {futuros.map((it) => {
+            const est = ROTULO_ESTADO[it.estado] || ROTULO_ESTADO.pendente;
+            const editavel = it.estado === 'pendente' || it.estado === 'falhou';
+            return (
+              <div key={it.id} className="rounded-2xl bg-white/5 border border-white/10 p-2.5 flex flex-col gap-2">
+                <div className="flex items-center gap-3">
+                  <MiniaturaStatus st={it.st} className="w-12 h-14 shrink-0" />
+                  <div className="min-w-0 flex-1">
+                    <div className="text-white font-bold text-[14px] first-letter:uppercase">{textoQuando(new Date(it.quando))}</div>
+                    <div className="text-white/55 text-[12px] truncate">{it.st.texto || (it.st.tipo === 'video' ? 'Vídeo' : 'Foto')}</div>
+                    {it.erro && <div className="text-rose-300 text-[11px]">{it.erro}</div>}
+                  </div>
+                  <span className={cn('px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0', est.c)}>{est.t}</span>
+                </div>
+                {editavel && (remarcando === it.id ? (
+                  <div className="flex flex-col gap-2">
+                    <EscolherHorario valor={novoQuando} onMudar={setNovoQuando} />
+                    <div className="flex justify-end gap-2">
+                      <button type="button" onClick={() => setRemarcando(null)} className="h-9 px-3 rounded-full text-white/70 text-sm font-bold cursor-pointer">Voltar</button>
+                      <button type="button" disabled={!novoQuando} onClick={() => salvarRemarcar(it)} className="h-9 px-4 rounded-full bg-emerald-500 text-black text-sm font-bold cursor-pointer disabled:opacity-50">{it.estado === 'falhou' ? 'Tentar de novo' : 'Salvar horário'}</button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex justify-end gap-2">
+                    <button type="button" onClick={() => { setRemarcando(it.id); setNovoQuando(new Date(it.quando)); }} className="h-8 px-3 rounded-full bg-white/10 text-white text-[12px] font-bold cursor-pointer">{it.estado === 'falhou' ? 'Remarcar / tentar de novo' : 'Remarcar'}</button>
+                    <button type="button" onClick={() => cancelar(it)} className="h-8 px-3 rounded-full bg-rose-600/80 text-white text-[12px] font-bold cursor-pointer">Cancelar</button>
+                  </div>
+                ))}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>,
+    document.body,
+  );
+};
+
+export const PostarStatusModal: React.FC<{ userId: string | undefined; onFechar: () => void; onPostado: () => void; quandoInicial?: Date | null }> = ({ userId, onFechar, onPostado, quandoInicial = null }) => {
+  const [agendar, setAgendar] = useState<boolean>(!!quandoInicial);
+  const [quando, setQuando] = useState<Date | null>(quandoInicial);
+  const [vendoAgendados, setVendoAgendados] = useState(false);
   const [modo, setModo] = useState<'text' | 'midia'>('text');
   const [texto, setTexto] = useState('');
   const [cor, setCor] = useState(CORES[0]);
@@ -490,6 +651,7 @@ export const PostarStatusModal: React.FC<{ userId: string | undefined; onFechar:
     setErro('');
     if (modo === 'text' && !texto.trim()) { setErro('Escreva o texto do status.'); return; }
     if (modo === 'midia' && !arquivo) { setErro('Escolha uma imagem ou um vídeo.'); return; }
+    if (agendar && (!quando || quando.getTime() < Date.now() + 60000)) { setErro('Escolha um horário no futuro.'); return; }
     setEnviando(true);
     try {
       let mediaUrl = '';
@@ -517,6 +679,12 @@ export const PostarStatusModal: React.FC<{ userId: string | undefined; onFechar:
         }
         mediaUrl = supabase.storage.from('whatsapp-media').getPublicUrl(caminho).data.publicUrl;
       }
+      if (agendar && quando) {
+        await chamarAgendaStatus(userId, { acao: 'agendar', quando: quando.toISOString(), st: { tipo, texto: texto.trim(), mediaUrl, corFundo: cor } });
+        showAlert(`Status agendado para ${textoQuando(quando)}. Ele sai sozinho, mesmo com o CRM fechado.`);
+        onPostado();
+        return;
+      }
       const r = await fetch('/api/whatsapp-send', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-user-id': userId || '' },
@@ -536,6 +704,7 @@ export const PostarStatusModal: React.FC<{ userId: string | undefined; onFechar:
       <div className="w-full sm:w-[420px] bg-[#111] border border-white/10 rounded-t-3xl sm:rounded-3xl p-4 flex flex-col gap-3 max-h-[92vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between">
           <h3 className="text-white font-extrabold text-lg">Novo status</h3>
+          <button type="button" onClick={() => setVendoAgendados(true)} className="ml-auto mr-2 h-9 px-3 rounded-full bg-white/10 text-white text-[12px] font-bold flex items-center gap-1.5 cursor-pointer" title="Ver status agendados"><CalendarClock size={15} /> Agendados</button>
           <button type="button" onClick={onFechar} className="w-9 h-9 rounded-full bg-white/10 text-white flex items-center justify-center cursor-pointer" title="Fechar"><X size={18} /></button>
         </div>
 
@@ -569,13 +738,21 @@ export const PostarStatusModal: React.FC<{ userId: string | undefined; onFechar:
           </>
         )}
 
-        <p className="text-[11px] text-white/45">Vai para todos os seus contatos aos poucos (em lotes, um por minuto). Só vê quem tem o seu número salvo. Some sozinho em 24 horas.</p>
+        <div className="flex bg-white/5 rounded-xl p-1">
+          <button type="button" onClick={() => setAgendar(false)} className={cn('flex-1 h-9 rounded-lg text-sm font-bold flex items-center justify-center gap-1.5 cursor-pointer', !agendar ? 'bg-white/15 text-white' : 'text-white/50')}><Send size={14} /> Postar agora</button>
+          <button type="button" onClick={() => { setAgendar(true); if (!quando) setQuando(opcoesRapidas()[0]?.quando || null); }} className={cn('flex-1 h-9 rounded-lg text-sm font-bold flex items-center justify-center gap-1.5 cursor-pointer', agendar ? 'bg-white/15 text-white' : 'text-white/50')}><CalendarClock size={15} /> Agendar</button>
+        </div>
+        {agendar && <EscolherHorario valor={quando} onMudar={setQuando} />}
+
+        <p className="text-[11px] text-white/45">Vai para todos os seus contatos aos poucos (em lotes, um por minuto). Só vê quem tem o seu número salvo. Some sozinho em 24 horas.{agendar ? ' Agendado, sai sozinho na hora marcada, mesmo com o CRM fechado.' : ''}</p>
         {erro && <p className="text-sm text-rose-400">{erro}</p>}
         <button type="button" disabled={enviando} onClick={publicar}
           className="h-12 rounded-xl bg-emerald-500 text-black font-extrabold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60">
-          {enviando ? <Loader2 size={18} className="animate-spin" /> : <Send size={18} />} Publicar status
+          {enviando ? <Loader2 size={18} className="animate-spin" /> : agendar ? <CalendarClock size={18} /> : <Send size={18} />}
+          {agendar ? (quando ? `Agendar para ${textoQuando(quando)}` : 'Agendar status') : 'Publicar status'}
         </button>
       </div>
+      {vendoAgendados && <ListaStatusAgendados userId={userId} onFechar={() => setVendoAgendados(false)} />}
     </div>,
     document.body,
   );
