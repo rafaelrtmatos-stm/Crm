@@ -34,6 +34,12 @@ export function linkDoStatus(node) {
   return { url: /^https?:/i.test(url) ? url : `https://${url}`, titulo: e.title || null, descricao: e.description || null, miniatura };
 }
 
+// Por padrão NÃO guarda foto/vídeo/áudio de status no Supabase (economiza Storage e egress): a faixa busca o
+// arquivo ao vivo na Evolution (/api/whatsapp-media), pelas 24h de vida do status. WA_STATUS_GUARDAR_MIDIA=1
+// volta ao comportamento antigo (baixa e guarda uma cópia no bucket whatsapp-media), útil se a sua Evolution
+// não mantiver os status e eles abrirem vazios.
+const GUARDAR_MIDIA_STATUS = ['1', 'true', 'sim'].includes(String(process.env.WA_STATUS_GUARDAR_MIDIA || '').trim().toLowerCase());
+
 async function baixarMidia(msg, id, tipo) {
   try {
     const r = await fetch(`${EVOLUTION_API_URL}/chat/getBase64FromMediaMessage/${INSTANCE_NAME}`, {
@@ -98,7 +104,9 @@ export async function capturarStatus(msg) {
     const corFundo = typeof cor === 'number' ? `#${(cor >>> 0).toString(16).padStart(8, '0').slice(2)}` : null;
     const ja = await rest(`robozinho_knowledge?company_id=eq.${COMPANY_ID}&tipo=eq.status_wa&titulo=eq.${encodeURIComponent(id)}&select=id&limit=1`).catch(() => []);
     if (ja?.[0]) return;
-    const mediaUrl = tipo === 'text' ? null : await baixarMidia(msg, id, tipo);
+    const mediaUrl = tipo === 'text' ? null
+      : GUARDAR_MIDIA_STATUS ? await baixarMidia(msg, id, tipo)
+      : `/api/whatsapp-media?messageId=${encodeURIComponent(id)}`;
     const item = {
       id, deMim, telefone, nome: deMim ? 'Meu status' : (String(msg?.pushName || '').trim() || null),
       tipo, texto, corFundo, mediaUrl, link: linkDoStatus(node),
