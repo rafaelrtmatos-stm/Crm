@@ -108,18 +108,53 @@ export async function capturarStatus(msg) {
       method: 'POST', headers: { Prefer: 'return=minimal' },
       body: JSON.stringify({ company_id: COMPANY_ID, tipo: 'status_wa', titulo: id, conteudo: '', campos: item, status: 'approved' }),
     });
+    if (Math.random() < 0.05) await limparStatusAntigos(); // ~1 a cada 20 status: limpa mesmo que ninguém abra a faixa
     console.log(`[status-captura] status ${tipo} de ${deMim ? 'mim' : `***${telefone.slice(-4)}`} guardado${mediaUrl ? ' (com mídia)' : ''}`);
   } catch (err) {
     console.warn('[status-captura] erro:', err?.message || err);
   }
 }
 
-/** Status guardados das últimas 24h (e apaga os mais antigos que 2 dias). */
+const PREFIXO_MIDIA_STATUS = `${SUPABASE_URL}/storage/v1/object/public/whatsapp-media/`;
+
+/** Apaga os status com mais de 24h: o ARQUIVO no Storage (foto/vídeo/áudio) e a linha no banco. Também limpa os
+ *  "visto por" com mais de 48h. Nunca lança erro; apaga no máximo 200 por chamada (o resto vai na próxima). */
+export async function limparStatusAntigos() {
+  try {
+    const corte = encodeURIComponent(new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString());
+    const velhos = await rest(`robozinho_knowledge?company_id=eq.${COMPANY_ID}&tipo=eq.status_wa&campos->>criadoEm=lt.${corte}&select=id,campos&limit=200`).catch(() => []);
+    if (velhos?.length) {
+      const caminhos = velhos.map((l) => String(l.campos?.mediaUrl || '')).filter((u) => u.startsWith(PREFIXO_MIDIA_STATUS)).map((u) => decodeURIComponent(u.slice(PREFIXO_MIDIA_STATUS.length)));
+      let arquivosOk = true;
+      if (caminhos.length) {
+        const r = await fetch(`${SUPABASE_URL}/storage/v1/object/whatsapp-media`, {
+          method: 'DELETE',
+          headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${SUPABASE_ANON_KEY}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ prefixes: caminhos }),
+          signal: AbortSignal.timeout(10000),
+        }).catch(() => null);
+        arquivosOk = !!r?.ok;
+        if (!arquivosOk) console.warn('[status-captura] não apagou arquivos do Storage:', r?.status, '(confira a permissão de DELETE no bucket whatsapp-media)');
+      }
+      // Só apaga a linha se o arquivo saiu do Storage (senão perderia o caminho e o arquivo ficaria órfão).
+      if (arquivosOk) {
+        const ids = velhos.map((l) => l.id).join(',');
+        await rest(`robozinho_knowledge?id=in.(${ids})`, { method: 'DELETE', headers: { Prefer: 'return=minimal' } }).catch(() => null);
+        console.log(`[status-captura] limpeza: ${velhos.length} status e ${caminhos.length} arquivos apagados`);
+      }
+    }
+    const corteVisto = encodeURIComponent(new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString());
+    await rest(`robozinho_knowledge?company_id=eq.${COMPANY_ID}&tipo=eq.status_visto&campos->>em=lt.${corteVisto}`, { method: 'DELETE', headers: { Prefer: 'return=minimal' } }).catch(() => null);
+  } catch (err) {
+    console.warn('[status-captura] limpeza:', err?.message || err);
+  }
+}
+
+/** Status guardados das últimas 24h (e apaga os mais antigos, inclusive os arquivos do Storage). */
 export async function statusGuardados() {
   const desde = Date.now() - 24 * 60 * 60 * 1000;
   const linhas = await rest(`robozinho_knowledge?company_id=eq.${COMPANY_ID}&tipo=eq.status_wa&select=campos&order=id.desc&limit=400`).catch(() => []);
-  const velho = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString();
-  rest(`robozinho_knowledge?company_id=eq.${COMPANY_ID}&tipo=eq.status_wa&campos->>criadoEm=lt.${encodeURIComponent(velho)}`, { method: 'DELETE', headers: { Prefer: 'return=minimal' } }).catch(() => null);
+  limparStatusAntigos().catch(() => null);
   return (linhas || []).map((l) => l.campos).filter((c) => c && c.id && new Date(c.criadoEm).getTime() >= desde);
 }
 
