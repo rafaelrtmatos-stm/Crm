@@ -24,7 +24,39 @@ export interface StatusItem {
   ids?: string[]; // ids de todas as cópias (uma por lote)
   postId?: string | null;
   vistos?: { telefone: string; em: string }[]; // quem viu (sem repetir)
+  link?: { url: string; titulo?: string | null; descricao?: string | null; miniatura?: string | null } | null; // prévia do link
 }
+
+/** Texto com os links clicáveis (abre em outra aba). */
+const TextoComLinks: React.FC<{ texto: string }> = ({ texto }) => {
+  const partes = texto.split(/(https?:\/\/[^\s]+|www\.[^\s]+)/gi);
+  return (
+    <>
+      {partes.map((p, k) => (/^(https?:\/\/|www\.)/i.test(p)
+        ? <a key={k} href={/^https?:/i.test(p) ? p : `https://${p}`} target="_blank" rel="noreferrer"
+            onClick={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()}
+            className="relative z-10 underline text-sky-200 break-all">{p}</a>
+        : <React.Fragment key={k}>{p}</React.Fragment>))}
+    </>
+  );
+};
+
+/** Cartão da prévia do link (título, descrição e miniatura que o WhatsApp manda). */
+const PreviaLink: React.FC<{ link: NonNullable<StatusItem['link']> }> = ({ link }) => {
+  let dominio = '';
+  try { dominio = new URL(link.url).hostname.replace(/^www\./, ''); } catch { /* */ }
+  return (
+    <a href={link.url} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()}
+      className="relative z-10 mt-5 w-full max-w-sm flex items-stretch rounded-xl overflow-hidden bg-black/35 text-left text-white hover:bg-black/45">
+      {link.miniatura && <img src={link.miniatura} alt="" className="w-24 object-cover shrink-0" />}
+      <div className="min-w-0 p-3 flex flex-col justify-center gap-0.5">
+        {link.titulo && <div className="font-bold text-[14px] leading-snug line-clamp-2">{link.titulo}</div>}
+        {link.descricao && <div className="text-[12px] text-white/75 leading-snug line-clamp-2">{link.descricao}</div>}
+        <div className="text-[11px] text-white/60 truncate">{dominio || link.url}</div>
+      </div>
+    </a>
+  );
+};
 
 /** Busca a lista de status (já com os meus agrupados). */
 export async function buscarStatusWhatsApp(userId: string): Promise<StatusItem[]> {
@@ -232,7 +264,8 @@ export function useStatusWhatsApp(userId: string | undefined, ativo: boolean, no
   return { grupos, anelPorTelefone, recarregar, marcarVisto, guardar, carregando, removerLocal };
 }
 
-const Bolinha: React.FC<{ rotulo: string; anel: 'novo' | 'visto' | 'meu'; foto?: string | null; onClick: () => void; mais?: boolean; apagado?: boolean }> = ({ rotulo, anel, foto, onClick, mais, apagado }) => (
+const Bolinha: React.FC<{ rotulo: string; anel: 'novo' | 'visto' | 'meu'; foto?: string | null; onClick: () => void; mais?: boolean; onMais?: () => void; apagado?: boolean }> = ({ rotulo, anel, foto, onClick, mais, onMais, apagado }) => (
+  <div className="relative shrink-0">
   <button type="button" onClick={onClick} className="flex flex-col items-center gap-1 w-[62px] shrink-0 cursor-pointer select-none">
     <div className={cn(
       'relative w-[56px] h-[56px] rounded-full flex items-center justify-center',
@@ -244,10 +277,18 @@ const Bolinha: React.FC<{ rotulo: string; anel: 'novo' | 'visto' | 'meu'; foto?:
         ? <img src={foto} alt="" className="w-full h-full rounded-full object-cover" referrerPolicy="no-referrer" />
         : <div className="w-full h-full rounded-full bg-gradient-to-br from-slate-700 to-slate-900 flex items-center justify-center text-white font-bold">{rotulo.charAt(0).toUpperCase()}</div>}
       {apagado && <span className="absolute -right-0.5 -bottom-0.5 w-5 h-5 rounded-full bg-rose-600 border-2 border-black flex items-center justify-center" title="Tem status apagado"><Trash2 size={10} className="text-white" /></span>}
-      {mais && <span className="absolute -right-0.5 -bottom-0.5 w-5 h-5 rounded-full bg-emerald-500 border-2 border-black flex items-center justify-center"><Plus size={12} className="text-black stroke-[3]" /></span>}
+      {mais && !onMais && <span className="absolute -right-0.5 -bottom-0.5 w-5 h-5 rounded-full bg-emerald-500 border-2 border-black flex items-center justify-center"><Plus size={12} className="text-black stroke-[3]" /></span>}
     </div>
     <span className="text-[11px] text-slate-300 truncate max-w-[62px]">{rotulo}</span>
   </button>
+  {/* "+" separado: sempre abre "postar status" (área de toque maior que o desenho) */}
+  {mais && onMais && (
+    <button type="button" onClick={(e) => { e.stopPropagation(); onMais(); }} title="Postar status"
+      className="absolute -right-1.5 top-[26px] w-9 h-9 flex items-center justify-center cursor-pointer">
+      <span className="w-6 h-6 rounded-full bg-emerald-500 border-2 border-black flex items-center justify-center"><Plus size={14} className="text-black stroke-[3]" /></span>
+    </button>
+  )}
+  </div>
 );
 
 /** Faixa no topo das Conversas. */
@@ -259,7 +300,7 @@ export const FaixaStatus: React.FC<{
   onPostar: () => void;
 }> = ({ meu, outros, fotoDoTelefone, onAbrir, onPostar }) => (
   <div className="px-3 pb-3 flex gap-2 overflow-x-auto no-scrollbar bg-black flex-shrink-0">
-    <Bolinha rotulo="Meu status" anel={meu ? 'visto' : 'meu'} mais onClick={() => (meu ? onAbrir(meu) : onPostar())} />
+    <Bolinha rotulo="Meu status" anel={meu ? 'visto' : 'meu'} mais onMais={onPostar} onClick={() => (meu ? onAbrir(meu) : onPostar())} />
     {outros.map((g) => (
       <Bolinha key={g.telefone} rotulo={g.nome.split(' ')[0]} anel={g.temNovo ? 'novo' : 'visto'} foto={fotoDoTelefone(g.telefone)} apagado={g.itens.some((x) => x.apagado)} onClick={() => onAbrir(g)} />
     ))}
@@ -372,8 +413,9 @@ export const VisualizadorStatus: React.FC<{
         onPointerLeave={() => { pausado.current = false; }}
       >
         {atual.tipo === 'text' ? (
-          <div className="w-full h-full flex items-center justify-center p-8" style={{ background: atual.corFundo || '#128c7e' }}>
-            <p className="text-white text-2xl sm:text-3xl font-semibold text-center whitespace-pre-wrap leading-snug">{atual.texto}</p>
+          <div className="w-full h-full flex flex-col items-center justify-center p-8" style={{ background: atual.corFundo || '#128c7e' }}>
+            <p className="text-white text-2xl sm:text-3xl font-semibold text-center whitespace-pre-wrap break-words leading-snug"><TextoComLinks texto={atual.texto || ''} /></p>
+            {atual.link && <PreviaLink link={atual.link} />}
           </div>
         ) : atual.tipo === 'video' ? (
           <video key={atual.id} src={atual.mediaUrl || ''} autoPlay playsInline className="max-w-full max-h-full" />
@@ -390,7 +432,7 @@ export const VisualizadorStatus: React.FC<{
 
       {aviso && <div className="absolute top-24 inset-x-0 mx-auto w-fit px-3 py-1.5 rounded-lg bg-rose-600 text-white text-sm z-20">{aviso}</div>}
       {atual.tipo !== 'text' && atual.texto && (
-        <div className="absolute bottom-20 inset-x-0 px-5 text-center text-white text-[15px] drop-shadow">{atual.texto}</div>
+        <div className="absolute bottom-20 inset-x-0 px-5 text-center text-white text-[15px] drop-shadow z-10"><TextoComLinks texto={atual.texto} /></div>
       )}
       <div className="p-3 pb-[max(12px,env(safe-area-inset-bottom))] flex justify-center items-center gap-3">
         {ehMeu
