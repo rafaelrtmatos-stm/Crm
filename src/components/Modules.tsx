@@ -1030,6 +1030,95 @@ const MessageStatusTicks = ({
   );
 };
 
+// Lista de recibos de um grupo (quem recebeu / quem viu), com o nome vindo da lista de integrantes.
+const recibosDoGrupo = (m: any, participants?: any[]) => {
+  const lista: { nome: string; foto?: string; deliveredAt?: string; readAt?: string }[] = Array.isArray(m?.receipts)
+    ? m.receipts.map((rc: any) => {
+        const dig = String(rc?.phone || '').replace(/\D/g, '');
+        const part = (participants || []).find((p: any) => {
+          const cands = [p?.phoneNumber, p?.phone, typeof p?.id === 'string' ? p.id.split('@')[0] : p?.id];
+          return dig && cands.some((c: any) => String(c || '').replace(/\D/g, '') === dig);
+        });
+        return { nome: part?.name || (dig ? `+${dig}` : 'Participante'), foto: part?.picture || part?.profilePicUrl || part?.photo || undefined, deliveredAt: rc?.deliveredAt, readAt: rc?.readAt };
+      })
+    : [];
+  const ordenar = (a: any, b: any) => String(b || '').localeCompare(String(a || ''));
+  return {
+    leram: lista.filter(r => r.readAt).sort((a, b) => ordenar(a.readAt, b.readAt)),
+    receberam: lista.filter(r => !r.readAt && r.deliveredAt).sort((a, b) => ordenar(a.deliveredAt, b.deliveredAt)),
+  };
+};
+
+// "Dados da mensagem" (igual ao WhatsApp): LIDA POR / ENTREGUE PARA. Tela cheia, pensada para o celular.
+const DadosMensagemSheet = ({ m, isGroup, participants, onClose }: { m: any; isGroup?: boolean; participants?: any[]; onClose: () => void }) => {
+  const { leram, receberam } = recibosDoGrupo(m, participants);
+  const rawStatus = String(m?.deliveryStatus || m?.delivery_status || '').toLowerCase();
+  const lida = rawStatus === 'read' || rawStatus === 'played' || rawStatus === 'viewed' || Boolean(m?.readAt || m?.read_at);
+  const entregue = lida || rawStatus === 'delivered' || rawStatus === 'delivery_ack' || rawStatus === 'received' || Boolean(m?.deliveredAt || m?.delivered_at);
+  const dataCriada = parseMsgDate(m?.createdAt || m?.created_at || m?.timestamp);
+  const texto = m?.text || m?.transcription?.text || m?.fileName || (m?.mediaContentType ? `[${m.mediaContentType}]` : '');
+  const Linha = ({ nome, foto, quando }: { nome: string; foto?: string; quando?: string }) => (
+    <div className="flex items-center gap-3 px-3 py-2.5 border-b border-white/5 last:border-b-0">
+      {foto
+        ? <img src={foto} alt="" className="w-10 h-10 rounded-full object-cover shrink-0" />
+        : <div className="w-10 h-10 rounded-full bg-sky-900/60 text-sky-300 flex items-center justify-center text-sm font-black shrink-0">{(nome.replace(/\D/g, '') === nome.replace(/^\+/, '') ? '+' : nome.trim().charAt(0).toUpperCase()) || '?'}</div>}
+      <span className="flex-1 min-w-0 truncate text-[15px] text-white">{nome}</span>
+      <span className="text-[12px] text-white/50 shrink-0 whitespace-nowrap">{quando || '—'}</span>
+    </div>
+  );
+  const Secao = ({ titulo, azul, vazio, children }: { titulo: string; azul?: boolean; vazio?: string; children?: React.ReactNode }) => (
+    <div className="px-4 pt-5">
+      <p className={cn("flex items-center gap-2 text-[12px] font-bold uppercase tracking-wider mb-2", azul ? "text-[#34B7F1]" : "text-white/50")}>
+        <CheckCheck size={18} strokeWidth={2.5} /> {titulo}
+      </p>
+      <div className="bg-white/[0.06] rounded-2xl overflow-hidden">
+        {children || <p className="px-4 py-3 text-[13px] text-white/40">{vazio || '—'}</p>}
+      </div>
+    </div>
+  );
+  return createPortal(
+    <div className="fixed inset-0 z-[100000] bg-[#0b0f12] text-white flex flex-col overflow-y-auto animate-in fade-in duration-150" onClick={(e) => e.stopPropagation()}>
+      <div className="sticky top-0 z-10 flex items-center gap-3 px-3 py-3 bg-[#0b0f12]/95 backdrop-blur border-b border-white/10">
+        <button type="button" onClick={onClose} aria-label="Voltar" className="w-10 h-10 rounded-full bg-white/10 active:bg-white/20 flex items-center justify-center shrink-0">
+          <ArrowLeft size={20} />
+        </button>
+        <h2 className="flex-1 text-center text-[17px] font-bold pr-10">Dados da mensagem</h2>
+      </div>
+      <div className="px-4 pt-4">
+        {dataCriada && <p className="text-center text-[11px] text-white/50 mb-2">{formatWhatsAppStatusDate(dataCriada)}</p>}
+        <div className="ml-auto max-w-[85%] bg-emerald-900/70 rounded-2xl rounded-br-none px-3 py-2 text-[14px] break-words whitespace-pre-wrap">
+          {texto || 'Mensagem'}
+          <span className="block text-right text-[10px] text-white/50 mt-0.5">{dataCriada ? safeFormat(dataCriada, 'HH:mm') : ''}</span>
+        </div>
+      </div>
+      {isGroup ? (
+        <>
+          <Secao titulo="Lida por" azul vazio="Ninguém com a confirmação de leitura ligada leu ainda.">
+            {leram.length > 0 && leram.map((r, i) => <Linha key={`l-${i}`} nome={r.nome} foto={r.foto} quando={formatWhatsAppStatusDate(r.readAt)} />)}
+          </Secao>
+          <Secao titulo="Entregue para" vazio={leram.length > 0 ? 'Todos já leram.' : 'Nenhuma entrega registrada ainda.'}>
+            {receberam.length > 0 && receberam.map((r, i) => <Linha key={`e-${i}`} nome={r.nome} foto={r.foto} quando={formatWhatsAppStatusDate(r.deliveredAt)} />)}
+          </Secao>
+          <p className="px-5 pt-4 pb-8 text-[11px] text-white/35 leading-snug">
+            Só aparecem as pessoas que estão com a confirmação de leitura ligada no WhatsApp. Vale para mensagens enviadas depois que o recurso foi ativado.
+          </p>
+        </>
+      ) : (
+        <>
+          <Secao titulo="Lida" azul vazio="Ainda não foi lida.">
+            {lida && <Linha nome="Cliente" quando={formatWhatsAppStatusDate(m?.readAt || m?.read_at) || '—'} />}
+          </Secao>
+          <Secao titulo="Entregue" vazio="Ainda não foi entregue.">
+            {entregue && <Linha nome="Cliente" quando={formatWhatsAppStatusDate(m?.deliveredAt || m?.delivered_at) || formatWhatsAppStatusDate(dataCriada) || '—'} />}
+          </Secao>
+          <div className="pb-8" />
+        </>
+      )}
+    </div>,
+    document.body
+  );
+};
+
 // Conversas cujas mensagens antigas ja tiveram os tiques buscados na Evolution nesta sessao (1 vez por conversa).
 const tiquesBackfillFeitoPhones = new Set<string>();
 
@@ -8236,6 +8325,8 @@ export const ChatPanel = ({
   // "Segurar a mensagem" no celular abre o menu dela (ver onTouchStart na bolha)
   const seguraRef = useRef<{ x: number; y: number; timer: number } | null>(null);
   const [menuSegurado, setMenuSegurado] = useState<{ id: string; n: number } | null>(null);
+  // "Dados da mensagem" (quem recebeu / quem viu), aberto pelo menu de segurar a mensagem
+  const [dadosMsgId, setDadosMsgId] = useState<string | null>(null);
 
   const handleDeleteWaMessage = async (m: any) => {
     if (!(await showConfirm('Apagar esta mensagem para todos? O cliente vai deixar de vê-la no WhatsApp.'))) return;
@@ -8582,6 +8673,12 @@ export const ChatPanel = ({
               </div>,
               document.body
             )}
+            {dadosMsgId && (() => {
+              const mDados = messages.find((x: any) => String(x.id) === dadosMsgId);
+              return mDados ? (
+                <DadosMensagemSheet m={mDados} isGroup={isGroup} participants={groupParticipants} onClose={() => setDadosMsgId(null)} />
+              ) : null;
+            })()}
             {forwardingMessage && (
               <ForwardMessageModal
                 isOpen={!!forwardingMessage}
@@ -9376,6 +9473,7 @@ export const ChatPanel = ({
                              isStickerSaved={isStickerSalva(m.mediaUrl)}
                              onSaveSticker={() => handleSaveStickerFromMessage(m)}
                              onForward={!isApagada ? () => setForwardingMessage(m) : undefined}
+                             onDados={isOutgoing && !m.isNote && !isApagada ? () => setDadosMsgId(String(m.id)) : undefined}
                              onSelect={!isApagada && !selectionMode ? () => { setSelectionMode(true); setSelectedMsgIds(new Set([String(m.id)])); } : undefined}
                              onPin={!isApagada && !m.isNote ? () => alternarFixarMensagem(m) : undefined}
                              isPinned={ehAFixada(m)}

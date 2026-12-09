@@ -50,7 +50,8 @@ import {
   FileText,
   Mic,
   Download,
-  Smile
+  Smile,
+  Info
 } from 'lucide-react';
 import { Badge, Button, cn, AvatarPhoto } from './SharedUI';
 import { format } from 'date-fns';
@@ -357,6 +358,7 @@ export const MessageHoverActions = ({
   onDelete,
   onQuote,
   onForward,
+  onDados,
   onSelect,
   onPin,
   isPinned = false,
@@ -381,6 +383,8 @@ export const MessageHoverActions = ({
   onDelete?: () => void;
   onQuote?: (quoteText: string) => void;
   onForward?: () => void;
+  /** Abre "Dados da mensagem" (quem recebeu / quem viu) -- só mensagens enviadas por nós. */
+  onDados?: () => void;
   /** Entra no modo "Selecionar mensagens" já com esta mensagem marcada. */
   onSelect?: () => void;
   /** Fixar / desafixar esta mensagem no topo da conversa. */
@@ -700,6 +704,17 @@ export const MessageHoverActions = ({
                 >
                   <span className="text-white/90">Encaminhar</span>
                   <Forward size={16} className="text-white/50" />
+                </button>
+              )}
+
+              {onDados && (
+                <button
+                  type="button"
+                  onClick={() => { onDados(); setIsActionSheetOpen(false); }}
+                  className="w-full px-4 py-3 flex items-center justify-between gap-6 whitespace-nowrap hover:bg-white/5 active:bg-white/10 transition-colors text-left"
+                >
+                  <span className="text-white/90">Dados</span>
+                  <Info size={16} className="text-white/50" />
                 </button>
               )}
 
