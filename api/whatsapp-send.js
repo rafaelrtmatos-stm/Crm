@@ -282,13 +282,18 @@ export default async function handler(req, res) {
     const nomeArquivo = (typeof fileName === 'string' && fileName.trim()) ? fileName.trim().slice(0, 200) : undefined;
     const isQuotingImage = quotedMediaType === 'image' || !!quotedMediaUrl;
     const enviarPara = async (remoteJid) => {
+    // Resposta a um STATUS (story): o WhatsApp quer a chave do status (status@broadcast + quem postou).
+    const ehRespostaStatus = quotedSender === 'STATUS';
     const quotedPayload = quotedMessageId ? {
       key: {
         id: quotedMessageId,
-        remoteJid,
+        remoteJid: ehRespostaStatus ? 'status@broadcast' : remoteJid,
         fromMe: quotedSender === 'Você',
+        ...(ehRespostaStatus ? { participant: remoteJid } : {}),
       },
-      message: isQuotingImage ? {
+      message: (ehRespostaStatus && quotedMediaType === 'video') ? {
+        videoMessage: { caption: quotedText || '🎥 Vídeo', mimetype: 'video/mp4' },
+      } : isQuotingImage ? {
         imageMessage: {
           caption: quotedText || '📷 Foto',
           mimetype: 'image/jpeg',

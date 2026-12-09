@@ -1,6 +1,7 @@
 import { ModoConversaSelector } from './robozinho/ModoConversaSelector';
 import { VisualizadorStatus, buscarStatusWhatsApp, apagarMeuStatus, type GrupoStatus } from './StatusWhatsApp';
 import { ReacoesLista } from './ReacoesLista';
+import { EVENTO_RESPOSTA_STATUS, pegarRespostaPendente, mesmoTelefone, type RespostaStatus } from '../lib/respostaStatus';
 import { GerenciarFunis } from './GerenciarFunis';
 import { CartaoLocalizacao, CartaoContatos, lerLocalizacao, lerContatos } from './CartaoMensagemEspecial';
 import { lerMensagemFixada, definirMensagemFixada, chaveFixar, type MensagemFixada } from '../lib/fixados';
@@ -6340,6 +6341,30 @@ export const ChatPanel = ({
     }, 50);
   };
 
+  // Respondeu a um STATUS (story) pelo visualizador: abre aqui a caixa "Respondendo ao status" (igual ao WhatsApp).
+  useEffect(() => {
+    if (!conversation?.phone) return;
+    const aplicar = (r: RespostaStatus) => {
+      const comMidia = r.tipo === 'image' || r.tipo === 'video';
+      setReplyingToMessage({
+        id: r.id, whatsappMessageId: r.id, text: r.texto, senderName: r.nome, direction: 'incoming',
+        isStatusReply: true, statusTipo: r.tipo,
+        mediaUrl: comMidia ? `/api/whatsapp-media?messageId=${encodeURIComponent(r.id)}` : undefined,
+      });
+      setTimeout(() => chatInputRef.current?.focus(), 150);
+    };
+    const jaPedida = pegarRespostaPendente(conversation.phone);
+    if (jaPedida) aplicar(jaPedida);
+    const ouvir = (e: Event) => {
+      const alvo = (e as CustomEvent).detail as RespostaStatus | undefined;
+      if (!alvo || !mesmoTelefone(alvo.telefone, conversation.phone || '')) return;
+      const r = pegarRespostaPendente(conversation.phone || '');
+      if (r) aplicar(r);
+    };
+    window.addEventListener(EVENTO_RESPOSTA_STATUS, ouvir);
+    return () => window.removeEventListener(EVENTO_RESPOSTA_STATUS, ouvir);
+  }, [conversation?.phone]);
+
   // Auto-crescimento dinâmico do campo de mensagem estilo WhatsApp:
   // Expande de forma suave de 1 até 8 linhas (~176px) conforme o texto é digitado, ativando rolagem apenas após a 8ª linha
   useEffect(() => {
@@ -8151,10 +8176,18 @@ export const ChatPanel = ({
       // um "Reenviar" pro atendente tentar de novo, sem digitar tudo outra vez.
       const canal = (conversation.sourceType || conversation.channel || 'WhatsApp');
       if (canal === 'WhatsApp' && conversation.phone) {
-        const quoteMediaUrl = currentReplying?.mediaUrl || undefined;
-        const quoteMediaType = (currentReplying?.mediaContentType === 'image' || currentReplying?.contentType === 'image' || isImageUrl(currentReplying?.mediaUrl)) ? 'image' : undefined;
-        const quoteText = currentReplying ? (currentReplying.text || (quoteMediaType === 'image' ? '📷 Foto' : (currentReplying.fileName || 'Mensagem'))) : undefined;
-        const quoteSender = currentReplying ? (currentReplying.direction === 'outgoing' ? 'Você' : (currentReplying.senderName || conversation.name || 'Cliente')) : undefined;
+        // Resposta a STATUS: cita o status (quotedSender 'STATUS'), sem URL da midia (o chat mostra a miniatura pelo id).
+        const ehRespostaStatus = !!currentReplying?.isStatusReply;
+        const quoteMediaUrl = ehRespostaStatus ? undefined : (currentReplying?.mediaUrl || undefined);
+        const quoteMediaType = ehRespostaStatus
+          ? ((currentReplying.statusTipo === 'image' || currentReplying.statusTipo === 'video') ? currentReplying.statusTipo : undefined)
+          : ((currentReplying?.mediaContentType === 'image' || currentReplying?.contentType === 'image' || isImageUrl(currentReplying?.mediaUrl)) ? 'image' : undefined);
+        const quoteText = currentReplying
+          ? (ehRespostaStatus
+            ? (currentReplying.text || (quoteMediaType === 'image' ? '📷 Foto' : quoteMediaType === 'video' ? '🎥 Vídeo' : 'Status'))
+            : (currentReplying.text || (quoteMediaType === 'image' ? '📷 Foto' : (currentReplying.fileName || 'Mensagem'))))
+          : undefined;
+        const quoteSender = currentReplying ? (ehRespostaStatus ? 'STATUS' : (currentReplying.direction === 'outgoing' ? 'Você' : (currentReplying.senderName || conversation.name || 'Cliente'))) : undefined;
         const quoteMessageId = currentReplying?.whatsappMessageId || currentReplying?.id || undefined;
 
         let respData: any = {};
@@ -10429,12 +10462,19 @@ export const ChatPanel = ({
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider text-red-400">
                         <Reply size={12} className="rotate-180 shrink-0" />
-                        <span>Respondendo a {replyingToMessage.direction === 'outgoing' ? 'Você' : (replyingToMessage.senderName || conversation.name || 'Cliente')}</span>
+                        <span>{replyingToMessage.isStatusReply ? `Respondendo ao status de ${replyingToMessage.senderName || conversation.name || 'cliente'}` : `Respondendo a ${replyingToMessage.direction === 'outgoing' ? 'Você' : (replyingToMessage.senderName || conversation.name || 'Cliente')}`}</span>
                       </div>
                       <p className="text-xs text-white/80 truncate mt-0.5 font-medium">
-                        {replyingToMessage.text || replyingToMessage.fileName || (replyingToMessage.mediaContentType ? `[${replyingToMessage.mediaContentType}]` : 'Mensagem')}
+                        {replyingToMessage.isStatusReply
+                          ? (replyingToMessage.text || (replyingToMessage.statusTipo === 'image' ? '📷 Foto' : replyingToMessage.statusTipo === 'video' ? '🎥 Vídeo' : 'Status'))
+                          : (replyingToMessage.text || replyingToMessage.fileName || (replyingToMessage.mediaContentType ? `[${replyingToMessage.mediaContentType}]` : 'Mensagem'))}
                       </p>
                     </div>
+                    {replyingToMessage.isStatusReply && replyingToMessage.mediaUrl && (
+                      <img src={replyingToMessage.mediaUrl} alt="Status" loading="lazy" decoding="async"
+                        className="w-11 h-11 object-cover rounded-lg border border-white/15 shrink-0"
+                        onError={(e) => { (e.currentTarget as HTMLElement).style.display = 'none'; }} />
+                    )}
                     <button
                       type="button"
                       onClick={() => setReplyingToMessage(null)}

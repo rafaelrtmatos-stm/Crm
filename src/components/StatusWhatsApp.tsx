@@ -313,7 +313,7 @@ export const VisualizadorStatus: React.FC<{
   onFechar: () => void;
   onVisto: (ids: string[]) => void;
   onGuardar?: (item: StatusItem) => void;
-  onResponder?: (g: GrupoStatus) => void;
+  onResponder?: (g: GrupoStatus, item?: StatusItem) => void;
   onPostarNovo?: () => void;
   /** Meu status: apagar para todos (todas as cópias). */
   onApagar?: (item: StatusItem) => Promise<void>;
@@ -442,7 +442,7 @@ export const VisualizadorStatus: React.FC<{
             </button>
             {onPostarNovo && <button type="button" onClick={onPostarNovo} className="h-11 px-5 rounded-full bg-emerald-500 text-black font-bold flex items-center gap-2 cursor-pointer"><Plus size={18} /> Novo</button>}
           </>
-          : onResponder && <button type="button" onClick={() => onResponder(grupo)} className="h-11 px-5 rounded-full bg-white/15 text-white font-bold flex items-center gap-2 cursor-pointer"><Reply size={18} /> Responder</button>}
+          : onResponder && <button type="button" onClick={() => onResponder(grupo, atual)} className="h-11 px-5 rounded-full bg-white/15 text-white font-bold flex items-center gap-2 cursor-pointer"><Reply size={18} /> Responder</button>}
       </div>
 
       {vendoQuemViu && (

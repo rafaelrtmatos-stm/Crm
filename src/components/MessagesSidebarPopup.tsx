@@ -11,7 +11,8 @@ import { cn, Button, AvatarPhoto } from './SharedUI';
 import { NovaConversaModal, type ContatoConversa } from './NovaConversaModal';
 import { lerConversasFixadas, definirConversaFixada, chaveFixar } from '../lib/fixados';
 import { showAlert } from '../lib/notify';
-import { useStatusWhatsApp, FaixaStatus, VisualizadorStatus, PostarStatusModal, ultimos8, apagarMeuStatus, type GrupoStatus } from './StatusWhatsApp';
+import { useStatusWhatsApp, FaixaStatus, VisualizadorStatus, PostarStatusModal, ultimos8, apagarMeuStatus, type GrupoStatus, type StatusItem } from './StatusWhatsApp';
+import { pedirRespostaStatus } from '../lib/respostaStatus';
 import {
   Search, RefreshCw, Clock, CheckCircle2, X, Instagram, Facebook, Send, Mail, MessageCircle, Globe,
   MoreVertical, MoreHorizontal, CirclePlus, VolumeX, CheckSquare, Check, Archive, Trash2, Flag, MailOpen, GitMerge, ArrowUp, ArrowDown,
@@ -713,8 +714,10 @@ export const MessagesSidebarPopup: React.FC<MessagesSidebarPopupProps> = ({
   const statusWA = useStatusWhatsApp(user?.id, isOpen, nomeDoTelefone);
   const [statusAberto, setStatusAberto] = useState<GrupoStatus | null>(null);
   const [postandoStatus, setPostandoStatus] = useState(false);
-  const responderStatus = (g: GrupoStatus) => {
+  const responderStatus = (g: GrupoStatus, item?: StatusItem) => {
     setStatusAberto(null);
+    // Abre a conversa com a caixa "Respondendo ao status" em cima do campo de mensagem (igual ao WhatsApp).
+    if (item && !item.deMim) pedirRespostaStatus({ id: item.id, telefone: g.telefone, nome: g.nome || '', tipo: item.tipo, texto: item.texto || '' });
     const lead = leadPorFinal.get(ultimos8(g.telefone));
     if (lead) handleSelectLead(lead); else iniciarConversaCom(g.telefone, g.nome.startsWith('+') ? '' : g.nome);
   };
