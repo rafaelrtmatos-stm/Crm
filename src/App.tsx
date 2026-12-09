@@ -1844,6 +1844,15 @@ export default function App() {
       window.removeEventListener('focus', aoVoltar);
     };
   }, []);
+  // Qualquer tela pode pedir para abrir uma conversa: window.dispatchEvent(new CustomEvent('crm-abrir-conversa', { detail: { telefone, nome } }))
+  useEffect(() => {
+    const abrir = (e: Event) => {
+      const d = (e as CustomEvent).detail || {};
+      if (d.telefone) openWhatsAppChat(String(d.telefone), String(d.nome || ''));
+    };
+    window.addEventListener('crm-abrir-conversa', abrir);
+    return () => window.removeEventListener('crm-abrir-conversa', abrir);
+  });
   // CRM aberto pelo toque numa notificação push com o CRM fechado (public/sw.js abre /?conversa=telefone).
   useEffect(() => {
     if (!user?.id) return;
