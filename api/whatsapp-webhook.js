@@ -519,12 +519,12 @@ async function registrarEdicaoMensagem(whatsappMessageId, textoNovo, editadoPor)
 // Reação de alguém numa mensagem: guarda em crm_messages.versions ({type:'reactions', list}). Cada pessoa
 // tem uma reação só (identificada pelo telefone; nas antigas, pelo nome). Várias reações chegam juntas em
 // grupo: depois de gravar confere se ficou gravado e tenta de novo, para uma não apagar a outra.
-async function registrarReacaoMensagem(whatsappMessageId, emoji, quemReagiu, ehMinha, telefone = '') {
+async function registrarReacaoMensagem(whatsappMessageId, emoji, quemReagiu, ehMinha, telefone = '', jid = '') {
   const headers = { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${SUPABASE_ANON_KEY}` };
   const emojiReaction = typeof emoji === 'string' ? emoji.trim() : '';
   const mesmaPessoa = (r) => (ehMinha
     ? r.fromMe === true
-    : r.fromMe !== true && (telefone && r.phone ? r.phone === telefone : r.sender === quemReagiu));
+    : r.fromMe !== true && (telefone && r.phone ? r.phone === telefone : jid && r.jid ? r.jid === jid : r.sender === quemReagiu));
   const buscar = async () => {
     const resp = await fetch(
       `${SUPABASE_URL}/rest/v1/crm_messages?company_id=eq.${COMPANY_ID}&whatsapp_message_id=eq.${encodeURIComponent(whatsappMessageId)}&select=id,versions`,
@@ -549,7 +549,7 @@ async function registrarReacaoMensagem(whatsappMessageId, emoji, quemReagiu, ehM
         if (indexExistente < 0) return;
         lista.splice(indexExistente, 1);
       } else {
-        const novaReacao = { emoji: emojiReaction, sender: quemReagiu, fromMe: ehMinha, at: new Date().toISOString(), ...(telefone ? { phone: telefone } : {}) };
+        const novaReacao = { emoji: emojiReaction, sender: quemReagiu, fromMe: ehMinha, at: new Date().toISOString(), ...(telefone ? { phone: telefone } : {}), ...(jid ? { jid } : {}) };
         if (indexExistente >= 0) lista[indexExistente] = novaReacao;
         else lista.push(novaReacao);
       }
@@ -658,6 +658,7 @@ export default async function handler(req, res) {
           // Telefone de quem reagiu (grupo: participant; conversa: o próprio contato). Código @lid: troca
           // pelo telefone quando vier junto ou o CRM já aprendeu.
           let telReacao = '';
+          let jidReacao = '';
           if (!msg?.key?.fromMe) {
             const remoto = String(msg?.key?.remoteJid || '');
             const ehGrupoReacao = remoto.endsWith('@g.us');
@@ -672,9 +673,10 @@ export default async function handler(req, res) {
               }
             }
             telReacao = jid.endsWith('@lid') ? '' : jid.replace(/@.*$/, '').replace(/\D/g, '');
+            jidReacao = jid; // sem telefone: o código @lid serve para achar a pessoa na lista do grupo
           }
           if (targetId) {
-            waitUntil(registrarReacaoMensagem(targetId, emoji, quem, !!msg?.key?.fromMe, telReacao));
+            waitUntil(registrarReacaoMensagem(targetId, emoji, quem, !!msg?.key?.fromMe, telReacao, jidReacao));
           }
           continue;
         }

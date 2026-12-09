@@ -11431,6 +11431,17 @@ export const ChatPanel = ({
           onFechar={() => setReacoesAbertas(null)}
           onRemoverMinha={() => handleReactMessage(reacoesAbertas.m, '')}
           buscarFoto={(tel) => buscarFotoRemetente(tel, user?.id)}
+          telefoneDe={(r) => {
+            // Conversa individual: quem reagiu é o próprio contato.
+            if (!isGroup) return String(conversation.phone || '').replace(/\D/g, '') || null;
+            // Grupo: pelo código @lid, ou pelo nome, na lista de participantes.
+            const parts = groupParticipants || [];
+            const porJid = r.jid ? parts.find((x: any) => String(x?.id || '') === r.jid) : null;
+            const nome = String(r.sender || '').trim().toLowerCase();
+            const porNome = !porJid && nome && nome !== 'cliente' ? parts.filter((x: any) => String(x?.name || '').trim().toLowerCase() === nome) : [];
+            const achado = porJid || (porNome.length === 1 ? porNome[0] : null);
+            return achado?.phoneNumber ? String(achado.phoneNumber) : null;
+          }}
           nomeDoTelefone={(tel) => {
             const dig = String(tel).replace(/\D/g, '');
             if (!isGroup) return dig.slice(-8) === String(conversation.phone || '').replace(/\D/g, '').slice(-8) ? (conversation.name || null) : null;
@@ -11453,6 +11464,8 @@ export const ChatPanel = ({
           onFechar={() => setStatusCitado(null)}
           onVisto={() => {}}
           onApagar={statusCitado.telefone === 'eu' && user?.id ? async (item) => { await apagarMeuStatus(user.id, item); } : undefined}
+          onConversar={(tel, nome) => { setStatusCitado(null); handleOpenChatWithPhone(tel, nome); }}
+          fotoDoTelefone={(tel) => fotosRemetenteCache.get(tel) ?? null}
         />
       )}
       {notaNaConversa && (

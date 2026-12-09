@@ -5,7 +5,7 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 're
 import { createPortal } from 'react-dom';
 import { cn } from './SharedUI';
 
-export interface Reacao { emoji: string; sender?: string; fromMe?: boolean; phone?: string; at?: string }
+export interface Reacao { emoji: string; sender?: string; fromMe?: boolean; phone?: string; jid?: string; at?: string }
 
 const Foto: React.FC<{ phone?: string; rotulo: string; buscarFoto?: (phone: string) => Promise<string | null> }> = ({ phone, rotulo, buscarFoto }) => {
   const [foto, setFoto] = useState<string | null>(null);
@@ -31,7 +31,9 @@ export const ReacoesLista: React.FC<{
   onAbrirConversa?: (phone: string, nome: string) => void;
   nomeDoTelefone?: (phone: string) => string | null;
   buscarFoto?: (phone: string) => Promise<string | null>;
-}> = ({ reacoes, ancora, onFechar, onRemoverMinha, onAbrirConversa, nomeDoTelefone, buscarFoto }) => {
+  /** Telefone de quem reagiu quando a reação não trouxe (antigas, ou só com o código @lid): procura no grupo. */
+  telefoneDe?: (r: Reacao) => string | null;
+}> = ({ reacoes, ancora, onFechar, onRemoverMinha, onAbrirConversa, nomeDoTelefone, buscarFoto, telefoneDe }) => {
   const [aba, setAba] = useState<string>('todas');
   const caixa = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ top: number; left: number }>({ top: -9999, left: -9999 });
@@ -87,7 +89,8 @@ export const ReacoesLista: React.FC<{
           ))}
         </div>
         <div className="max-h-[300px] overflow-y-auto py-1">
-          {visiveis.map((r, k) => {
+          {visiveis.map((r0, k) => {
+            const r = r0.fromMe || r0.phone ? r0 : { ...r0, phone: telefoneDe?.(r0) || undefined };
             const nome = r.fromMe ? 'Você' : ((r.phone && nomeDoTelefone?.(r.phone)) || r.sender || (r.phone ? `+${r.phone}` : 'Contato'));
             const podeAbrir = !r.fromMe && !!r.phone && !!onAbrirConversa;
             const podeRemover = !!r.fromMe && !!onRemoverMinha;
