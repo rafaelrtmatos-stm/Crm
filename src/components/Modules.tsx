@@ -2,6 +2,7 @@ import { ModoConversaSelector } from './robozinho/ModoConversaSelector';
 import { VisualizadorStatus, buscarStatusWhatsApp, apagarMeuStatus, type GrupoStatus } from './StatusWhatsApp';
 import { ReacoesLista } from './ReacoesLista';
 import { AgendaCentral } from './AgendaCentral';
+import { GerenciarFunis } from './GerenciarFunis';
 import { CartaoLocalizacao, CartaoContatos, lerLocalizacao, lerContatos } from './CartaoMensagemEspecial';
 import { lerMensagemFixada, definirMensagemFixada, chaveFixar, type MensagemFixada } from '../lib/fixados';
 import { AcoesTarefa } from './AcoesTarefa';
@@ -33920,28 +33921,22 @@ export const SettingsModule = ({ currentCompany, user }: { currentCompany: Compa
                    <h3 className="text-xl font-bold text-white tracking-tight italic uppercase">Automações de Entrada</h3>
                    <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
                       <div className="space-y-4">
-                         <p className="text-[10px] font-black uppercase text-white/30 tracking-widest">Funil Principal de Mensagens</p>
-                         <div className="space-y-2">
-                           {funnels.map(f => (
-                             <button
-                               key={f.id}
-                               onClick={() => setSelectedFunnel(f.id)}
-                               className={cn(
-                                 "w-full p-4 rounded-2xl border text-left transition-all",
-                                 selectedFunnel === f.id ? "bg-primary-500 border-primary-400 text-slate-900" : "bg-white/5 border-white/5 text-white/60 hover:bg-white/10"
-                               )}
-                             >
-                                <p className="font-bold uppercase tracking-tight text-xs">{f.name}</p>
-                             </button>
-                           ))}
-                         </div>
+                         <p className="text-[10px] font-black uppercase text-white/30 tracking-widest">Funis (★ = principal, onde entram as novas conversas)</p>
+                         <GerenciarFunis
+                           funnels={funnels}
+                           podeEditar={!!user?.isAdmin}
+                           onRecarregar={() => {
+                             supabase.from('funnels').select('*').eq('company_id', 'rafa-arts').order('is_default', { ascending: false }).order('created_at', { ascending: true })
+                               .then(({ data }) => setFunnels((data || []).map(mapFunnelRow)));
+                           }}
+                         />
                       </div>
                       <div className="bg-white/5 p-6 rounded-[32px] border border-white/5 space-y-4">
                          <div className="w-10 h-10 rounded-2xl bg-amber-500/20 text-amber-500 flex items-center justify-center">
                             <Zap size={20} />
                          </div>
                          <h4 className="font-bold text-white text-sm">Regra de Lead Automático</h4>
-                         <p className="text-xs text-white/40 leading-relaxed">Toda nova mensagem recebida criará automaticamente um Lead na primeira etapa do funil selecionado ao lado.</p>
+                         <p className="text-xs text-white/40 leading-relaxed">Toda nova mensagem recebida criará automaticamente um Lead na primeira etapa do funil principal (★).</p>
                          <div className="pt-4 flex items-center gap-3">
                             <div className="w-3 h-3 rounded-full bg-emerald-500 animate-pulse" />
                             <span className="text-[10px] font-black uppercase text-emerald-400 tracking-widest">Ativo e Monitorando</span>
