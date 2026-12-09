@@ -40,6 +40,11 @@ export const config = { maxDuration: 60 };
 // direto pra essa URL sem saber o segredo.
 const WEBHOOK_SECRET = EVOLUTION_WEBHOOK_SECRET;
 
+// WA_IGNORAR_STATUS=1 (variável da Vercel): descarta TODO evento de status@broadcast (stories dos contatos e
+// "visto por") logo na entrada do webhook — sem gravar no Supabase e sem baixar mídia na Evolution. Serve para
+// aliviar a fila quando muita gente posta status. Desligado (padrão) = comportamento de sempre (faixa de status).
+const IGNORAR_STATUS = ['1', 'true', 'sim'].includes(String(process.env.WA_IGNORAR_STATUS || '').trim().toLowerCase());
+
 
 // Função centralizada: identifica áudio (voz/PTT ou arquivo de áudio) no payload REAL da Evolution/Baileys.
 // Aceita o envelope da mensagem (msg = item de body.data). Devolve null se não for áudio, ou
@@ -648,6 +653,8 @@ export default async function handler(req, res) {
       const mensagens = Array.isArray(body.data) ? body.data : [body.data].filter(Boolean);
 
       for (const msg of mensagens) {
+        // Status ignorado por configuração: nem entra no processamento (nem reação/apagado de status).
+        if (IGNORAR_STATUS && String(msg?.key?.remoteJid || '') === 'status@broadcast') continue;
         // Reações (👍, ❤️ etc.): chegam como MESSAGES_UPSERT com reactionMessage apontando
         // via key.id para a mensagem alvo. Registra no versions da mensagem original.
         if (msg?.message?.reactionMessage) {
@@ -971,6 +978,7 @@ export default async function handler(req, res) {
         const remoto = String(a.remoteJid || '');
         // Alguém viu o MEU status: guarda para o "Visto por" das Conversas.
         if (remoto === 'status@broadcast') {
+          if (IGNORAR_STATUS) continue;
           if (a.participant && (a.status === 'read' || a.status === 'played')) {
             const { registrarVistoStatus } = await import('./_lib/status-captura.js');
             waitUntil(registrarVistoStatus(a.id, a.participant, a.timestamp));
