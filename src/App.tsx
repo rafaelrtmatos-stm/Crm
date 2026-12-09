@@ -1820,8 +1820,12 @@ export default function App() {
       if (agendamentoId) pedirAbrirTarefa(phone, agendamentoId);
       openNotificationLead(phone, messageId);
     };
+    const limparRecado = () => { try { void caches.open('crm-recado').then((c) => c.delete('/__abrir-conversa')); } catch { /* sem Cache Storage */ } };
     const onSwMessage = (event: MessageEvent) => {
       if (event.data?.type !== 'open-message-notification') return;
+      // Janela escondida (o SW avisa todas): não abre aqui; o recado fica guardado e abre quando ela voltar à frente.
+      if (document.visibilityState !== 'visible') return;
+      limparRecado(); // já atendido: sem isso o recado reabria a conversa antiga na próxima vez que a aba ganhasse foco
       abrir(event.data.phone, event.data.messageId, event.data.agendamentoId);
     };
     // Recado deixado pelo public/sw.js no toque da notificação (vale quando o postMessage se perde no iPhone)

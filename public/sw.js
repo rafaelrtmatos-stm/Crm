@@ -111,11 +111,14 @@ self.addEventListener('notificationclick', (event) => {
   const recado = caches.open(CACHE_RECADO).then((c) => c.put(URL_RECADO, new Response(JSON.stringify({ phone, messageId, agendamentoId, em: Date.now() }), { headers: { 'Content-Type': 'application/json' } }))).catch(() => {});
   event.waitUntil(
     recado.then(() => self.clients.matchAll({ type: 'window', includeUncontrolled: true })).then((clientList) => {
-      for (const client of clientList) {
-        if ('focus' in client) {
-          client.postMessage({ type: 'open-message-notification', phone, messageId, agendamentoId });
-          return client.focus();
-        }
+      const janelas = clientList.filter((c) => 'focus' in c);
+      if (janelas.length) {
+        // Avisa TODAS as janelas do CRM e traz para a frente a que o usuário está vendo. Antes só a PRIMEIRA da lista
+        // recebia o aviso: com mais de uma aba/janela (ou uma sobra do navegador), ela podia ser uma escondida e o
+        // clique se perdia -- só abria depois de atualizar a página.
+        janelas.forEach((c) => { try { c.postMessage({ type: 'open-message-notification', phone, messageId, agendamentoId }); } catch (e) { /* janela fechando */ } });
+        const melhor = janelas.find((c) => c.focused) || janelas.find((c) => c.visibilityState === 'visible') || janelas[0];
+        return melhor.focus();
       }
       // CRM fechado (notificação push): abre já na conversa (App.tsx lê ?conversa=).
       if (self.clients.openWindow) return self.clients.openWindow(phone ? `/?conversa=${encodeURIComponent(phone)}${agendamentoId ? `&tarefa=${encodeURIComponent(agendamentoId)}` : ''}` : '/');
