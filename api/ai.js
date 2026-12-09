@@ -405,6 +405,8 @@ export default async function handler(req, res) {
       await conferirPagamentosRelogio();
     }
     // Status em lotes: entrega o próximo lote (um por minuto) — _lib/status-fila.js
+    try { const { processarStatusAgendados } = await import('./_lib/status-agenda.js'); await processarStatusAgendados(); }
+    catch (err) { console.warn('[enviar-agendadas] status agendados:', err?.message || err); }
     try { const { processarFilaStatus } = await import('./_lib/status-fila.js'); await processarFilaStatus(); }
     catch (e) { console.warn('[enviar-agendadas] fila de status:', e?.message || e); }
     // Tarefas na hora marcada: notificação push para todos (o toque abre a conversa na aba Tarefas).

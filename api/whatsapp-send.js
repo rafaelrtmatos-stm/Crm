@@ -202,6 +202,22 @@ export default async function handler(req, res) {
 
   // Postar STATUS do WhatsApp (body.status = { tipo: 'text'|'image'|'video'|'audio', texto, mediaUrl, corFundo }).
   // Vai para todos os contatos (allContacts). Usa /message/sendStatus da Evolution v2.
+  // Status agendado: body.statusAgenda = { acao: 'agendar'|'listar'|'alterar'|'cancelar', st?, quando?, id?, desde?, ate? }
+  if (req.body?.statusAgenda && typeof req.body.statusAgenda === 'object') {
+    const a = req.body.statusAgenda;
+    try {
+      const ag = await import('./_lib/status-agenda.js');
+      if (a.acao === 'agendar') { res.status(200).json({ ok: true, item: await ag.agendarStatus(a.st, a.quando, req.headers['x-user-id']) }); return; }
+      if (a.acao === 'listar') { res.status(200).json({ ok: true, itens: await ag.listarStatusAgendados(a.desde, a.ate) }); return; }
+      if (a.acao === 'alterar') { res.status(200).json({ ok: true, item: await ag.alterarStatusAgendado(a.id, { quando: a.quando, st: a.st }) }); return; }
+      if (a.acao === 'cancelar') { await ag.cancelarStatusAgendado(a.id); res.status(200).json({ ok: true }); return; }
+      res.status(400).json({ ok: false, error: 'Ação desconhecida.' });
+    } catch (err) {
+      res.status(400).json({ ok: false, error: err?.message || 'Falha no agendamento.' });
+    }
+    return;
+  }
+
   // Apagar MEU status (todas as cópias dos lotes de uma vez): body.apagarStatus = { ids: [...], postId? }
   if (req.body?.apagarStatus && Array.isArray(req.body.apagarStatus.ids)) {
     const ids = req.body.apagarStatus.ids.map(String).filter(Boolean).slice(0, 200);

@@ -1,6 +1,7 @@
 import { ModoConversaSelector } from './robozinho/ModoConversaSelector';
 import { VisualizadorStatus, buscarStatusWhatsApp, apagarMeuStatus, type GrupoStatus } from './StatusWhatsApp';
 import { ReacoesLista } from './ReacoesLista';
+import { AgendaCentral } from './AgendaCentral';
 import { GerenciarFunis } from './GerenciarFunis';
 import { CartaoLocalizacao, CartaoContatos, lerLocalizacao, lerContatos } from './CartaoMensagemEspecial';
 import { lerMensagemFixada, definirMensagemFixada, chaveFixar, type MensagemFixada } from '../lib/fixados';
@@ -33948,6 +33949,23 @@ export const SettingsModule = ({ currentCompany, user }: { currentCompany: Compa
 
            {activeTab === 'Integrações' && (
              <div className="space-y-10">
+                <div className="space-y-4">
+                   <div className="flex items-center gap-4">
+                      <div className="w-12 h-12 rounded-2xl bg-violet-500/20 flex items-center justify-center text-violet-300">
+                         <CalendarClock size={24} />
+                      </div>
+                      <div>
+                         <h3 className="text-xl font-bold text-white tracking-tight italic uppercase">Agenda de status e mensagens</h3>
+                         <p className="text-xs text-white/50">Tudo o que está agendado. Toque num horário para agendar um status ou uma mensagem.</p>
+                      </div>
+                   </div>
+                   <AgendaCentral
+                     userId={user?.id}
+                     userName={user?.name}
+                     onAbrirConversa={(telefone, nome) => window.dispatchEvent(new CustomEvent('crm-abrir-conversa', { detail: { telefone, nome } }))}
+                   />
+                </div>
+
                 <div className="space-y-6">
                    <div className="flex items-center gap-4">
                       <div className="w-12 h-12 rounded-2xl bg-[#32bcad]/20 flex items-center justify-center text-[#32bcad]">

@@ -18,6 +18,22 @@ function autorDoStatus(msg) {
   return part.replace(/@.*$/, '').replace(/\D/g, '');
 }
 
+/** Prévia do link de um status de texto (o WhatsApp já manda pronta: título, descrição e miniatura). */
+export function linkDoStatus(node) {
+  const e = node?.extendedTextMessage;
+  if (!e) return null;
+  const url = e.canonicalUrl || e.matchedText || (String(e.text || '').match(/https?:\/\/\S+/) || [])[0];
+  if (!url) return null;
+  let miniatura = null;
+  const t = e.jpegThumbnail;
+  if (typeof t === 'string' && t.length > 0 && t.length < 200000) miniatura = `data:image/jpeg;base64,${t}`;
+  else if (t && typeof t === 'object') {
+    const bytes = Array.isArray(t.data) ? t.data : Object.values(t);
+    if (bytes.length && bytes.length < 150000) miniatura = `data:image/jpeg;base64,${Buffer.from(bytes).toString('base64')}`;
+  }
+  return { url: /^https?:/i.test(url) ? url : `https://${url}`, titulo: e.title || null, descricao: e.description || null, miniatura };
+}
+
 async function baixarMidia(msg, id, tipo) {
   try {
     const r = await fetch(`${EVOLUTION_API_URL}/chat/getBase64FromMediaMessage/${INSTANCE_NAME}`, {
@@ -66,7 +82,13 @@ export async function capturarStatus(msg) {
     const id = msg?.key?.id;
     if (!id) return;
     const deMim = !!msg?.key?.fromMe;
-    const telefone = deMim ? 'eu' : autorDoStatus(msg);
+    let telefone = deMim ? 'eu' : autorDoStatus(msg);
+    // Código escondido (@lid): pergunta o telefone de verdade (e guarda), para mostrar nome e foto.
+    if (telefone && telefone !== 'eu' && telefone.length > 13) {
+      const { telefoneDoLid } = await import('./ligacao.js');
+      const tel = await telefoneDoLid(`${telefone}@lid`).catch(() => null);
+      if (tel) telefone = String(tel).replace(/\D/g, '');
+    }
     if (!telefone) return;
     const node = m.ephemeralMessage?.message || m.viewOnceMessage?.message || m.viewOnceMessageV2?.message || m;
     const tipo = node.imageMessage ? 'image' : node.videoMessage ? 'video' : node.audioMessage ? 'audio' : 'text';
@@ -79,7 +101,7 @@ export async function capturarStatus(msg) {
     const mediaUrl = tipo === 'text' ? null : await baixarMidia(msg, id, tipo);
     const item = {
       id, deMim, telefone, nome: deMim ? 'Meu status' : (String(msg?.pushName || '').trim() || null),
-      tipo, texto, corFundo, mediaUrl,
+      tipo, texto, corFundo, mediaUrl, link: linkDoStatus(node),
       criadoEm: timestampParaIso(msg?.messageTimestamp) || new Date().toISOString(),
     };
     await rest('robozinho_knowledge', {

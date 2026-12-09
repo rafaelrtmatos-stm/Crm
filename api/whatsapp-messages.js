@@ -15,6 +15,7 @@ import { exigirUsuarioAutorizado } from './_lib/auth.js';
 import { timestampParaIso } from './_lib/timestamp.js';
 import { extrairTextoMensagem, avisoMensagemNaoSuportada, extrairInfoMidia, extrairContextoCitacao, citacaoDeContexto } from './_lib/wa-parse.js';
 import { statusMaisAvancado, normalizarStatusEntrega } from './_lib/wa-status.js';
+import { linkDoStatus } from './_lib/status-captura.js';
 
 const supaHeaders = { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${SUPABASE_ANON_KEY}` };
 
@@ -142,6 +143,7 @@ function paraStatus(msg) {
   return {
     id, deMim, telefone, nome: deMim ? 'Meu status' : (String(msg?.pushName || '').trim() || null),
     tipo, texto, corFundo, mediaUrl: tipo === 'text' ? null : (midia?.mediaUrl || `/api/whatsapp-media?messageId=${encodeURIComponent(id)}`),
+    link: linkDoStatus(m),
     criadoEm: timestampParaIso(msg?.messageTimestamp) || new Date().toISOString(),
   };
 }
@@ -176,12 +178,15 @@ export default async function handler(req, res) {
       for (const g of guardados) porId.set(g.id, { ...(porId.get(g.id) || {}), ...g, mediaUrl: g.mediaUrl || porId.get(g.id)?.mediaUrl || null });
       // Autor em código escondido (@lid, 14+ dígitos): troca pelo telefone de verdade quando o CRM já aprendeu.
       const { telefoneDoLid } = await import('./_lib/ligacao.js');
-      for (const x of porId.values()) {
-        if (x && x.telefone && x.telefone !== 'eu' && x.telefone.length > 13) {
-          const tel = await telefoneDoLid(`${x.telefone}@lid`, { perguntar: false }).catch(() => null);
-          if (tel) x.telefone = String(tel).replace(/\D/g, '');
-        }
-      }
+      // Os que o CRM ainda não conhece: pergunta à Evolution (no máximo 12 por vez, em paralelo) e guarda.
+      const lids = [...new Set([...porId.values()].filter((x) => x && x.telefone && x.telefone !== 'eu' && x.telefone.length > 13).map((x) => x.telefone))];
+      const resolvidos = new Map();
+      await Promise.all(lids.map(async (lid, k) => {
+        let tel = await telefoneDoLid(`${lid}@lid`, { perguntar: false }).catch(() => null);
+        if (!tel && k < 12) tel = await telefoneDoLid(`${lid}@lid`).catch(() => null);
+        if (tel) resolvidos.set(lid, String(tel).replace(/\D/g, ''));
+      }));
+      for (const x of porId.values()) if (x && resolvidos.has(x.telefone)) x.telefone = resolvidos.get(x.telefone);
       let status = [...porId.values()].filter((x) => x && new Date(x.criadoEm).getTime() >= limite)
         .map((x) => (apagados.has(x.id) ? { ...x, apagado: true } : x))
         .sort((a, b) => new Date(a.criadoEm).getTime() - new Date(b.criadoEm).getTime());
