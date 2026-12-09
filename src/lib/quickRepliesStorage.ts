@@ -224,7 +224,7 @@ export const uploadImagemMensagemRapida = async (arquivo: Blob): Promise<string 
     const caminho = `respostas-rapidas/${Date.now()}-${Math.random().toString(36).substring(2, 8)}.${extDoMime(mime)}`;
     const { error } = await supabase.storage
       .from(BUCKET_MIDIA)
-      .upload(caminho, arquivo, { contentType: mime, upsert: false });
+      .upload(caminho, arquivo, { cacheControl: '31536000', contentType: mime, upsert: false });
     if (error) {
       console.error('Erro ao subir imagem da mensagem rapida:', error);
       return null;

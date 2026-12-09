@@ -261,7 +261,7 @@ export async function enviarCobrancaPix(p: {
     const dataUrl = await QRCode.toDataURL(payload, { margin: 2, width: 600, errorCorrectionLevel: 'M' });
     const blob = await (await fetch(dataUrl)).blob();
     const caminho = `enviados/${phone}/${Date.now()}-pix.png`;
-    const { error: upErr } = await supabase.storage.from('whatsapp-media').upload(caminho, blob, { contentType: 'image/png', upsert: false });
+    const { error: upErr } = await supabase.storage.from('whatsapp-media').upload(caminho, blob, { cacheControl: '31536000', contentType: 'image/png', upsert: false });
     if (!upErr) {
       const { data: pub } = supabase.storage.from('whatsapp-media').getPublicUrl(caminho);
       if (pub?.publicUrl) {

@@ -294,6 +294,7 @@ import {
 import { collection, query, where, onSnapshot, orderBy, Timestamp, addDoc, doc, updateDoc, getDocs, setDoc, limit, deleteDoc } from 'firebase/firestore';
 import { db } from '../firebase';
 import { supabase } from '../supabase';
+import { subirLogo } from '../lib/logoStorage';
 import { useLeadsCompartilhados, atualizarLeadLocal } from '../lib/leadsStore';
 import { showAlert, showConfirm, showPrompt, showSelect } from '../lib/notify';
 import { textoComLinks } from '../lib/linkify';
@@ -824,7 +825,7 @@ const GroupSenderHeader = ({ name, phone, userId, onAbrirPrivado }: { name?: str
     >
       <div className="w-6 h-6 rounded-full overflow-hidden shrink-0 bg-slate-200 border border-slate-300 flex items-center justify-center">
         {foto ? (
-          <img src={foto} alt="" className="w-full h-full object-cover" onError={() => setFoto(null)} />
+          <img src={foto} alt="" loading="lazy" decoding="async" className="w-full h-full object-cover" onError={() => setFoto(null)} />
         ) : (
           <span className="text-[9px] font-black text-slate-600">{rotulo.replace(/^\+/, '').slice(0, 2).toUpperCase()}</span>
         )}
@@ -1194,6 +1195,7 @@ const uploadFileWithProgress = (
       xhr.setRequestHeader('Authorization', `Bearer ${supabaseKey}`);
       xhr.setRequestHeader('Content-Type', mimeType);
       xhr.setRequestHeader('x-upsert', 'false');
+      xhr.setRequestHeader('cache-control', 'max-age=31536000'); // caminho unico por envio: o navegador pode guardar 1 ano
 
       if (xhr.upload && onProgress) {
         xhr.upload.onprogress = (event) => {
@@ -4963,7 +4965,7 @@ export const ChatPanel = ({
             const digitos = conversation.phone.replace(/\D/g, '');
             const ext = blob.type.includes('png') ? 'png' : 'jpg';
             const caminho = `enviados/${digitos}/${Date.now()}-nota.${ext}`;
-            const { error: upErr } = await supabase.storage.from('whatsapp-media').upload(caminho, blob, { contentType: blob.type || 'image/jpeg', upsert: false });
+            const { error: upErr } = await supabase.storage.from('whatsapp-media').upload(caminho, blob, { cacheControl: '31536000', contentType: blob.type || 'image/jpeg', upsert: false });
             if (!upErr) {
               const { data: pub } = supabase.storage.from('whatsapp-media').getPublicUrl(caminho);
               if (pub?.publicUrl) urlParaEnvio = pub.publicUrl;
@@ -5268,7 +5270,7 @@ export const ChatPanel = ({
           const nomeSeguro = (arq.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9._-]+/g, '_').slice(-120)) || 'imagem.png';
           const caminho = `enviados/${digitos}/agendada-${Date.now()}-${i}-${nomeSeguro}`;
           const mime = arq.type || 'image/png';
-          const { error: erroUp } = await supabase.storage.from('whatsapp-media').upload(caminho, arq, { contentType: mime, upsert: false });
+          const { error: erroUp } = await supabase.storage.from('whatsapp-media').upload(caminho, arq, { cacheControl: '31536000', contentType: mime, upsert: false });
           if (erroUp) throw erroUp;
           const url = supabase.storage.from('whatsapp-media').getPublicUrl(caminho).data?.publicUrl;
           if (!url) throw new Error('Não foi possível guardar a imagem.');
@@ -7958,7 +7960,7 @@ export const ChatPanel = ({
         if (!resUp.error && resUp.publicUrl) {
           mediaUrl = resUp.publicUrl;
         } else {
-          const { error: erroUpload } = await supabase.storage.from('whatsapp-media').upload(caminho, arquivo, { contentType: mimeType, upsert: false });
+          const { error: erroUpload } = await supabase.storage.from('whatsapp-media').upload(caminho, arquivo, { cacheControl: '31536000', contentType: mimeType, upsert: false });
           if (erroUpload) throw erroUpload;
           const { data: publico } = supabase.storage.from('whatsapp-media').getPublicUrl(caminho);
           mediaUrl = publico?.publicUrl;
@@ -9586,6 +9588,8 @@ export const ChatPanel = ({
                                       <img
                                         src={quoteImgUrl}
                                         alt="Foto citada"
+                                        loading="lazy"
+                                        decoding="async"
                                         className="w-10 h-10 object-cover rounded-lg border border-slate-300 shrink-0 shadow-sm"
                                         onError={(e) => { (e.currentTarget as HTMLElement).style.display = 'none'; }}
                                       />
@@ -10294,6 +10298,8 @@ export const ChatPanel = ({
                                     <img
                                       src={tpl.imageUrl}
                                       alt=""
+                                      loading="lazy"
+                                      decoding="async"
                                       className="w-8 h-8 rounded-lg object-cover border border-white/10 shrink-0 mt-0.5"
                                     />
                                   ) : (
@@ -32958,13 +32964,15 @@ export const SettingsModule = ({ currentCompany, user }: { currentCompany: Compa
         reader.readAsDataURL(file);
       });
       const column = variant === 'light' ? 'logo_light_url' : 'logo_dark_url';
+      // Sobe a logo para o Storage e guarda so a URL na tabela (se o upload falhar, cai no base64 de antes).
+      const urlLogo = (await subirLogo(file, variant)) || dataUrl;
       const { error } = await supabase.from('configuracoes').upsert({
         company_id: 'rafa-arts',
-        [column]: dataUrl,
+        [column]: urlLogo,
         updated_at: new Date().toISOString(),
       }, { onConflict: 'company_id' });
       if (error) throw error;
-      if (variant === 'light') setLogoLight(dataUrl); else setLogoDark(dataUrl);
+      if (variant === 'light') setLogoLight(urlLogo); else setLogoDark(urlLogo);
     } catch (err) {
       console.error('Erro ao salvar logo:', err);
       showAlert('Não foi possível salvar a logo.');

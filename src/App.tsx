@@ -123,6 +123,7 @@ import { FINANCEIRO_TABS, canSeeFinanceiroTab } from './lib/financeiroTabs';
 import { SEM_CRM_MESSAGES } from './lib/flags';
 import { useDispararRegrasEtapa } from './lib/regrasEtapa';
 import { LigacaoBanner, LigacaoAtiva } from './components/ligacao/LigacaoBanner';
+import { migrarLogosBase64 } from './lib/logoStorage';
 import { iniciarSincronizacaoDeAvisos, avisarVistoNosOutrosAparelhos, aplicarAvisoVisto } from './lib/sincronizarAvisos';
 import { HistoricoLigacoes } from './components/ligacao/HistoricoLigacoes';
 import { normalizarTelefoneBR, variantesTelefoneBR, chaveDoContato, nomeEhPlaceholder } from './lib/phone';
@@ -603,6 +604,8 @@ export default function App() {
         const { data } = await supabase.from('configuracoes').select('logo_light_url, logo_dark_url').eq('company_id', 'rafa-arts').maybeSingle();
         setLogoLightUrl(data?.logo_light_url || null);
         setLogoDarkUrl(data?.logo_dark_url || null);
+        // Logo antiga em base64 dentro da tabela: passa para o Storage (so a URL fica na tabela) -- alivia o egress.
+        void migrarLogosBase64({ light: data?.logo_light_url, dark: data?.logo_dark_url });
       } catch (e) { /* mantem logo padrao */ } finally {
         setLogosReady(true);
       }

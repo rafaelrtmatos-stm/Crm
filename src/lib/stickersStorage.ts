@@ -1068,7 +1068,7 @@ export async function uploadFigurinhaArquivo(file: File): Promise<string> {
   try {
     const { error: err1 } = await supabase.storage
       .from('whatsapp-media')
-      .upload(caminho, file, { contentType, upsert: true });
+      .upload(caminho, file, { cacheControl: '31536000', contentType, upsert: true });
 
     if (!err1) {
       const { data: pub } = supabase.storage.from('whatsapp-media').getPublicUrl(caminho);
@@ -1080,7 +1080,7 @@ export async function uploadFigurinhaArquivo(file: File): Promise<string> {
   try {
     const { error: err2 } = await supabase.storage
       .from('profile-photos')
-      .upload(caminho, file, { contentType, upsert: true });
+      .upload(caminho, file, { cacheControl: '31536000', contentType, upsert: true });
 
     if (!err2) {
       const { data: pub2 } = supabase.storage.from('profile-photos').getPublicUrl(caminho);

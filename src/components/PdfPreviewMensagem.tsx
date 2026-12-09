@@ -16,12 +16,20 @@ async function gerarPrevia(url: string): Promise<Previa> {
   const rodando = emAndamento.get(url);
   if (rodando) return rodando;
   const tarefa = (async () => {
-    const resp = await fetch(url);
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-    const dados = new Uint8Array(await resp.arrayBuffer());
     const pdfjs: any = await import('pdfjs-dist/legacy/build/pdf.mjs');
     pdfjs.GlobalWorkerOptions.workerSrc = (await import('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url')).default;
-    const doc = await pdfjs.getDocument({ data: dados }).promise;
+    // Para a prévia da 1a página basta baixar PEDAÇOS do PDF (requisições com Range), em vez do arquivo inteiro a cada
+    // vez que a conversa abre (PDF de 20 MB x muitas mensagens = muito egress). Se o servidor não aceitar Range, ou der
+    // erro, volta ao jeito antigo (baixa tudo).
+    let doc: any;
+    try {
+      doc = await pdfjs.getDocument({ url, disableAutoFetch: true, disableStream: true, rangeChunkSize: 131072 }).promise;
+    } catch {
+      const resp = await fetch(url);
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const dados = new Uint8Array(await resp.arrayBuffer());
+      doc = await pdfjs.getDocument({ data: dados }).promise;
+    }
     const pagina = await doc.getPage(1);
     const base = pagina.getViewport({ scale: 1 });
     const escala = (320 / base.width) * Math.min(window.devicePixelRatio || 1, 2);
