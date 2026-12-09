@@ -714,6 +714,16 @@ export const MessagesSidebarPopup: React.FC<MessagesSidebarPopupProps> = ({
   const statusWA = useStatusWhatsApp(user?.id, isOpen, nomeDoTelefone);
   const [statusAberto, setStatusAberto] = useState<GrupoStatus | null>(null);
   const [postandoStatus, setPostandoStatus] = useState(false);
+  // Passar de um contato para o outro nos status (igual ao WhatsApp): na ordem da faixa de bolinhas.
+  const irParaOutroStatus = (delta: 1 | -1) => {
+    if (!statusAberto) return;
+    const lista = statusWA.grupos.outros;
+    const k = lista.findIndex((g) => g.telefone === statusAberto.telefone);
+    if (k < 0) { if (delta === 1) setStatusAberto(null); return; }   // ex.: "Meu status": acabou, fecha
+    const alvo = lista[k + delta];
+    if (alvo) setStatusAberto(alvo); else if (delta === 1) setStatusAberto(null);
+  };
+
   const responderStatus = (g: GrupoStatus, item?: StatusItem) => {
     setStatusAberto(null);
     // Abre a conversa com a caixa "Respondendo ao status" em cima do campo de mensagem (igual ao WhatsApp).
@@ -1357,8 +1367,11 @@ export const MessagesSidebarPopup: React.FC<MessagesSidebarPopupProps> = ({
       )}
       {statusAberto && (
         <VisualizadorStatus
+          key={statusAberto.telefone}
           grupo={statusAberto}
           onFechar={() => setStatusAberto(null)}
+          onProximoGrupo={() => irParaOutroStatus(1)}
+          onGrupoAnterior={() => irParaOutroStatus(-1)}
           onVisto={statusWA.marcarVisto}
           onGuardar={statusWA.guardar}
           onResponder={responderStatus}

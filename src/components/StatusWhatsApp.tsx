@@ -314,6 +314,10 @@ export const VisualizadorStatus: React.FC<{
   onVisto: (ids: string[]) => void;
   onGuardar?: (item: StatusItem) => void;
   onResponder?: (g: GrupoStatus, item?: StatusItem) => void;
+  /** Acabou o último status desta pessoa: passa para o próximo contato (sem isto, fecha). */
+  onProximoGrupo?: () => void;
+  /** Tocou para voltar no primeiro status: volta para o contato anterior. */
+  onGrupoAnterior?: () => void;
   onPostarNovo?: () => void;
   /** Meu status: apagar para todos (todas as cópias). */
   onApagar?: (item: StatusItem) => Promise<void>;
@@ -323,7 +327,7 @@ export const VisualizadorStatus: React.FC<{
   nomeDoTelefone?: (tel: string) => string | null;
   /** Abrir direto neste status (ex.: tocou na resposta ao status). */
   inicioId?: string;
-}> = ({ grupo, onFechar, onVisto, onGuardar, onResponder, onPostarNovo, onApagar, onConversar, fotoDoTelefone, nomeDoTelefone, inicioId }) => {
+}> = ({ grupo, onFechar, onVisto, onGuardar, onResponder, onProximoGrupo, onGrupoAnterior, onPostarNovo, onApagar, onConversar, fotoDoTelefone, nomeDoTelefone, inicioId }) => {
   const [baixando, setBaixando] = useState(false);
   const [aviso, setAviso] = useState('');
   const [vendoQuemViu, setVendoQuemViu] = useState(false);
@@ -336,6 +340,10 @@ export const VisualizadorStatus: React.FC<{
   });
   const [prog, setProg] = useState(0);
   const pausado = useRef(false);
+  // Refs para o intervalo do progresso sempre chamar a versão mais nova (ele é recriado só a cada status).
+  const proxRef = useRef(onProximoGrupo); proxRef.current = onProximoGrupo;
+  const antRef = useRef(onGrupoAnterior); antRef.current = onGrupoAnterior;
+  const fimDoGrupo = () => { if (proxRef.current) proxRef.current(); else onFechar(); };
   const atual = grupo.itens[i];
   const duracao = atual?.tipo === 'video' ? 15000 : 6000;
 
@@ -366,7 +374,7 @@ export const VisualizadorStatus: React.FC<{
       setProg((p) => {
         const n = p + passo / duracao;
         if (n >= 1) {
-          if (i < grupo.itens.length - 1) setI(i + 1); else onFechar();
+          if (i < grupo.itens.length - 1) setI(i + 1); else fimDoGrupo();
           return 0;
         }
         return n;
@@ -424,8 +432,8 @@ export const VisualizadorStatus: React.FC<{
         ) : (
           <img key={atual.id} src={atual.mediaUrl || ''} alt="" className="max-w-full max-h-full object-contain" />
         )}
-        <button type="button" aria-label="Anterior" onClick={() => i > 0 && setI(i - 1)} className="absolute left-0 top-0 bottom-0 w-1/3 cursor-pointer" />
-        <button type="button" aria-label="Próximo" onClick={() => (i < grupo.itens.length - 1 ? setI(i + 1) : onFechar())} className="absolute right-0 top-0 bottom-0 w-1/3 cursor-pointer" />
+        <button type="button" aria-label="Anterior" onClick={() => (i > 0 ? setI(i - 1) : antRef.current?.())} className="absolute left-0 top-0 bottom-0 w-1/3 cursor-pointer" />
+        <button type="button" aria-label="Próximo" onClick={() => (i < grupo.itens.length - 1 ? setI(i + 1) : fimDoGrupo())} className="absolute right-0 top-0 bottom-0 w-1/3 cursor-pointer" />
         <span className="hidden sm:flex absolute left-3 text-white/60 pointer-events-none"><ChevronLeft size={28} /></span>
         <span className="hidden sm:flex absolute right-3 text-white/60 pointer-events-none"><ChevronRight size={28} /></span>
       </div>
