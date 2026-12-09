@@ -9606,7 +9606,7 @@ export const ChatPanel = ({
                                     value={editingWaText}
                                     onChange={(e) => setEditingWaText(e.target.value)}
                                     onKeyDown={(e) => {
-                                      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleConfirmEditWaMessage(m); }
+                                      if (e.key === 'Enter' && !e.shiftKey && !window.matchMedia?.('(pointer: coarse)').matches) { e.preventDefault(); handleConfirmEditWaMessage(m); }
                                       if (e.key === 'Escape') handleCancelEditWaMessage();
                                     }}
                                     rows={2}
@@ -10499,7 +10499,8 @@ export const ChatPanel = ({
                       onChange={(e) => setNewMessage(e.target.value)}
                       onPaste={handlePasteAnywhere}
                       onKeyDown={(e) => {
-                        if (e.key === 'Enter' && !e.shiftKey) {
+                        // Celular (toque): o Enter quebra linha; o envio é só pelo botão. No computador, Enter envia.
+                        if (e.key === 'Enter' && !e.shiftKey && !window.matchMedia?.('(pointer: coarse)').matches) {
                           e.preventDefault();
                           if (pendingImages.length > 0) enviarImagensPendentes();
                           else handleSendMessage();
