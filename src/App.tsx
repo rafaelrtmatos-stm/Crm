@@ -1763,6 +1763,7 @@ export default function App() {
     // Mesmo toque repetido / mesmo lead do pedido anterior: zera antes, para o pedido novo sempre disparar
     // (antes, um pedido que não foi consumido deixava o sininho "travado" até atualizar a página).
     setPendingOpenLeadId(null);
+    setPendingWhatsAppShare(null); // pedido antigo de "abrir conversa" nao pode reabrir a conversa anterior
     setPendingOpenMessageId(messageId || null);
     if (messageId) {
       // Se a conversa nao chegar a abrir (lead nao encontrado), nao deixa o alvo preso pra

@@ -11954,9 +11954,22 @@ export const CRMModule = ({ currentCompany, user }: { currentCompany: Company | 
   // Mensagens do menu lateral -- acha o lead, troca pro funil dele
   // se for diferente do selecionado, já deixa selecionado (abre a conversa) e
   // marca openedViaJump pra o painel preencher a tela toda.
+  // O pedido de "compartilhar no WhatsApp" (pendingWhatsAppShare) vale UMA vez. Antes ele ficava guardado
+  // (so era limpo quando havia texto pre-preenchido) e este efeito, que roda a cada mudanca da lista de leads,
+  // reabria a conversa antiga por cima da que o usuario tinha acabado de abrir pelo sininho.
+  const shareAplicadoRef = useRef<any>(null);
   useEffect(() => {
-    const targetLeadId = pendingOpenLeadId || (pendingWhatsAppShare ? pendingWhatsAppShare.leadId : null);
+    const shareNovo = pendingWhatsAppShare && shareAplicadoRef.current !== pendingWhatsAppShare ? pendingWhatsAppShare : null;
+    const targetLeadId = pendingOpenLeadId || (shareNovo ? shareNovo.leadId : null);
     if (!targetLeadId) return;
+    const consumirPedidos = () => {
+      if (pendingOpenLeadId === targetLeadId) setPendingOpenLeadId(null);
+      if (shareNovo && shareNovo.leadId === targetLeadId) {
+        shareAplicadoRef.current = shareNovo;
+        // Sem texto pre-preenchido o ChatPanel nunca "consome" o pedido: limpa aqui.
+        if (!shareNovo.prefillMessage) setPendingWhatsAppShare(null);
+      }
+    };
 
     const lead = leads.find(l => l.id === targetLeadId);
     if (lead) {
@@ -11965,7 +11978,7 @@ export const CRMModule = ({ currentCompany, user }: { currentCompany: Company | 
       }
       setSelectedLead(lead);
       setOpenedViaJump(true);
-      if (pendingOpenLeadId === targetLeadId) setPendingOpenLeadId(null);
+      consumirPedidos();
     } else {
       // Se a lista de leads local ainda não carregou ou o lead acabou de ser criado, busca direto no Supabase
       supabase.from('leads').select('*').eq('id', targetLeadId).maybeSingle().then(({ data, error }) => {
@@ -11980,7 +11993,7 @@ export const CRMModule = ({ currentCompany, user }: { currentCompany: Company | 
           }
           setSelectedLead(mapped);
           setOpenedViaJump(true);
-          if (pendingOpenLeadId === targetLeadId) setPendingOpenLeadId(null);
+          consumirPedidos();
         }
       });
     }
