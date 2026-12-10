@@ -1360,6 +1360,13 @@ const mapOrcamentoRow = (row: any): Orcamento => ({
   deletedAt: row.deleted_at || undefined,
 });
 
+// Conversa aberta sem lead no banco (cliente que ainda nao mandou nem recebeu mensagem). Nao existe em `leads`:
+// o ChatPanel cria o lead de verdade na 1a mensagem enviada (ver garantirLeadReal no ChatPanel).
+const montarLeadRascunho = (phone: string, nome: string): Lead => ({
+  ...mapLeadRow({ id: `rascunho:${phone}`, company_id: 'rafa-arts', phone, full_name: nome || phone, contact_name: nome || '', status: 'ENTRADA' }),
+  rascunho: true,
+} as any);
+
 const mapContratoRow = (row: any): Contrato => ({
   id: row.id,
   numero: row.numero,
@@ -4806,7 +4813,7 @@ export const DashboardModule = ({ user, currentCompany, companies = [], pendingO
 const ChatListSpacer = () => <div className="h-4" />;
 
 export const ChatPanel = ({ 
-  conversation, 
+  conversation: conversationProp, 
   onClose,
   currentCompany,
   user,
@@ -4834,6 +4841,28 @@ export const ChatPanel = ({
   isEmbedded?: boolean;
   onOpenChatWithPhone?: (phone: string, name?: string) => void;
 }) => {
+  // Conversa aberta como RASCUNHO (cliente sem lead): o lead so e criado na 1a mensagem enviada.
+  const { criarLeadDoRascunho } = React.useContext(AppContext)!;
+  const [leadCriadoDoRascunho, setLeadCriadoDoRascunho] = useState<{ de: string; id: string } | null>(null);
+  const conversation = useMemo(
+    () => (conversationProp?.rascunho && leadCriadoDoRascunho?.de === conversationProp.id)
+      ? { ...conversationProp, id: leadCriadoDoRascunho.id, rascunho: false }
+      : conversationProp,
+    [conversationProp, leadCriadoDoRascunho]
+  );
+  // Devolve o id do lead de verdade, criando-o agora se a conversa ainda for rascunho.
+  const garantirLeadReal = async (): Promise<string> => {
+    if (!conversation?.rascunho) return conversation.id;
+    const id = await criarLeadDoRascunho(String(conversation.phone || '').replace(/\D/g, ''), conversation.contactName || '');
+    setLeadCriadoDoRascunho({ de: conversationProp.id, id });
+    return id;
+  };
+  // Anotacao/tarefa/agendamento precisam de um lead: em rascunho, pede para enviar a 1a mensagem antes.
+  const exigeLeadReal = (): boolean => {
+    if (!conversation?.rascunho) return true;
+    showAlert('Envie a primeira mensagem para iniciar o atendimento. Depois disso dá para usar anotações, tarefas e agendamentos.');
+    return false;
+  };
   const [activeTab, setActiveTab] = useState<'chat' | 'data' | 'notes' | 'tasks' | 'sales'>('chat');
   const [newMessage, setNewMessage] = useState('');
   // Envio de foto/documento (WhatsApp): o arquivo sobe direto do navegador pro Storage e so a URL vai pro
@@ -5236,6 +5265,7 @@ export const ChatPanel = ({
   }, [conversation?.id, loadScheduledMessages]);
 
   const handleScheduleMessage = async () => {
+    if (!exigeLeadReal()) return;
     // Agenda o que está na caixa de mensagem: o texto e/ou as imagens da prévia (igual ao Enviar).
     // Várias imagens = uma mensagem agendada por imagem, na ordem, com a legenda na primeira.
     const imagens = pendingImagesRef.current;
@@ -5440,7 +5470,7 @@ export const ChatPanel = ({
     if (!effectiveFunnelId) { setFunnelStages([]); return; }
     // Grava o funil no lead so quando ele nao tem um funil VALIDO (vazio ou apontando pra funil sem etapas)
     // e o funil escolhido tem etapas -- nunca troca um funil valido e nunca grava um funil vazio.
-    if (conversation?.id && effectiveFunnelId && funisComEtapas?.has(effectiveFunnelId)
+    if (conversation?.id && !conversation.rascunho && effectiveFunnelId && funisComEtapas?.has(effectiveFunnelId)
       && (!conversation.funnelId || !funisComEtapas.has(conversation.funnelId))) {
       supabase.from('leads').update({ funnel_id: effectiveFunnelId }).eq('id', conversation.id).then(() => {});
     }
@@ -6533,6 +6563,7 @@ export const ChatPanel = ({
   };
 
   const handleAddNote = async () => {
+    if (!exigeLeadReal()) return;
     if (!newNoteText.trim() || !conversation || !currentCompany) return;
     setIsSavingNote(true);
     try {
@@ -6731,6 +6762,7 @@ export const ChatPanel = ({
   };
 
   const handleAddTask = async () => {
+    if (!exigeLeadReal()) return;
     if (!newTaskTitle.trim() || !conversation?.id || !currentCompany) return;
     setIsSavingTask(true);
     try {
@@ -7971,6 +8003,7 @@ export const ChatPanel = ({
       setOptimisticMediaMessages(prev => prev.map(m => m.id === optId ? { ...m, uploadStatus: 'uploading', uploadProgress: 0, uploadError: null } : m));
 
       try {
+        const leadId = await garantirLeadReal();
         const digitos = conversation.phone.replace(/\D/g, '');
         const nomeSeguro = (arquivo.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9._-]+/g, '_').slice(-120)) || 'arquivo';
         const caminho = `enviados/${digitos}/${Date.now()}-${nomeSeguro}`;
@@ -8008,7 +8041,7 @@ export const ChatPanel = ({
             mimeType,
             text: legenda || undefined,
             senderName: senderDisplay,
-            leadId: conversation.id || null,
+            leadId: leadId || null,
           }),
         });
         let resp = await disparar(tipo);
@@ -8027,7 +8060,7 @@ export const ChatPanel = ({
           const quando = respData.createdAt || new Date().toISOString();
           await supabase.from('crm_messages').insert({
             company_id: 'rafa-arts',
-            lead_id: conversation.id || null,
+            lead_id: leadId || null,
             phone: conversation.phone,
             text: textoMsg,
             direction: 'outgoing',
@@ -8046,9 +8079,9 @@ export const ChatPanel = ({
             last_message_direction: 'outgoing',
             waiting_since: null,
             updated_at: new Date().toISOString(),
-          }).eq('id', conversation.id);
+          }).eq('id', leadId);
         }
-        onLeadPatched?.(conversation.id, {
+        onLeadPatched?.(leadId, {
           waitingSince: undefined,
           lastMessageText: textoMsg,
           lastMessageDirection: 'outgoing',
@@ -8170,6 +8203,7 @@ export const ChatPanel = ({
     const senderRole = user?.isAdmin ? 'Adm' : 'Atendente';
     const senderDisplay = user?.name ? `${user.name} (${senderRole})` : senderRole;
     try {
+      const leadId = await garantirLeadReal();
       // WhatsApp: ENVIA PRIMEIRO. A mensagem so e registrada (crm_messages) e a conversa so muda
       // (ultima mensagem/horario) depois que a Evolution confirma o envio -- clicar em enviar nao basta.
       // /api/whatsapp-send ja registra tudo no servidor; se falhar, nada e gravado e o texto vira
@@ -8199,7 +8233,7 @@ export const ChatPanel = ({
               phone: conversation.phone,
               text: textoEnviado,
               senderName: senderDisplay,
-              leadId: conversation.id || null,
+              leadId: leadId || null,
               quotedMessageId: quoteMessageId,
               quotedText: quoteText,
               quotedSender: quoteSender,
@@ -8225,7 +8259,7 @@ export const ChatPanel = ({
           const quando = respData.createdAt || new Date().toISOString();
           await supabase.from('crm_messages').insert({
             company_id: 'rafa-arts',
-            lead_id: conversation.id || null,
+            lead_id: leadId || null,
             phone: conversation.phone,
             text: textoEnviado,
             direction: 'outgoing',
@@ -8243,9 +8277,9 @@ export const ChatPanel = ({
             last_message_direction: 'outgoing',
             waiting_since: null,
             updated_at: new Date().toISOString(),
-          }).eq('id', conversation.id);
+          }).eq('id', leadId);
         }
-        onLeadPatched?.(conversation.id, {
+        onLeadPatched?.(leadId, {
           waitingSince: undefined,
           lastMessageText: textoEnviado,
           lastMessageDirection: 'outgoing',
@@ -8271,7 +8305,7 @@ export const ChatPanel = ({
       // Outros canais (Instagram/Facebook etc. ainda sem envio real conectado): comportamento de sempre.
       await supabase.from('crm_messages').insert({
         company_id: 'rafa-arts',
-        lead_id: conversation.id || null,
+        lead_id: leadId || null,
         phone: conversation.phone,
         text: textoEnviado,
         direction: 'outgoing',
@@ -8287,8 +8321,8 @@ export const ChatPanel = ({
         last_message_direction: 'outgoing',
         waiting_since: null,
         updated_at: new Date().toISOString(),
-      }).eq('id', conversation.id);
-      onLeadPatched?.(conversation.id, {
+      }).eq('id', leadId);
+      onLeadPatched?.(leadId, {
         waitingSince: undefined,
         lastMessageText: textoEnviado,
         lastMessageDirection: 'outgoing',
@@ -11971,6 +12005,13 @@ export const CRMModule = ({ currentCompany, user }: { currentCompany: Company | 
       }
     };
 
+    if (shareNovo?.rascunho && shareNovo.leadId === targetLeadId && !pendingOpenLeadId) {
+      setSelectedLead(montarLeadRascunho(shareNovo.rascunho.phone, shareNovo.rascunho.nome));
+      setOpenedViaJump(true);
+      consumirPedidos();
+      return;
+    }
+
     const lead = leads.find(l => l.id === targetLeadId);
     if (lead) {
       if (lead.funnelId && lead.funnelId !== selectedFunnelId && (!funisComEtapasIds || funisComEtapasIds.has(lead.funnelId))) {
@@ -14980,6 +15021,13 @@ export const MessagesModule = ({ currentCompany, user, preselectedLeadId }: { cu
     if (!leadsCompartilhados.carregado || preSelecaoFeitaRef.current) return;
     preSelecaoFeitaRef.current = true;
     const fetchedLeads = leadsCompartilhados.linhas.filter((r: any) => r.status !== 'EXCLUIDO').map(mapLeadRow);
+    if (pendingWhatsAppShare?.rascunho) {
+      const r = pendingWhatsAppShare.rascunho;
+      setSelectedChat({ ...montarLeadRascunho(r.phone, r.nome), name: r.nome || r.phone });
+      setChatInitialDraft(pendingWhatsAppShare.prefillMessage);
+      setPendingWhatsAppShare(null);
+      return;
+    }
     if (pendingWhatsAppShare) {
       const target = fetchedLeads.find(l => l.id === pendingWhatsAppShare.leadId);
       if (target) {

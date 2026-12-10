@@ -195,6 +195,7 @@ export interface AppUser extends BaseEntity {
 }
 
 export interface Lead extends BaseEntity {
+  rascunho?: boolean; // conversa aberta sem lead no banco (so existe na tela ate a 1a mensagem enviada)
   fullName: string;         // Nome Real/Documental -- nunca sobrescrito sozinho por mensagem recebida
   whatsappName?: string;    // Nome exatamente como veio do perfil/mensagem do WhatsApp (ou outro canal)
   contactName?: string;     // Nome como o atendente salvou na conversa/agenda

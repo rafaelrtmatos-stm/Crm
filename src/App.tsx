@@ -859,7 +859,7 @@ export default function App() {
   const sincronizacaoExecutadaRef = React.useRef(false);
   const notifAudioRef = React.useRef<HTMLAudioElement | null>(null);
   const [prefilledCustomer, setPrefilledCustomer] = useState<{ id?: string, name: string, phone: string, leadId?: string, leadData?: any } | null>(null);
-  const [pendingWhatsAppShare, setPendingWhatsAppShare] = useState<{ leadId: string; prefillMessage: string } | null>(null);
+  const [pendingWhatsAppShare, setPendingWhatsAppShare] = useState<{ leadId: string; prefillMessage: string; rascunho?: { phone: string; nome: string } } | null>(null);
   // Ligação no WhatsApp tocando agora (cartão no canto superior esquerdo — components/ligacao/LigacaoBanner.tsx)
   const [ligacaoAtiva, setLigacaoAtiva] = useState<LigacaoAtiva | null>(null);
   const toqueChamadaRef = useRef<HTMLAudioElement | null>(null);
@@ -961,6 +961,71 @@ export default function App() {
   // (wa.me). Hoje o envio real ainda não está integrado (mensagem só fica registrada no chat
   // interno); quando a integração de envio for plugada, basta implementar o disparo real aqui
   // dentro, sem precisar mexer em cada botão espalhado pelo sistema.
+  // Cria o lead de uma conversa aberta como rascunho (ver openWhatsAppChat). Chamado so quando a 1a mensagem
+  // esta sendo enviada. Reaproveita lead que tenha nascido nesse meio tempo (mensagem recebida pelo webhook).
+  const criarLeadDoRascunho = async (phoneDigits: string, nomeDigitado: string): Promise<string> => {
+    const name = nomeDigitado;
+    const { data: jaExiste } = await supabase
+      .from('leads')
+      .select('id')
+      .eq('company_id', 'rafa-arts')
+      .in('phone', variantesTelefoneBR(phoneDigits))
+      .limit(1)
+      .maybeSingle();
+    if (jaExiste?.id) return jaExiste.id;
+    let leadId: string;
+    {
+        // Acha o funil/etapa inicial padrão da empresa, igual ao Funil CRM faz
+        let funnelId: string | null = null;
+        let funnelStageId: string | null = null;
+        let { data: funnelRows } = await supabase.from('funnels').select('id').eq('company_id', 'rafa-arts').eq('is_default', true).limit(1);
+        if (!funnelRows || funnelRows.length === 0) {
+          const { data } = await supabase.from('funnels').select('id').eq('company_id', 'rafa-arts').limit(1);
+          funnelRows = data;
+        }
+        if (funnelRows && funnelRows.length > 0) {
+          funnelId = funnelRows[0].id;
+          let { data: stageRows } = await supabase.from('funnel_stages').select('id').eq('funnel_id', funnelId).eq('is_initial', true).limit(1);
+          if (!stageRows || stageRows.length === 0) {
+            const { data } = await supabase.from('funnel_stages').select('id').eq('funnel_id', funnelId).order('order', { ascending: true }).limit(1);
+            stageRows = data;
+          }
+          if (stageRows && stageRows.length > 0) funnelStageId = stageRows[0].id;
+        }
+
+        const nameParts = (name || 'Cliente').trim().split(' ');
+        const { data: newLead, error } = await supabase.from('leads').insert({
+          company_id: 'rafa-arts',
+          funnel_id: funnelId,
+          funnel_stage_id: funnelStageId,
+          full_name: nomeDigitado || 'Cliente',
+          contact_name: nomeDigitado,
+          whatsapp_name: '',
+          first_name: nameParts[0] || 'Cliente',
+          last_name: nameParts.slice(1).join(' ') || '',
+          phone: phoneDigits,
+          source_type: 'WhatsApp',
+        }).select().maybeSingle();
+
+        if (error) {
+          // Se já existia um lead com esse telefone (conflito de chave única ou concorrência)
+          const { data: leadExistente } = await supabase
+            .from('leads')
+            .select('id')
+            .eq('company_id', 'rafa-arts')
+            .in('phone', variantesTelefoneBR(phoneDigits))
+            .limit(1)
+            .maybeSingle();
+          if (!leadExistente?.id) throw error;
+          leadId = leadExistente.id;
+        } else {
+          if (!newLead?.id) throw new Error('Lead nao foi criado');
+          leadId = newLead.id;
+        }
+    }
+    return leadId;
+  };
+
   const openWhatsAppChat = async (phoneRaw: string, name: string, prefillMessage: string = '') => {
     const phoneDigits = normalizarTelefoneBR((phoneRaw || '').replace(/\D/g, ''));
     // Nome digitado por quem iniciou a conversa ("Cliente"/vazio = nao digitou nada)
@@ -1015,55 +1080,12 @@ export default function App() {
           await supabase.from('leads').update({ contact_name: nomeDigitado }).eq('id', existing.id);
         }
       } else {
-        // Acha o funil/etapa inicial padrão da empresa, igual ao Funil CRM faz
-        let funnelId: string | null = null;
-        let funnelStageId: string | null = null;
-        let { data: funnelRows } = await supabase.from('funnels').select('id').eq('company_id', 'rafa-arts').eq('is_default', true).limit(1);
-        if (!funnelRows || funnelRows.length === 0) {
-          const { data } = await supabase.from('funnels').select('id').eq('company_id', 'rafa-arts').limit(1);
-          funnelRows = data;
-        }
-        if (funnelRows && funnelRows.length > 0) {
-          funnelId = funnelRows[0].id;
-          let { data: stageRows } = await supabase.from('funnel_stages').select('id').eq('funnel_id', funnelId).eq('is_initial', true).limit(1);
-          if (!stageRows || stageRows.length === 0) {
-            const { data } = await supabase.from('funnel_stages').select('id').eq('funnel_id', funnelId).order('order', { ascending: true }).limit(1);
-            stageRows = data;
-          }
-          if (stageRows && stageRows.length > 0) funnelStageId = stageRows[0].id;
-        }
-
-        const nameParts = (name || 'Cliente').trim().split(' ');
-        const { data: newLead, error } = await supabase.from('leads').insert({
-          company_id: 'rafa-arts',
-          funnel_id: funnelId,
-          funnel_stage_id: funnelStageId,
-          full_name: nomeDigitado || 'Cliente',
-          contact_name: nomeDigitado,
-          whatsapp_name: '',
-          first_name: nameParts[0] || 'Cliente',
-          last_name: nameParts.slice(1).join(' ') || '',
-          phone: phoneDigits,
-          source_type: 'WhatsApp',
-        }).select().maybeSingle();
-
-        if (error) {
-          // Se já existia um lead com esse telefone (conflito de chave única ou concorrência)
-          const { data: leadExistente } = await supabase
-            .from('leads')
-            .select('id')
-            .eq('company_id', 'rafa-arts')
-            .in('phone', variantesTelefoneBR(phoneDigits))
-            .limit(1)
-            .maybeSingle();
-          if (leadExistente?.id) {
-            leadId = leadExistente.id;
-          } else {
-            leadId = `lead_${Date.now()}`;
-          }
-        } else {
-          leadId = newLead?.id || `lead_${Date.now()}`;
-        }
+        // Contato sem lead: NAO cria nada so por abrir a conversa. A conversa abre como rascunho e o lead
+        // so nasce na 1a mensagem enviada (criarLeadDoRascunho, chamado pelo ChatPanel). Mensagem recebida
+        // cria o lead pelo webhook, como sempre.
+        setPendingWhatsAppShare({ leadId: `rascunho:${phoneDigits}`, prefillMessage, rascunho: { phone: phoneDigits, nome: nomeDigitado } });
+        setActiveTab('crm');
+        return;
       }
 
       setPendingWhatsAppShare({ leadId, prefillMessage });
@@ -3267,6 +3289,7 @@ export default function App() {
     pendingWhatsAppShare,
     setPendingWhatsAppShare,
     openWhatsAppChat,
+    criarLeadDoRascunho,
     pendingReceiptOpenId,
     setPendingReceiptOpenId,
     pendingReceiptReturnTab,

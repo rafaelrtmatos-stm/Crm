@@ -34,9 +34,10 @@ export interface AppContextType {
   setIsRegisterOpen: (open: boolean) => void;
   prefilledCustomer: { id?: string; name: string; phone: string; leadId?: string; leadData?: any } | null;
   setPrefilledCustomer: (customer: { id?: string; name: string; phone: string; leadId?: string; leadData?: any } | null) => void;
-  pendingWhatsAppShare: { leadId: string; prefillMessage: string } | null;
-  setPendingWhatsAppShare: (v: { leadId: string; prefillMessage: string } | null) => void;
+  pendingWhatsAppShare: { leadId: string; prefillMessage: string; rascunho?: { phone: string; nome: string } } | null;
+  setPendingWhatsAppShare: (v: { leadId: string; prefillMessage: string; rascunho?: { phone: string; nome: string } } | null) => void;
   openWhatsAppChat: (phone: string, name: string, prefillMessage?: string) => Promise<void>;
+  criarLeadDoRascunho: (phone: string, nome: string) => Promise<string>;
   pendingReceiptOpenId: string | null;
   setPendingReceiptOpenId: (id: string | null) => void;
   pendingReceiptReturnTab?: string | null;
