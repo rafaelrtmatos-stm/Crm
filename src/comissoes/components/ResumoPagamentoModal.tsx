@@ -101,6 +101,36 @@ export function textoResumo(l: Linha, inicio: string, fim: string): string {
   return out.join('\n');
 }
 
+/** Bloco "Total da equipe": soma de todos os funcionários mostrados (mesmo formato do bloco individual). */
+function somarLinhas(ls: Linha[]): Linha {
+  const soma = (f: (l: Linha) => number) => ls.reduce((s, l) => s + f(l), 0);
+  const comHoras = ls.filter((l) => l.horas);
+  const horas: Horas | null = comHoras.length
+    ? {
+        previstos: comHoras.reduce((s, l) => s + (l.horas as Horas).previstos, 0),
+        trabalhados: comHoras.reduce((s, l) => s + (l.horas as Horas).trabalhados, 0),
+        devidas: comHoras.reduce((s, l) => s + (l.horas as Horas).devidas, 0),
+        inicio: (comHoras[0].horas as Horas).inicio,
+        fim: (comHoras[0].horas as Horas).fim,
+      }
+    : null;
+  return {
+    id: 'total',
+    nome: `Total da equipe (${ls.length})`,
+    cargo: '',
+    salarioCompleto: soma((l) => l.salarioCompleto),
+    ajustePonto: soma((l) => l.ajustePonto),
+    salarioBase: soma((l) => l.salarioBase),
+    comissao: soma((l) => l.comissao),
+    descontos: soma((l) => l.descontos),
+    pago: soma((l) => l.pago),
+    saldoAnterior: soma((l) => l.saldoAnterior),
+    saldoAtual: soma((l) => l.saldoAtual),
+    saldoTotal: soma((l) => l.saldoTotal),
+    horas,
+  };
+}
+
 async function copiar(texto: string): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(texto);
@@ -318,7 +348,10 @@ export const ResumoPagamentoModal: React.FC<Props> = ({
 
   if (!open) return null;
 
-  const textoTodos = linhas.map((l) => textoResumo(l, inicio, fim)).join('\n\n');
+  // Com mais de um funcionário, entra o bloco de total no fim (copiar todos e exportações da equipe).
+  const total = linhas.length > 1 ? somarLinhas(linhas) : null;
+  const linhasEquipe = total ? [...linhas, total] : linhas;
+  const textoTodos = linhasEquipe.map((l) => textoResumo(l, inicio, fim)).join('\n\n');
 
   const aoCopiar = async (chave: string, texto: string) => {
     const ok = await copiar(texto);
@@ -368,13 +401,13 @@ export const ResumoPagamentoModal: React.FC<Props> = ({
             {copiado === 'todos' ? <Check className="w-4 h-4 text-emerald-500" /> : <Copy className="w-4 h-4" />}
             Copiar todos
           </button>
-          <button type="button" className={btn} disabled={!linhas.length || !!ocupado} onClick={() => exportar('xlsx', () => exportarXlsx(linhas, inicio, fim))}>
+          <button type="button" className={btn} disabled={!linhas.length || !!ocupado} onClick={() => exportar('xlsx', () => exportarXlsx(linhasEquipe, inicio, fim))}>
             <Table2 className="w-4 h-4" /> Tabela
           </button>
-          <button type="button" className={btn} disabled={!linhas.length || !!ocupado} onClick={() => exportar('png', () => exportarImagem(linhas, inicio, fim))}>
+          <button type="button" className={btn} disabled={!linhas.length || !!ocupado} onClick={() => exportar('png', () => exportarImagem(linhasEquipe, inicio, fim))}>
             <ImageIcon className="w-4 h-4" /> Imagem
           </button>
-          <button type="button" className={btn} disabled={!linhas.length || !!ocupado} onClick={() => exportar('pdf', () => exportarPdf(linhas, inicio, fim))}>
+          <button type="button" className={btn} disabled={!linhas.length || !!ocupado} onClick={() => exportar('pdf', () => exportarPdf(linhasEquipe, inicio, fim))}>
             <FileText className="w-4 h-4" /> PDF
           </button>
           {(carregando || ocupado) && <Loader2 className="w-4 h-4 animate-spin self-center text-[var(--text-muted)]" />}
@@ -399,6 +432,17 @@ export const ResumoPagamentoModal: React.FC<Props> = ({
               </div>
             </div>
           ))}
+          {total && (
+            <div className="rounded-2xl border-2 border-emerald-500/60 bg-[var(--bg-card-sec)] p-3">
+              <pre className="whitespace-pre-wrap break-words text-[13px] leading-relaxed text-[var(--text-main)] font-sans">{textoResumo(total, inicio, fim)}</pre>
+              <div className="flex flex-wrap gap-2 mt-3">
+                <button type="button" className={btn} onClick={() => aoCopiar('total', textoResumo(total, inicio, fim))}>
+                  {copiado === 'total' ? <Check className="w-4 h-4 text-emerald-500" /> : <Copy className="w-4 h-4" />}
+                  Copiar total
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </div>
