@@ -17,12 +17,15 @@ export interface DiaEspecial {
 }
 
 // Datas locais (Pará / Santarém). Formato "MM-DD". Só entra aqui o que tem base legal confirmada:
-// 15/08 (feriado estadual do Pará) e 22/06 (aniversário de Santarém, feriado municipal).
-// 02/10 e 08/12 NÃO são presumidos como feriado oficial: se a empresa confirmar (lei/decreto municipal), cadastre
-// com `cadastrarDiasEspeciais` (abaixo) ou inclua nesta lista.
+// 15/08 (feriado estadual do Pará) e os 2 feriados MUNICIPAIS de Santarém, confirmados nos decretos da Prefeitura
+// (Decreto 062/2024 e Decreto 1.183/2025): 22/06 (aniversário da cidade, Lei Municipal 9.270/1981) e 08/12 (Dia da
+// Padroeira, Nossa Senhora da Conceição). Têm a mesma regra de qualquer feriado: trabalhado = dobro (pago ou banco de
+// horas, conforme a destinação configurada) e sem batida = dia abonado. 02/10 NÃO é presumido como feriado.
+// Outras datas: cadastre com `cadastrarDiasEspeciais` (abaixo) ou inclua nesta lista.
 const REGIONAIS: { mmdd: string; nome: string; tipo: TipoDiaEspecial }[] = [
-  { mmdd: '06-22', nome: 'Aniversário de Santarém', tipo: 'feriado' },
+  { mmdd: '06-22', nome: 'Aniversário de Santarém (feriado municipal)', tipo: 'feriado' },
   { mmdd: '08-15', nome: 'Adesão do Pará à Independência', tipo: 'feriado' },
+  { mmdd: '12-08', nome: 'Nossa Senhora da Conceição, Padroeira de Santarém (feriado municipal)', tipo: 'feriado' },
 ];
 
 const NACIONAIS_FIXOS: { mmdd: string; nome: string }[] = [
