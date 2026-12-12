@@ -1095,10 +1095,10 @@ const DadosMensagemSheet = ({ m, isGroup, participants, onClose }: { m: any; isG
       {isGroup ? (
         <>
           <Secao titulo="Lida por" azul vazio="Ninguém com a confirmação de leitura ligada leu ainda.">
-            {leram.length > 0 && leram.map((r, i) => <Linha key={`l-${i}`} nome={r.nome} foto={r.foto} quando={formatWhatsAppStatusDate(r.readAt)} />)}
+            {leram.length > 0 && leram.map((r, i) => <React.Fragment key={`l-${i}`}><Linha nome={r.nome} foto={r.foto} quando={formatWhatsAppStatusDate(r.readAt)} /></React.Fragment>)}
           </Secao>
           <Secao titulo="Entregue para" vazio={leram.length > 0 ? 'Todos já leram.' : 'Nenhuma entrega registrada ainda.'}>
-            {receberam.length > 0 && receberam.map((r, i) => <Linha key={`e-${i}`} nome={r.nome} foto={r.foto} quando={formatWhatsAppStatusDate(r.deliveredAt)} />)}
+            {receberam.length > 0 && receberam.map((r, i) => <React.Fragment key={`e-${i}`}><Linha nome={r.nome} foto={r.foto} quando={formatWhatsAppStatusDate(r.deliveredAt)} /></React.Fragment>)}
           </Secao>
           <p className="px-5 pt-4 pb-8 text-[11px] text-white/35 leading-snug">
             Só aparecem as pessoas que estão com a confirmação de leitura ligada no WhatsApp. Vale para mensagens enviadas depois que o recurso foi ativado.
