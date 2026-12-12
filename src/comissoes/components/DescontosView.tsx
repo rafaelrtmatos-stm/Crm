@@ -428,6 +428,8 @@ export const DescontosView: React.FC<DescontosViewProps> = ({
     valor: number;
     titulo: string;
     subtitulo?: string;
+    /** Observação do desconto (aparece na lista, sem precisar abrir a edição). */
+    observacao?: string;
     badgeLabel: string;
     badgeColor: 'rose' | 'emerald';
     ativo?: boolean;
@@ -447,6 +449,8 @@ export const DescontosView: React.FC<DescontosViewProps> = ({
           valor: d.valor,
           titulo: d.tipo === 'outro' && d.descricao ? d.descricao : (DESCONTO_TIPO_LABELS[d.tipo] || d.tipo),
           subtitulo: d.recorrencia === 'unica' ? formatDateBR(d.data) : `A partir de ${formatDateBR(d.data)}`,
+          // Em 'outro' o texto já é o título; nos demais tipos ele é a observação e precisa aparecer na lista.
+          observacao: d.tipo !== 'outro' ? (d.descricao || '').trim() || undefined : undefined,
           badgeLabel: d.tipo === 'outro' ? 'Outro Desconto' : (DESCONTO_TIPO_LABELS[d.tipo] || 'Desconto'),
           badgeColor: 'rose',
           ativo: d.ativo,
@@ -1240,6 +1244,11 @@ export const DescontosView: React.FC<DescontosViewProps> = ({
                   {item.subtitulo && (
                     <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
                       {item.subtitulo}
+                    </p>
+                  )}
+                  {item.observacao && (
+                    <p className="text-xs text-[var(--text-main)] mt-1 break-words whitespace-pre-wrap">
+                      <span className="font-bold text-[var(--text-muted)]">Obs.:</span> {item.observacao}
                     </p>
                   )}
                 </div>
