@@ -59,6 +59,7 @@ import { resumoExtras, ehFeriado } from '../lib/feriados';
 import { useApp } from '../AppContext';
 import { showAlert, showConfirm } from '../lib/notify';
 import ComissoesEmbedded from './ComissoesEmbedded';
+import { ResumoPagamentoModal } from './components/ResumoPagamentoModal';
 import './comissoes-theme.css';
 
 export interface UsuarioConta {
@@ -244,6 +245,8 @@ export default function ComissoesAdminPanel() {
 
   // Offset de semanas (0 = semana atual, -1 = semana passada, -2 = 2 semanas atrás, etc.)
   const [weekOffset, setWeekOffset] = useState<number>(0);
+  // Resumo de pagamento da equipe (copiar texto / exportar tabela, imagem, PDF).
+  const [resumoOpen, setResumoOpen] = useState(false);
 
   // No sábado, a comissão exibida é a do ciclo encerrado na sexta-feira
   // (26/09 a 02/10). O saldo do ponto/salário permanece no ciclo anterior.
@@ -1397,6 +1400,16 @@ export default function ComissoesAdminPanel() {
             >
               <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin text-[var(--accent-red)]' : ''}`} />
               <span className="hidden sm:inline">Atualizar</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setResumoOpen(true)}
+              className="flex items-center justify-center gap-2 h-11 px-4 rounded-2xl bg-[var(--bg-card-sec)] hover:bg-[var(--border-color)] text-[var(--text-main)] text-xs font-black uppercase tracking-wider transition-all border border-[var(--border-color)] cursor-pointer"
+              title="Resumo de pagamento da equipe: copiar ou exportar"
+            >
+              <FileSpreadsheet className="w-4 h-4 text-[var(--accent-red)]" />
+              <span>Resumo</span>
             </button>
 
             {isAdmin && <button
@@ -3004,6 +3017,18 @@ export default function ComissoesAdminPanel() {
             </div>
           </div>
         )}
+
+        <ResumoPagamentoModal
+          open={resumoOpen}
+          onClose={() => setResumoOpen(false)}
+          colaboradores={colaboradores}
+          stats={weeklyStatsMap}
+          inicio={weekBounds.start}
+          fim={weekBounds.end}
+          rotuloSemana={formatWorkWeekLabel(weekBounds.start, weekBounds.end)}
+          onSemanaAnterior={() => setWeekOffset((v) => v - 1)}
+          onProximaSemana={() => setWeekOffset((v) => v + 1)}
+        />
         </div>
       </div>
     </div>
