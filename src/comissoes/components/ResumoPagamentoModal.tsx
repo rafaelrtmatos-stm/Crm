@@ -10,7 +10,9 @@ export interface ResumoStats {
   totalDescontos: number;
   totalPago: number;
   saldoAnterior: number;
-  /** "Saldo atual": previsão da semana menos o que já foi pago. */
+  /** Previsão da semana (salário + comissão − descontos ± saldo anterior), antes de descontar o que já foi pago. */
+  totalEstimadoBruto: number;
+  /** Falta pagar: previsão menos o que já foi pago. */
   totalEstimado: number;
   modalidade?: string;
 }
@@ -45,8 +47,10 @@ interface Linha {
   descontos: number;
   pago: number;
   saldoAnterior: number;
-  /** Saldo atual (com descontos e horas não trabalhadas). */
+  /** Saldo atual (com descontos e horas não trabalhadas), ANTES de descontar o que já foi pago. */
   saldoAtual: number;
+  /** Falta pagar = saldo atual menos o que já foi pago. */
+  faltaPagar: number;
   /** Saldo total: o que receberia sem nenhum desconto e com a jornada completa. */
   saldoTotal: number;
   horas: Horas | null;
@@ -88,9 +92,10 @@ export function textoResumo(l: Linha, inicio: string, fim: string): string {
   }
   if (l.comissao > 0) out.push(`Comissão: ${brl(l.comissao)}`);
   if (l.descontos > 0) out.push(`Descontos: -${brl(l.descontos)}`);
-  if (l.pago > 0) out.push(`Já pago: -${brl(l.pago)}`);
   out.push(`SALDO TOTAL (sem descontos, jornada completa): ${brl(l.saldoTotal)}`);
   out.push(`SALDO ATUAL (com descontos e horas não trabalhadas): ${brl(l.saldoAtual)}`);
+  out.push(`Pago: ${brl(l.pago)}`);
+  out.push(`FALTA PAGAR: ${brl(l.faltaPagar)}`);
   if (l.horas) {
     out.push(
       `Horas (ponto ${dm(l.horas.inicio)} a ${dm(l.horas.fim)}): previstas ${hm(l.horas.previstos)} | trabalhadas ${hm(l.horas.trabalhados)} | devidas ${hm(l.horas.devidas)}`
@@ -126,6 +131,7 @@ function somarLinhas(ls: Linha[]): Linha {
     pago: soma((l) => l.pago),
     saldoAnterior: soma((l) => l.saldoAnterior),
     saldoAtual: soma((l) => l.saldoAtual),
+    faltaPagar: soma((l) => l.faltaPagar),
     saldoTotal: soma((l) => l.saldoTotal),
     horas,
   };
@@ -176,16 +182,17 @@ function linhasTabela(linhas: Linha[]) {
     -l.ajustePonto,
     l.comissao,
     l.descontos,
-    l.pago,
     l.saldoTotal,
     l.saldoAtual,
+    l.pago,
+    l.faltaPagar,
     l.horas ? hm(l.horas.previstos) : '-',
     l.horas ? hm(l.horas.trabalhados) : '-',
     l.horas ? hm(l.horas.devidas) : '-',
   ]);
 }
 
-const CABECALHO = ['Funcionário', 'Cargo', 'Saldo anterior', 'Salário (jornada completa)', 'Horas não trabalhadas / ajuste do ponto', 'Comissão', 'Descontos', 'Já pago', 'Saldo total', 'Saldo atual', 'Horas previstas', 'Horas trabalhadas', 'Horas devidas'];
+const CABECALHO = ['Funcionário', 'Cargo', 'Saldo anterior', 'Salário (jornada completa)', 'Horas não trabalhadas / ajuste do ponto', 'Comissão', 'Descontos', 'Saldo total', 'Saldo atual', 'Pago', 'Falta pagar', 'Horas previstas', 'Horas trabalhadas', 'Horas devidas'];
 
 async function exportarXlsx(linhas: Linha[], inicio: string, fim: string) {
   const XLSX = await import('xlsx');
@@ -203,7 +210,7 @@ async function exportarPdf(linhas: Linha[], inicio: string, fim: string) {
   doc.setFontSize(14);
   doc.text(`Resumo de pagamento - ${dm(inicio)} a ${dm(fim)}`, 40, 40);
   const corpo = linhasTabela(linhas).map((r) =>
-    r.map((c, i) => (i >= 2 && i <= 9 ? brl(Number(c)) : String(c)))
+    r.map((c, i) => (i >= 2 && i <= 10 ? brl(Number(c)) : String(c)))
   );
   autoTable(doc, {
     head: [CABECALHO],
@@ -338,8 +345,9 @@ export const ResumoPagamentoModal: React.FC<Props> = ({
           descontos: Number(s?.totalDescontos) || 0,
           pago,
           saldoAnterior,
-          saldoAtual: Number(s?.totalEstimado) || 0,
-          saldoTotal: salarioCompleto + comissao + saldoAnterior - pago,
+          saldoAtual: Number(s?.totalEstimadoBruto) || 0,
+          faltaPagar: Number(s?.totalEstimado) || 0,
+          saldoTotal: salarioCompleto + comissao + saldoAnterior,
           horas: h,
         };
       }),
