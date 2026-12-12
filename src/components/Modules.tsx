@@ -1261,6 +1261,40 @@ function deduplicateExtraCosts(costs: any[]): Array<{ id: string; description: s
     });
 }
 
+// Histórico de Pedidos: busca direto no banco (como a busca de mensagens do funil), de 200 em 200.
+// Usa a função buscar_vendas_historico (supabase/busca_vendas_historico.sql, que também acha por PRODUTO).
+// Se ela ainda não foi criada no Supabase, cai numa consulta comum (nome, telefone, etiqueta e nº do pedido).
+const PAGINA_BUSCA_VENDAS = 200;
+const consultarVendasHistorico = async (p: { termo: string; de: string; ate: string; offset: number; limite?: number }) => {
+  const limite = p.limite || PAGINA_BUSCA_VENDAS;
+  const termo = (p.termo || '').trim();
+  const de = p.de ? new Date(p.de + 'T00:00:00').toISOString() : null;
+  const ate = p.ate ? new Date(p.ate + 'T23:59:59.999').toISOString() : null;
+  let linhas: any[] = [];
+  const viaFuncao = await supabase.rpc('buscar_vendas_historico', {
+    p_termo: termo.length >= 2 ? termo : null, p_de: de, p_ate: ate, p_limite: limite + 1, p_offset: p.offset,
+  });
+  if (!viaFuncao.error) {
+    linhas = (viaFuncao.data as any[]) || [];
+  } else {
+    console.warn('[Histórico] função buscar_vendas_historico indisponível, usando consulta comum:', viaFuncao.error.message);
+    let q = supabase.from('vendas').select('*').is('deleted_at', null);
+    if (de) q = q.gte('created_at', de);
+    if (ate) q = q.lte('created_at', ate);
+    if (termo.length >= 2) {
+      const limpo = termo.replace(/[%_\\,()]/g, ' ').trim();
+      const digitos = termo.replace(/\D/g, '');
+      const clausulas = [`customer_name.ilike.%${limpo}%`, `servico_etiqueta.ilike.%${limpo}%`, `order_number.ilike.%${limpo}%`];
+      if (digitos.length >= 3) clausulas.push(`customer_phone.ilike.%${digitos}%`);
+      q = q.or(clausulas.join(','));
+    }
+    const viaTabela = await q.order('created_at', { ascending: false }).range(p.offset, p.offset + limite);
+    if (viaTabela.error) return { linhas: [] as SaleOrder[], temMais: false, erro: viaTabela.error.message as string | null };
+    linhas = viaTabela.data || [];
+  }
+  return { linhas: linhas.slice(0, limite).map(mapVendaRow), temMais: linhas.length > limite, erro: null as string | null };
+};
+
 const mapVendaRow = (row: any): SaleOrder => ({
   id: row.id,
   companyId: row.company_id || row.companyId,
@@ -18641,6 +18675,54 @@ export const POSModule = ({ currentCompany, addPendingOrder }: { currentCompany:
   const [historyDateFrom, setHistoryDateFrom] = useState('');
   const [historyDateTo, setHistoryDateTo] = useState('');
   const [historyPageSize, setHistoryPageSize] = useState<number>(40);
+  // Busca no banco (Histórico de Pedidos): com texto (2+ letras) ou com período marcado, procura em TODAS as notas
+  // do banco, 200 por vez ("Ver mais" traz as próximas 200). Sem isso a lista é só as 100 notas mais recentes.
+  const termoBuscaHistorico = historySearch.trim();
+  const modoBancoHistorico = !historyClienteIdFilter && (termoBuscaHistorico.length >= 2 || !!historyDateFrom || !!historyDateTo);
+  const [buscaBanco, setBuscaBanco] = useState<{ resultados: SaleOrder[]; carregando: boolean; carregandoMais: boolean; temMais: boolean; erro: string | null }>(
+    { resultados: [], carregando: false, carregandoMais: false, temMais: false, erro: null }
+  );
+  const buscaBancoQtdRef = useRef(0);
+  buscaBancoQtdRef.current = buscaBanco.resultados.length;
+  useEffect(() => {
+    if (!modoBancoHistorico) {
+      setBuscaBanco(prev => (prev.resultados.length || prev.temMais || prev.carregando || prev.erro) ? { resultados: [], carregando: false, carregandoMais: false, temMais: false, erro: null } : prev);
+      return;
+    }
+    let vivo = true;
+    setBuscaBanco(prev => ({ ...prev, carregando: true, erro: null }));
+    const timer = setTimeout(async () => {
+      const r = await consultarVendasHistorico({ termo: termoBuscaHistorico, de: historyDateFrom, ate: historyDateTo, offset: 0 });
+      if (!vivo) return;
+      setBuscaBanco({ resultados: r.linhas, carregando: false, carregandoMais: false, temMais: r.temMais, erro: r.erro });
+    }, 350);
+    return () => { vivo = false; clearTimeout(timer); };
+  }, [modoBancoHistorico, termoBuscaHistorico, historyDateFrom, historyDateTo]);
+  const carregarMaisBuscaVendas = async () => {
+    if (buscaBanco.carregandoMais || !buscaBanco.temMais) return;
+    setBuscaBanco(prev => ({ ...prev, carregandoMais: true }));
+    const r = await consultarVendasHistorico({ termo: termoBuscaHistorico, de: historyDateFrom, ate: historyDateTo, offset: buscaBanco.resultados.length });
+    setBuscaBanco(prev => {
+      const ids = new Set(prev.resultados.map(x => x.id));
+      return { ...prev, resultados: [...prev.resultados, ...r.linhas.filter(x => !ids.has(x.id))], carregandoMais: false, temMais: r.temMais, erro: r.erro };
+    });
+  };
+  // Nota alterada na tela (pagamento, edição, exclusão): refaz a busca em silêncio, com a mesma quantidade já carregada.
+  const salesHistoryAnteriorRef = useRef<SaleOrder[] | null>(null);
+  useEffect(() => {
+    const anterior = salesHistoryAnteriorRef.current;
+    salesHistoryAnteriorRef.current = allSalesHistory;
+    if (!modoBancoHistorico || anterior === null || anterior === allSalesHistory) return;
+    let vivo = true;
+    const timer = setTimeout(async () => {
+      const qtd = Math.max(PAGINA_BUSCA_VENDAS, buscaBancoQtdRef.current);
+      const r = await consultarVendasHistorico({ termo: termoBuscaHistorico, de: historyDateFrom, ate: historyDateTo, offset: 0, limite: qtd });
+      if (!vivo || r.erro) return;
+      setBuscaBanco(prev => ({ ...prev, resultados: r.linhas, temMais: r.temMais }));
+    }, 1200);
+    return () => { vivo = false; clearTimeout(timer); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [allSalesHistory]);
   // Abas de filtro no topo do Historico: Visao Geral (todos os pedidos, com os filtros normais),
   // Vendas do Dia (so pedidos CRIADOS hoje) e Entradas de Caixa (cada RECEBIMENTO individual,
   // nao pedido -- uma nota paga em 2 partes aparece como 2 linhas, cada uma na sua data/hora real).
@@ -19826,6 +19908,15 @@ export const POSModule = ({ currentCompany, addPendingOrder }: { currentCompany:
     return false;
   };
 
+  // Em modo banco a lista vem pronta da busca (texto e período já aplicados lá); usa a cópia da lista local quando
+  // existir (é a mais fresca). Fora dele, continua sendo as notas carregadas + filtro local.
+  const baseHistorico = useMemo<SaleOrder[]>(() => {
+    if (!modoBancoHistorico) return allSalesHistory;
+    const locais = new Map(allSalesHistory.map(x => [x.id, x]));
+    return buscaBanco.resultados.map(x => locais.get(x.id) || x).filter(x => !x.deletedAt);
+  }, [modoBancoHistorico, buscaBanco.resultados, allSalesHistory]);
+  const casaBuscaHistorico = (sale: SaleOrder): boolean => modoBancoHistorico ? true : matchesHistorySearch(sale);
+
   const matchesHistorySearch = (sale: SaleOrder): boolean => {
     if (!sale) return false;
     // Filtro preciso por cliente_id (evita confundir clientes com nomes iguais) — tem prioridade sobre o texto
@@ -19849,20 +19940,20 @@ export const POSModule = ({ currentCompany, addPendingOrder }: { currentCompany:
   // Contagens facetadas: quantas O.S. restam considerando a busca + a OUTRA lista ja selecionada
   // (assim cada lista atualiza sozinha conforme a combinacao muda)
   const orderStatusCounts = useMemo(() => {
-    const searched = allSalesHistory.filter(matchesHistorySearch).filter(s => matchesPaymentGroup(s, selectedPaymentFilters));
+    const searched = baseHistorico.filter(casaBuscaHistorico).filter(s => matchesPaymentGroup(s, selectedPaymentFilters));
     const ids: OrderStatusFilterId[] = ['em_aberto', 'entrada_recebida', 'quitado', 'entregue', 'cancelado'];
     const counts: Record<string, number> = { todos: searched.length };
     ids.forEach(id => { counts[id] = searched.filter(s => matchesOrderStatusFilter(s, id)).length; });
     return counts;
-  }, [allSalesHistory, historySearch, historyClienteIdFilter, selectedPaymentFilters]);
+  }, [baseHistorico, modoBancoHistorico, historySearch, historyClienteIdFilter, selectedPaymentFilters]);
 
   const paymentFilterCounts = useMemo(() => {
-    const searched = allSalesHistory.filter(matchesHistorySearch).filter(s => matchesOrderStatusGroup(s, selectedOrderStatusFilters));
+    const searched = baseHistorico.filter(casaBuscaHistorico).filter(s => matchesOrderStatusGroup(s, selectedOrderStatusFilters));
     const ids: PaymentFilterId[] = ['pix', 'dinheiro', 'cartao_debito', 'cartao_credito', 'transferencia', 'boleto', 'crediario'];
     const counts: Record<string, number> = { todos: searched.length };
     ids.forEach(id => { counts[id] = searched.filter(s => matchesPaymentFilter(s, id)).length; });
     return counts;
-  }, [allSalesHistory, historySearch, historyClienteIdFilter, selectedOrderStatusFilters]);
+  }, [baseHistorico, modoBancoHistorico, historySearch, historyClienteIdFilter, selectedOrderStatusFilters]);
 
   const pendingOrScheduledSales = useMemo(() => {
     const filtered = allSalesHistory.filter(sale => {
@@ -19905,11 +19996,11 @@ export const POSModule = ({ currentCompany, addPendingOrder }: { currentCompany:
   const filteredSalesHistory = useMemo(() => {
     const fromDate = historyDateFrom ? new Date(historyDateFrom + 'T00:00:00') : null;
     const toDate = historyDateTo ? new Date(historyDateTo + 'T23:59:59') : null;
-    const filtered = allSalesHistory.filter(sale => {
+    const filtered = baseHistorico.filter(sale => {
       if (!sale) return false;
       if (!matchesOrderStatusGroup(sale, selectedOrderStatusFilters)) return false;
       if (!matchesPaymentGroup(sale, selectedPaymentFilters)) return false;
-      if (!matchesHistorySearch(sale)) return false;
+      if (!casaBuscaHistorico(sale)) return false;
       if (fromDate || toDate) {
         const saleDate = sale.createdAt ? new Date(sale.createdAt) : null;
         if (!saleDate || isNaN(saleDate.getTime())) return false;
@@ -19933,13 +20024,14 @@ export const POSModule = ({ currentCompany, addPendingOrder }: { currentCompany:
     };
 
     return filtered.sort((a, b) => {
-      const ka = chronoKey(a);
-      const kb = chronoKey(b);
+      // Busca no banco: ordem de criação (a mesma da paginação "Ver mais"), pra as próximas 200 não embaralharem a lista.
+      const ka = modoBancoHistorico ? getSafeTime(a?.createdAt) : chronoKey(a);
+      const kb = modoBancoHistorico ? getSafeTime(b?.createdAt) : chronoKey(b);
       const diff = kb - ka;
       if (isNaN(diff)) return 0;
       return historySortOrder === 'desc' ? diff : -diff;
     });
-  }, [allSalesHistory, selectedOrderStatusFilters, selectedPaymentFilters, historySearch, historyClienteIdFilter, historySortOrder, historyDateFrom, historyDateTo]);
+  }, [baseHistorico, modoBancoHistorico, selectedOrderStatusFilters, selectedPaymentFilters, historySearch, historyClienteIdFilter, historySortOrder, historyDateFrom, historyDateTo]);
 
   // Aba "Vendas do Dia": os mesmos pedidos da Visao Geral (respeitando os filtros de status/
   // pagamento/busca ja aplicados), restritos aos CRIADOS hoje -- independente do periodo
@@ -22912,6 +23004,9 @@ export const POSModule = ({ currentCompany, addPendingOrder }: { currentCompany:
                     historyClienteIdFilter ? "border-primary-500/50" : "border-white/10"
                   )}
                 />
+                {buscaBanco.carregando && !historyClienteIdFilter && (
+                  <Loader2 size={12} className="absolute right-2 top-1/2 -translate-y-1/2 text-primary-400 animate-spin" />
+                )}
                 {historyClienteIdFilter && (
                   <button
                     onClick={() => { setHistorySearch(''); setHistoryClienteIdFilter(null); }}
@@ -23201,9 +23296,23 @@ export const POSModule = ({ currentCompany, addPendingOrder }: { currentCompany:
               }
 
               const filteredSales = historyViewTab === 'vendas_dia' ? historyVendasDoDia : filteredSalesHistory;
-              const visibleSales = filteredSales.slice(0, historyPageSize);
+              const emBancoAqui = modoBancoHistorico && historyViewTab !== 'vendas_dia';
+              // Busca no banco: mostra tudo o que veio (200 por vez); fora dela, a paginação local de 40 em 40.
+              const visibleSales = emBancoAqui ? filteredSales : filteredSales.slice(0, historyPageSize);
+
+              const rodapeBuscaBanco = emBancoAqui && (buscaBanco.temMais || buscaBanco.carregandoMais) ? (
+                <div className="flex flex-col sm:flex-row items-center justify-between gap-3 p-4 bg-slate-900/80 rounded-2xl border border-white/10 mt-4 shadow-lg">
+                  <span className="text-xs text-white/60 font-medium">
+                    <strong className="text-white font-bold">{buscaBanco.resultados.length}</strong> notas encontradas no banco · há mais
+                  </span>
+                  <Button variant="secondary" size="sm" onClick={carregarMaisBuscaVendas} disabled={buscaBanco.carregandoMais} className="text-xs font-bold bg-white/10 hover:bg-white/20 text-white">
+                    {buscaBanco.carregandoMais ? 'Carregando...' : `Ver mais ${PAGINA_BUSCA_VENDAS}`}
+                  </Button>
+                </div>
+              ) : null;
 
               const renderPaginationControls = () => {
+                if (emBancoAqui) return rodapeBuscaBanco;
                 if (filteredSales.length <= historyPageSize) return null;
                 return (
                   <div className="flex flex-col sm:flex-row items-center justify-between gap-3 p-4 bg-slate-900/80 rounded-2xl border border-white/10 mt-4 shadow-lg">
@@ -23236,8 +23345,11 @@ export const POSModule = ({ currentCompany, addPendingOrder }: { currentCompany:
                 return (
                   <div className="py-16 text-center bg-white/5 rounded-3xl border border-dashed border-white/10 space-y-2">
                     <History size={36} className="mx-auto text-white/20" />
-                    <p className="text-sm font-bold text-white/40 uppercase">Nenhum registro encontrado</p>
-                    <p className="text-xs text-white/20">As vendas e serviços finalizados ou com entrada aparecerão aqui.</p>
+                    <p className="text-sm font-bold text-white/40 uppercase">{emBancoAqui && buscaBanco.carregando ? 'Buscando no banco...' : 'Nenhum registro encontrado'}</p>
+                    <p className="text-xs text-white/20">{emBancoAqui && buscaBanco.erro ? 'Não foi possível buscar no banco agora. Tente de novo.' : 'As vendas e serviços finalizados ou com entrada aparecerão aqui.'}</p>
+                    {emBancoAqui && buscaBanco.temMais && !buscaBanco.carregando && (
+                      <button onClick={carregarMaisBuscaVendas} className="text-xs font-bold text-primary-400 hover:text-white cursor-pointer">Ver mais {PAGINA_BUSCA_VENDAS} notas do banco</button>
+                    )}
                   </div>
                 );
               }
