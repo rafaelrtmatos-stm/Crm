@@ -22599,11 +22599,12 @@ export const POSModule = ({ currentCompany, addPendingOrder }: { currentCompany:
                                     </div>
 
                                     <button
+                                       type="button"
                                        onClick={() => setObsItemIndex(obsItemIndex === idx ? null : idx)}
-                                       className={cn("p-0.5 transition-colors cursor-pointer", item.observacao ? "text-amber-600" : "text-slate-400 hover:text-primary-600")}
+                                       className={cn("p-2 -m-1.5 sm:p-0.5 sm:m-0 touch-manipulation transition-colors cursor-pointer", item.observacao ? "text-amber-600" : "text-slate-400 hover:text-primary-600")}
                                        title="Observação do item"
                                     >
-                                       <MessageSquare size={11} />
+                                       <MessageSquare size={14} className="sm:w-[11px] sm:h-[11px]" />
                                     </button>
 
                                     {item.dimensions && (products.find(p => p.id === item.productId)?.unitType === 'm2' || products.find(p => p.id === item.productId)?.unitType === 'metro') && (
@@ -22641,12 +22642,19 @@ export const POSModule = ({ currentCompany, addPendingOrder }: { currentCompany:
                                  </div>
                               </div>
                               {(obsItemIndex === idx || item.observacao) && (
-                                <input
+                                <textarea
+                                  rows={2}
+                                  autoFocus={obsItemIndex === idx}
                                   value={item.observacao || ''}
                                   onChange={(e) => updateItemObservacao(idx, e.target.value)}
-                                  onFocus={() => setObsItemIndex(idx)}
+                                  onFocus={(e) => {
+                                    setObsItemIndex(idx);
+                                    const el = e.currentTarget;
+                                    // Espera o teclado abrir e traz o campo para a parte visível da lista.
+                                    setTimeout(() => { try { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (_) {} }, 300);
+                                  }}
                                   placeholder="Observação deste item (ex: cor, acabamento, pedido do cliente)..."
-                                  className="w-full mt-1 h-6 bg-amber-50 border border-amber-200 rounded-md px-2 text-[8px] sm:text-[9px] text-slate-700 placeholder:text-slate-400 focus:outline-none focus:border-amber-400"
+                                  className="w-full mt-1 min-h-[44px] sm:min-h-[30px] resize-none bg-amber-50 border border-amber-200 rounded-md px-2 py-1 text-base sm:text-[9px] leading-snug text-slate-700 placeholder:text-slate-400 focus:outline-none focus:border-amber-400"
                                 />
                               )}
                               </div>
