@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { X, Copy, Check, FileText, Image as ImageIcon, Table2, ChevronLeft, ChevronRight, Loader2 } from 'lucide-react';
 import { calcularPontoSalarioDoCiclo, pontoBoundsDoCiclo } from '../utils/pontoSalario';
+import { calcularSalarioSemanal } from '../utils/supabaseStorage';
 
 /** Dados que o painel admin já calcula por funcionário (mesmos números dos cards). */
 export interface ResumoStats {
@@ -19,6 +20,8 @@ export interface ResumoColab {
   nome: string;
   cargo?: string | null;
   ativo?: boolean;
+  /** Salário mensal cadastrado (usado para o salário da jornada completa). */
+  salario_base?: number;
 }
 
 interface Horas {
@@ -33,12 +36,19 @@ interface Linha {
   id: string;
   nome: string;
   cargo: string;
+  /** Salário se cumprisse a jornada completa (ex.: 44h). Sem ponto, é o próprio salário. */
+  salarioCompleto: number;
+  /** Quanto o ponto tirou do salário (horas não trabalhadas, faltas, DSR). Negativo = extras/feriados somaram. */
+  ajustePonto: number;
   salarioBase: number;
   comissao: number;
   descontos: number;
   pago: number;
   saldoAnterior: number;
+  /** Saldo atual (com descontos e horas não trabalhadas). */
   saldoAtual: number;
+  /** Saldo total: o que receberia sem nenhum desconto e com a jornada completa. */
+  saldoTotal: number;
   horas: Horas | null;
 }
 
@@ -64,11 +74,23 @@ export function textoResumo(l: Linha, inicio: string, fim: string): string {
   out.push(`*${l.nome.toUpperCase()}*`);
   out.push(`Período: ${dm(inicio)} a ${dm(fim)}`);
   out.push(`Saldo anterior: ${brl(l.saldoAnterior)}`);
-  if (l.salarioBase > 0) out.push(`Salário: ${brl(l.salarioBase)}`);
+  if (l.salarioCompleto > 0) {
+    out.push(`Salário${l.horas ? ` (jornada completa de ${hm(l.horas.previstos)})` : ''}: ${brl(l.salarioCompleto)}`);
+  }
+  if (l.ajustePonto > 0.005) {
+    out.push(
+      l.horas && l.horas.devidas > 0
+        ? `Horas não trabalhadas (${hm(l.horas.devidas)}): -${brl(l.ajustePonto)}`
+        : `Desconto do ponto (faltas/DSR): -${brl(l.ajustePonto)}`
+    );
+  } else if (l.ajustePonto < -0.005) {
+    out.push(`Extras e feriados do ponto: +${brl(-l.ajustePonto)}`);
+  }
   if (l.comissao > 0) out.push(`Comissão: ${brl(l.comissao)}`);
   if (l.descontos > 0) out.push(`Descontos: -${brl(l.descontos)}`);
-  if (l.pago > 0) out.push(`Já pago: ${brl(l.pago)}`);
-  out.push(`Saldo atual: ${brl(l.saldoAtual)}`);
+  if (l.pago > 0) out.push(`Já pago: -${brl(l.pago)}`);
+  out.push(`SALDO TOTAL (sem descontos, jornada completa): ${brl(l.saldoTotal)}`);
+  out.push(`SALDO ATUAL (com descontos e horas não trabalhadas): ${brl(l.saldoAtual)}`);
   if (l.horas) {
     out.push(
       `Horas (ponto ${dm(l.horas.inicio)} a ${dm(l.horas.fim)}): previstas ${hm(l.horas.previstos)} | trabalhadas ${hm(l.horas.trabalhados)} | devidas ${hm(l.horas.devidas)}`
@@ -120,10 +142,12 @@ function linhasTabela(linhas: Linha[]) {
     l.nome,
     l.cargo,
     l.saldoAnterior,
-    l.salarioBase,
+    l.salarioCompleto,
+    -l.ajustePonto,
     l.comissao,
     l.descontos,
     l.pago,
+    l.saldoTotal,
     l.saldoAtual,
     l.horas ? hm(l.horas.previstos) : '-',
     l.horas ? hm(l.horas.trabalhados) : '-',
@@ -131,7 +155,7 @@ function linhasTabela(linhas: Linha[]) {
   ]);
 }
 
-const CABECALHO = ['Funcionário', 'Cargo', 'Saldo anterior', 'Salário', 'Comissão', 'Descontos', 'Já pago', 'Saldo atual', 'Horas previstas', 'Horas trabalhadas', 'Horas devidas'];
+const CABECALHO = ['Funcionário', 'Cargo', 'Saldo anterior', 'Salário (jornada completa)', 'Horas não trabalhadas / ajuste do ponto', 'Comissão', 'Descontos', 'Já pago', 'Saldo total', 'Saldo atual', 'Horas previstas', 'Horas trabalhadas', 'Horas devidas'];
 
 async function exportarXlsx(linhas: Linha[], inicio: string, fim: string) {
   const XLSX = await import('xlsx');
@@ -149,7 +173,7 @@ async function exportarPdf(linhas: Linha[], inicio: string, fim: string) {
   doc.setFontSize(14);
   doc.text(`Resumo de pagamento - ${dm(inicio)} a ${dm(fim)}`, 40, 40);
   const corpo = linhasTabela(linhas).map((r) =>
-    r.map((c, i) => (i >= 2 && i <= 7 ? brl(Number(c)) : String(c)))
+    r.map((c, i) => (i >= 2 && i <= 9 ? brl(Number(c)) : String(c)))
   );
   autoTable(doc, {
     head: [CABECALHO],
@@ -265,17 +289,28 @@ export const ResumoPagamentoModal: React.FC<Props> = ({
     () =>
       ativos.map((c) => {
         const s = stats[c.id];
+        const h = horas[c.id] ?? null;
+        const salarioPainel = Number(s?.salarioBase) || 0;
+        // Com ponto, o salário do painel já vem proporcional às horas; o salário da jornada completa é o semanal cadastrado.
+        const salarioCompleto = h ? calcularSalarioSemanal(Number(c.salario_base) || 0) : salarioPainel;
+        const ajustePonto = h ? salarioCompleto - salarioPainel : 0;
+        const comissao = Number(s?.totalComissao) || 0;
+        const saldoAnterior = Number(s?.saldoAnterior) || 0;
+        const pago = Number(s?.totalPago) || 0;
         return {
           id: c.id,
           nome: c.nome,
           cargo: c.cargo || '',
-          salarioBase: Number(s?.salarioBase) || 0,
-          comissao: Number(s?.totalComissao) || 0,
+          salarioCompleto,
+          ajustePonto,
+          salarioBase: salarioPainel,
+          comissao,
           descontos: Number(s?.totalDescontos) || 0,
-          pago: Number(s?.totalPago) || 0,
-          saldoAnterior: Number(s?.saldoAnterior) || 0,
+          pago,
+          saldoAnterior,
           saldoAtual: Number(s?.totalEstimado) || 0,
-          horas: horas[c.id] ?? null,
+          saldoTotal: salarioCompleto + comissao + saldoAnterior - pago,
+          horas: h,
         };
       }),
     [ativos, stats, horas]
