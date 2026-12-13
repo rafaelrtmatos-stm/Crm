@@ -339,7 +339,8 @@ export const MeuPontoView:React.FC<{colaboradorId:string;nome:string;salarioBase
       {semana.map(d => {
         const prevDia = minutosPrevistos(d.j);
         const isFer = ehFeriado(d.data);
-        const saldoDia = isFer && d.a.trabalhados === 0 ? 0 : d.a.trabalhados - prevDia;
+        // Feriado já está cumprido (indo ou não): nunca fica com saldo negativo, só pode sobrar crédito.
+        const saldoDia = isFer ? Math.max(0, d.a.trabalhados - prevDia) : d.a.trabalhados - prevDia;
         const isTrabalha = d.j?.trabalha;
         const dow = new Date(d.data + 'T12:00:00').getDay();
         const dataFmt = new Date(d.data + 'T12:00:00').toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit' });
@@ -355,7 +356,7 @@ export const MeuPontoView:React.FC<{colaboradorId:string;nome:string;salarioBase
         const especial = diaEspecial(d.data);
         // Dia que cobra os registros: dia de trabalho que já passou (hoje ainda está em andamento) e não é feriado sem trabalho
         const ehHoje = d.data === hojeStr();
-        const diaCobrado = !!isTrabalha && d.data < hojeStr() && !(especial && d.a.trabalhados === 0);
+        const diaCobrado = !!isTrabalha && d.data < hojeStr() && !isFer && !(especial && d.a.trabalhados === 0);
         // Jornada sem intervalo (ex.: sábado meio período): Almoço/Retorno não são cobrados nem mostrados
         const temIntervalo = !!(d.j?.inicio_intervalo || d.r?.inicio_intervalo || d.r?.fim_intervalo);
         const linhas = [
