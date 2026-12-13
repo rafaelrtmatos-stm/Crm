@@ -26,6 +26,14 @@ export function normalizarDestinacao(v: unknown): DestinacaoExtras {
   return v === 'folga' ? 'folga' : 'pagar';
 }
 
+/**
+ * Destinação só do adicional do feriado trabalhado (ponto_funcionarios.destinacao_feriado).
+ * null = não definida: o adicional do feriado segue a mesma destinação das horas extras.
+ */
+export function normalizarDestinacaoFeriado(v: unknown): DestinacaoExtras | null {
+  return v === 'pagar' || v === 'folga' ? v : null;
+}
+
 /** Valor salvo neste navegador (legado), ou null se nunca foi definido. */
 export function lerDestinacaoLocal(colaboradorId: string): DestinacaoExtras | null {
   try {
@@ -110,6 +118,8 @@ export interface EntradaSalarioPonto {
   tolerancia: number;
   dias: DiaPonto[];
   destinacao: DestinacaoExtras;
+  /** Destinação só do adicional do feriado trabalhado. null/undefined = segue `destinacao` (horas extras). */
+  destinacaoFeriado?: DestinacaoExtras | null;
   /** 'meta' não tem salário-base. */
   modalidade?: string | null;
   /** Minutos negativos lançados no banco de horas na semana do ponto. */
@@ -135,6 +145,8 @@ export interface ResultadoSalarioPonto {
   dsrDesconta: boolean;
   extras: ReturnType<typeof resumoExtras>;
   pagaExtras: boolean;
+  /** O adicional do feriado trabalhado é pago em dinheiro (true) ou vai para o banco de horas (false). */
+  pagaFeriado: boolean;
   salarioHorasTrabalhadas: number;
   descontoDSR: number;
   valorAbonos: number;
@@ -151,6 +163,7 @@ export interface ResultadoSalarioPonto {
 export function calcularSalarioPonto(e: EntradaSalarioPonto): ResultadoSalarioPonto {
   const salarioMensal = Number(e.salarioMensal) || 0;
   const pagaExtras = e.destinacao === 'pagar';
+  const pagaFeriado = (e.destinacaoFeriado ?? e.destinacao) === 'pagar';
   const minutosTrabalhados = e.dias.reduce((s, d) => s + d.trabalhados, 0);
   const faltas = e.dias.filter((d) => d.falta).length;
   const faltasParciais = e.dias.filter((d) => !d.falta && !!d.faltaParcial).length;
@@ -164,7 +177,7 @@ export function calcularSalarioPonto(e: EntradaSalarioPonto): ResultadoSalarioPo
     e.tolerancia
   );
   // Feriado sem batida é abonado (sempre pago); o adicional do dobro e as extras vão para o salário OU para o banco.
-  const valorFeriadosPago = pagaExtras ? extras.valorFeriados : 0;
+  const valorFeriadosPago = pagaFeriado ? extras.valorFeriados : 0;
   const valorExtrasPago = pagaExtras ? extras.valorExtras : 0;
   const valFer = extras.valorAbonos + valorFeriadosPago;
 
@@ -184,12 +197,13 @@ export function calcularSalarioPonto(e: EntradaSalarioPonto): ResultadoSalarioPo
     dsrDesconta,
     extras,
     pagaExtras,
+    pagaFeriado,
     salarioHorasTrabalhadas,
     descontoDSR,
     valorAbonos: extras.valorAbonos,
     valorFeriadosPago,
     valorExtrasPago,
-    minutosParaBanco: pagaExtras ? 0 : extras.minutosFeriadoAdicional + extras.minutosExtra,
+    minutosParaBanco: (pagaFeriado ? 0 : extras.minutosFeriadoAdicional) + (pagaExtras ? 0 : extras.minutosExtra),
     base,
     debitoMin,
     debitoVal,
@@ -206,16 +220,19 @@ export function minutosDiferencaSemanaBanco(
   dias: DiaPonto[],
   destinacao: DestinacaoExtras,
   tolerancia: number,
-  hoje: string
+  hoje: string,
+  destinacaoFeriado?: DestinacaoExtras | null
 ): number {
   const paga = destinacao === 'pagar';
+  const pagaFer = (destinacaoFeriado ?? destinacao) === 'pagar';
   return dias.reduce((s, d) => {
     if (d.data > hoje) return s;
     // Feriado: nunca gera débito (faltou = abonado). Se o adicional for para o banco, entra como crédito.
     const fer = detalheFeriado({ data: d.data, trabalhados: d.trabalhados, previstos: d.previstos, extra: d.extra }, tolerancia);
     if (fer) {
       if (!fer.trabalhou) return s; // Feriado sem batida (abonado) não gera débito nenhum
-      return s + (paga ? 0 : fer.adicionalMin + fer.extraAlemMin);
+      // O adicional do dobro segue a destinação do feriado; o que passar da jornada é hora extra e segue a das extras.
+      return s + (pagaFer ? 0 : fer.adicionalMin) + (paga ? 0 : fer.extraAlemMin);
     }
     if (d.jornadaTrabalha) {
       const diff = d.trabalhados - d.previstos;

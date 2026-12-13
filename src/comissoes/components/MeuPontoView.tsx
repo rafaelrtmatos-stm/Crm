@@ -4,7 +4,7 @@ import{formatCurrency}from'../utils/storage';
 import{getWorkWeekBounds,getDescontosValesBounds}from'../utils/caixaSemanalStorage';
 import{diaEspecial,diasEspeciaisDoAno,diasEntre,ehFeriado}from'../../lib/feriados';
 import{PontoJornada,PontoRegistro,limitarInicioPonto,PONTO_DATA_INICIO,fmtHM,hhmm,hojeStr,jornadaDoDia,minutosPrevistos,somarDias}from'../../lib/pontoCalc';
-import{analisarSemanaPonto,calcularSalarioPonto,minutosDiferencaSemanaBanco,normalizarDestinacao,lerDestinacaoLocal,setDestinacaoExtras}from'../utils/salarioPonto';
+import{analisarSemanaPonto,calcularSalarioPonto,minutosDiferencaSemanaBanco,normalizarDestinacao,normalizarDestinacaoFeriado,lerDestinacaoLocal,setDestinacaoExtras}from'../utils/salarioPonto';
 import{Clock3,CalendarDays,WalletCards,Coffee,ChevronLeft,ChevronRight,Pencil,LogIn,LogOut,Utensils,Undo2,Check,XCircle,AlertTriangle,Layers,Minus}from'lucide-react';
 import{BancoHorasLancamentos}from'../../components/ponto/BancoHorasLancamentos';
 import{RegistroModal}from'../../components/ponto/PontoModals';
@@ -66,6 +66,19 @@ export const MeuPontoView:React.FC<{colaboradorId:string;nome:string;salarioBase
    }
  };
 
+ // Destinação só do adicional do feriado trabalhado. null = segue as horas extras (ponto_funcionarios.destinacao_feriado).
+ const [destinacaoFeriado, setDestinacaoFeriado] = useState<'pagar' | 'folga' | null>(null);
+ const handleSetDestinacaoFeriado = async (val: 'pagar' | 'folga' | null) => {
+   if (!canEdit || !func) return;
+   const anterior = destinacaoFeriado;
+   setDestinacaoFeriado(val);
+   const { error } = await supabase.from('ponto_funcionarios').update({ destinacao_feriado: val }).eq('id', func.id);
+   if (error) {
+     setDestinacaoFeriado(anterior);
+     showAlert(`Erro ao salvar a destinação do feriado: ${error.message}. Rode o SQL add_destinacao_feriado_ponto_funcionarios.sql no Supabase.`);
+   }
+ };
+
  const bounds=useMemo(()=>getWorkWeekBounds(weekOffset),[weekOffset]);
 
  // Recarrega só o banco de horas depois de lançar/editar/apagar horas (o saldo do card é recalculado).
@@ -78,7 +91,12 @@ export const MeuPontoView:React.FC<{colaboradorId:string;nome:string;salarioBase
  useEffect(()=>{
    let ok=true;
    (async()=>{
-     const{data:f}=await supabase.from('ponto_funcionarios').select('id,numero_relogio,tolerancia_minutos,destinacao_extra').eq('colaborador_id',colaboradorId).eq('ativo',true).maybeSingle();
+     // destinacao_feriado só existe depois do SQL novo; sem ela, cai no select antigo e o feriado segue as extras.
+     let{data:f,error:fErr}=await supabase.from('ponto_funcionarios').select('id,numero_relogio,tolerancia_minutos,destinacao_extra,destinacao_feriado').eq('colaborador_id',colaboradorId).eq('ativo',true).maybeSingle();
+     if(fErr){
+       const r2=await supabase.from('ponto_funcionarios').select('id,numero_relogio,tolerancia_minutos,destinacao_extra').eq('colaborador_id',colaboradorId).eq('ativo',true).maybeSingle();
+       f=r2.data as any;
+     }
      if(!ok)return;
      setFunc(f||null);
      if(f){
@@ -88,7 +106,7 @@ export const MeuPontoView:React.FC<{colaboradorId:string;nome:string;salarioBase
          dest='folga';
          await supabase.from('ponto_funcionarios').update({destinacao_extra:'folga'}).eq('id',f.id);
        }
-       if(ok)setDestinacaoExtra(dest);
+       if(ok){setDestinacaoExtra(dest);setDestinacaoFeriado(normalizarDestinacaoFeriado((f as any).destinacao_feriado));}
      }
      if(f){
        const [rRes,jRes,bRes,dsrDec,dsrAlt]=await Promise.all([
@@ -139,7 +157,7 @@ export const MeuPontoView:React.FC<{colaboradorId:string;nome:string;salarioBase
  const prev=semana.reduce((s,d)=>s+minutosPrevistos(d.j),0);
 
  // Saldo do banco (em tela): com destinação 'pagar' as extras já saem no salário e NÃO entram no banco.
- const diferencaSemana=minutosDiferencaSemanaBanco(semana.map(d=>d.dia),destinacaoExtra,func?.tolerancia_minutos??10,hoje);
+ const diferencaSemana=minutosDiferencaSemanaBanco(semana.map(d=>d.dia),destinacaoExtra,func?.tolerancia_minutos??10,hoje,destinacaoFeriado);
  const saldoBancoRegistrado=banco.filter(m=>m.minutos<0||!m.validade||m.validade>=hoje).reduce((s,m)=>s+m.minutos,0);
  const saldoTotal=saldoBancoRegistrado+diferencaSemana;
  
@@ -154,9 +172,10 @@ export const MeuPontoView:React.FC<{colaboradorId:string;nome:string;salarioBase
  },[anoSelecao,mesSelecao,anoFim,mesFim]);
 
  // Resumo salarial: mesma fonte de cálculo do Meu Salário, Dashboard e Caixa (salarioPonto.ts).
- const sal=calcularSalarioPonto({salarioMensal:salarioBase,tolerancia:func?.tolerancia_minutos??10,dias:semana.map(d=>d.dia),destinacao:destinacaoExtra,descontarDSR:dsrDecisao});
+ const sal=calcularSalarioPonto({salarioMensal:salarioBase,tolerancia:func?.tolerancia_minutos??10,dias:semana.map(d=>d.dia),destinacao:destinacaoExtra,destinacaoFeriado,descontarDSR:dsrDecisao});
  const extras=sal.extras;
  const pagaExtras=sal.pagaExtras;
+ const pagaFeriado=sal.pagaFeriado;
  const salarioHorasTrabalhadas=sal.salarioHorasTrabalhadas;
  const descontoDSR=sal.descontoDSR;
  const valorFeriadosPago=sal.valorFeriadosPago;
@@ -261,7 +280,7 @@ export const MeuPontoView:React.FC<{colaboradorId:string;nome:string;salarioBase
         )}
         {extras.feriadosTrabalhados>0&&(
           <div className="flex justify-between">
-            <span className="text-amber-400">Feriado trabalhado ({extras.feriadosTrabalhados}×, adicional do dobro{pagaExtras?'':' → banco de horas'}) ({fmtHM(extras.minutosFeriadoAdicional)}):</span>
+            <span className="text-amber-400">Feriado trabalhado ({extras.feriadosTrabalhados}×, adicional do dobro{pagaFeriado?'':' → banco de horas'}) ({fmtHM(extras.minutosFeriadoAdicional)}):</span>
             <b className="text-amber-400">{formatCurrency(valorFeriadosPago)}</b>
           </div>
         )}
@@ -272,7 +291,7 @@ export const MeuPontoView:React.FC<{colaboradorId:string;nome:string;salarioBase
           </div>
         )}
         <div className="flex items-center justify-between gap-2 pt-1">
-          <span className="text-xs text-[var(--text-muted)]">Adicional de feriado e horas extras:</span>
+          <span className="text-xs text-[var(--text-muted)]">Horas extras:</span>
           {canEdit ? (
             <div className="flex gap-1">
               {(['pagar','folga'] as const).map(v=>(
@@ -281,6 +300,18 @@ export const MeuPontoView:React.FC<{colaboradorId:string;nome:string;salarioBase
             </div>
           ) : (
             <span className="text-xs text-[var(--text-muted)]">{destinacaoExtra==='pagar'?'Pagamento':'Banco de horas (definido pelo administrador)'}</span>
+          )}
+        </div>
+        <div className="flex items-center justify-between gap-2 pt-1">
+          <span className="text-xs text-[var(--text-muted)]">Adicional do feriado trabalhado:</span>
+          {canEdit ? (
+            <div className="flex gap-1">
+              {([['igual',null,'Igual às extras'],['pagar','pagar','Pagar'],['folga','folga','Banco de horas']] as const).map(([k,v,rot])=>(
+                <button key={k} type="button" onClick={()=>handleSetDestinacaoFeriado(v)} className={'px-2.5 py-1 rounded-lg text-xs font-bold border transition-all cursor-pointer '+(destinacaoFeriado===v?'bg-[var(--accent-red)] border-[var(--accent-red)] text-white':'bg-[var(--bg-card-sec)] border-[var(--border-color)] text-[var(--text-muted)]')}>{rot}</button>
+              ))}
+            </div>
+          ) : (
+            <span className="text-xs text-[var(--text-muted)]">{pagaFeriado?'Pagamento':'Banco de horas (definido pelo administrador)'}</span>
           )}
         </div>
         <div className="pt-2 border-t border-[var(--border-color)] flex justify-between text-base font-black">

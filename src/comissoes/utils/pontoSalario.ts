@@ -13,6 +13,7 @@ import {
   analisarSemanaPonto,
   calcularSalarioPonto,
   normalizarDestinacao,
+  normalizarDestinacaoFeriado,
   DiaPontoAnalisado,
   ResultadoSalarioPonto,
 } from './salarioPonto';
@@ -34,11 +35,16 @@ export async function calcularPontoSalarioColab(
   c: any,
   pointBounds: { start: string; end: string }
 ): Promise<PontoSalarioSemana | null> {
-    let { data: f } = await supabase.from('ponto_funcionarios').select('id, tolerancia_minutos, destinacao_extra').eq('colaborador_id', c.id).maybeSingle();
-    if (!f) {
-      const { data: f2 } = await supabase.from('ponto_funcionarios').select('id, tolerancia_minutos, destinacao_extra').eq('id', c.id).maybeSingle();
-      f = f2;
-    }
+    // destinacao_feriado só existe depois do SQL add_destinacao_feriado_ponto_funcionarios.sql; sem ela, cai no select antigo.
+    const COLS = 'id, tolerancia_minutos, destinacao_extra';
+    const buscarFunc = async (campo: 'colaborador_id' | 'id') => {
+      const r1 = await supabase.from('ponto_funcionarios').select(`${COLS}, destinacao_feriado`).eq(campo, c.id).maybeSingle();
+      if (!r1.error) return r1.data;
+      const r2 = await supabase.from('ponto_funcionarios').select(COLS).eq(campo, c.id).maybeSingle();
+      return r2.data;
+    };
+    let f: any = await buscarFunc('colaborador_id');
+    if (!f) f = await buscarFunc('id');
     if (!f) return null;
     const pFuncId = f.id;
     const tol = f.tolerancia_minutos ?? 10;
@@ -64,6 +70,7 @@ export async function calcularPontoSalarioColab(
       tolerancia: tol,
       dias: dias.map((d) => d.dia),
       destinacao: normalizarDestinacao(f.destinacao_extra),
+      destinacaoFeriado: normalizarDestinacaoFeriado(f.destinacao_feriado),
       modalidade: c.modalidade_remuneracao,
       debitoMin: debMin,
       descontarDSR: dsrDecisao,
