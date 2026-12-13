@@ -36,6 +36,7 @@ import {
   inicioDaSemana,
   somarDias,
 } from '../../lib/pontoCalc';
+import { ehFeriado, diaEspecial } from '../../lib/feriados';
 import { FuncionarioItem } from './PontoFuncionarios';
 import { BancoHorasLancamentos } from './BancoHorasLancamentos';
 
@@ -187,6 +188,13 @@ export function PontoPerfil({
       horasMesPrevistasAteHoje += prevDia;
       const r = regMap.get(`${func.id}|${d}`) || null;
       const a = analisarDia(r, j, d, hoje, func.tolerancia_minutos, agoraMin);
+      if (ehFeriado(d)) {
+        // Feriado: o dia já vem cumprido com a jornada prevista (indo ou não) e as horas trabalhadas entram POR CIMA.
+        // Nunca é falta nem atraso e não deixa o saldo do mês negativo.
+        minMes += prevDia + a.trabalhados;
+        if (prevDia > 0 || a.trabalhados > 0) diasTrabalhados++;
+        return;
+      }
       minMes += a.trabalhados;
       if (a.trabalhados > 0) diasTrabalhados++;
       if (a.status === 'atrasado') atrasos++;
@@ -838,11 +846,20 @@ export function PontoPerfil({
                   );
                   const dataFormatada = format(new Date(`${d}T12:00:00`), 'dd/MM/yyyy');
                   const diaSemana = format(new Date(`${d}T12:00:00`), 'EEE', { locale: ptBR });
+                  // Feriado: horários da jornada já vêm preenchidos (automático) quando não houve batida; se trabalhou, as horas entram por cima.
+                  const fer = ehFeriado(d) && d <= hoje;
+                  const jd = jornadaDoDia(jornadas, d);
+                  const prevD = jd && jd.trabalha ? minutosPrevistos(jd) : 0;
+                  const feriadoAuto = fer && !!jd?.trabalha && !r?.entrada && !r?.inicio_intervalo && !r?.fim_intervalo && !r?.saida;
+                  const hAuto = (v?: string | null) => (
+                    <span title="Preenchido automaticamente (feriado)" className="italic text-amber-300/70">{hhmm(v)}</span>
+                  );
 
                   return (
                     <tr key={d} className="hover:bg-white/5 transition-colors">
                       <td className="py-2.5 pr-3 font-semibold text-white whitespace-nowrap">
                         {dataFormatada} ({diaSemana})
+                        {fer && <span className="ml-1 text-[10px] font-bold text-amber-300">{diaEspecial(d)?.nome}</span>}
                         {r?.editado_manual && (
                           <span
                             title="Editado manualmente"
@@ -852,21 +869,27 @@ export function PontoPerfil({
                           </span>
                         )}
                       </td>
-                      <td className="py-2.5 pr-3 font-mono text-white/80">{hhmm(r?.entrada)}</td>
+                      <td className="py-2.5 pr-3 font-mono text-white/80">{feriadoAuto ? hAuto(jd?.entrada) : hhmm(r?.entrada)}</td>
                       <td className="py-2.5 pr-3 font-mono text-white/80">
-                        {hhmm(r?.inicio_intervalo)}
+                        {feriadoAuto ? hAuto(jd?.inicio_intervalo) : hhmm(r?.inicio_intervalo)}
                       </td>
                       <td className="py-2.5 pr-3 font-mono text-white/80">
-                        {hhmm(r?.fim_intervalo)}
+                        {feriadoAuto ? hAuto(jd?.fim_intervalo) : hhmm(r?.fim_intervalo)}
                       </td>
-                      <td className="py-2.5 pr-3 font-mono text-white/80">{hhmm(r?.saida)}</td>
+                      <td className="py-2.5 pr-3 font-mono text-white/80">{feriadoAuto ? hAuto(jd?.saida) : hhmm(r?.saida)}</td>
                       <td className="py-2.5 pr-3 font-semibold text-white">
-                        {fmtHM(a.trabalhados)}
+                        {fmtHM(fer ? prevD + a.trabalhados : a.trabalhados)}
                       </td>
                       <td className="py-2.5 pr-3 font-semibold text-emerald-400">
-                        {a.extra ? fmtHM(a.extra) : '—'}
+                        {fer ? (a.trabalhados > 0 ? fmtHM(a.trabalhados) : '—') : a.extra ? fmtHM(a.extra) : '—'}
                       </td>
-                      <td className="py-2.5 pr-3">{statusPillComAusencia(a.status, d, r)}</td>
+                      <td className="py-2.5 pr-3">
+                        {fer ? (
+                          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                            {a.trabalhados > 0 ? 'Feriado trabalhado' : 'Feriado'}
+                          </span>
+                        ) : statusPillComAusencia(a.status, d, r)}
+                      </td>
                       <td className="py-2.5 text-right">
                         <button
                           onClick={() => onEditarRegistro(d, r)}
