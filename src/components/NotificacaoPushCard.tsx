@@ -49,7 +49,7 @@ export const NotificacaoPushCard = ({ user }: { user: any }) => {
       const atual = await reg.pushManager.getSubscription();
       const inscricao = atual || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: base64ParaBytes(chave) });
       await chamar('push-inscrever', user.id, {
-        inscricao: inscricao.toJSON(), userNome: user?.name || '', podeVerMensagens: usuarioPodeVerMensagens(user),
+        inscricao: inscricao.toJSON(), userNome: user?.name || '', podeVerMensagens: usuarioPodeVerMensagens(user), ehAdmin: !!user?.isAdmin,
         aparelho: `${ehIOS() ? 'iPhone' : /Android/i.test(navigator.userAgent) ? 'Android' : 'Computador'} · ${navigator.userAgent.slice(0, 80)}`,
       });
       setAtivo(true);

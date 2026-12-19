@@ -108,6 +108,7 @@ import {
 import { AgendaModule } from './components/AgendaModule';
 import { MessagesSidebarPopup, carregarInfoGrupos, grupoEstaSilenciado } from './components/MessagesSidebarPopup';
 import { NotificacoesPendentesBell, useNotificacoesPendentes, buscarNotificacaoDaMensagem, formatarHoraNotificacao, usuarioPodeVerMensagens, buscarLeadsDaConversa, resolverConversaPorTelefone, type NotificacaoPendente } from './components/NotificacaoPendenteBanner';
+import { carregarMapaPermissoesEtapas, conversaLiberadaNosAvisos, leadEmEtapaPermitida, type EtapaPermissao } from './lib/permissoesEtapa';
 import { usePagamentosRecebidos } from './lib/pagamentoRecebido';
 import { RobozinhoRafaModule } from './components/RobozinhoRafaModule';
 import { IntegracoesModule } from './components/IntegracoesModule';
@@ -915,6 +916,12 @@ export default function App() {
         const { count } = await supabase.from('robozinho_knowledge').select('id', { count: 'exact', head: true })
           .eq('company_id', 'rafa-arts').eq('tipo', 'ligacao').eq(`campos->>${chave}`, valor).gte('created_at', inicioDoDia.toISOString());
         vezesHoje = count || 1;
+      }
+      // Permissão de etapa do funil: ligação de lead em etapa que o usuário não pode ver
+      // não mostra cartão nem notificação (o nome do contato vazaria igual ao das mensagens).
+      if (phone) {
+        const liberadaEtapa = await conversaLiberadaNosAvisos(null, phone, user).catch(() => true);
+        if (!liberadaEtapa) return;
       }
       setLigacaoAtiva({ id: idLigacao, phone, nome, foto: null, video: !!c.video, inicio: Date.parse(c.em) || Date.now(), vezesHoje });
       const prefs = getNotificationPrefs();
@@ -1921,6 +1928,13 @@ export default function App() {
     // Consulta por telefone: crm_notifications tem 1 linha por conversa (nao tem mais message_id).
     const info = await buscarNotificacaoDaMensagem(row.phone, usuarioAtual).catch(() => null);
     if (info && !info.visivel) return;
+    // Sem linha em crm_notifications não há `visivel` pra confiar (o buscar acima já aplica a
+    // permissão de etapa quando a linha existe): confere a etapa do lead pelo telefone.
+    // Telefone com cara de grupo (>15 dígitos) não passa por aqui — grupo tem a checagem dele.
+    if (!info && String(row.phone || '').replace(/\D/g, '').length <= 15) {
+      const liberadaEtapa = await conversaLiberadaNosAvisos(null, row.phone, usuarioAtual).catch(() => true);
+      if (!liberadaEtapa) return;
+    }
     // Sem linha em crm_notifications (gatilho falhou): confere pelo telefone se a mensagem e de um GRUPO.
     // Grupo que este usuario nao pode ver nunca avisa, e o titulo e o nome do grupo (nao o do participante).
     let grupoSemNotificacao: { nome: string | null } | null = null;
@@ -2052,6 +2066,11 @@ export default function App() {
     // ao voltar online e ao voltar para a aba depois de um tempo oculta.
     const pendentes = new Map<string, any>();
     let infoGrupos: Awaited<ReturnType<typeof carregarInfoGrupos>> = null;
+    // Permissões de etapa do funil: lead em etapa que o usuário não pode ver NÃO gera lembrete
+    // (o lembrete mostraria nome, foto e prévia da conversa restrita). Mapa recarregado a cada
+    // sincronização (com o cache de 60 s da lib) e uma vez já na abertura do efeito.
+    let mapaEtapas: Map<string, EtapaPermissao> | null = null;
+    carregarMapaPermissoesEtapas().then(m => { mapaEtapas = m; agendar(); }).catch(() => null);
     let primeiraCarga = true;
     let rodando = false;
     let cancelado = false;
@@ -2063,6 +2082,9 @@ export default function App() {
       const digitos = String(phone || '').replace(/\D/g, '');
       return !digitos || digitos.length > 15 || !!infoGrupos?.todos.has(digitos);
     };
+    // Grupo OU etapa sem permissão: fora do lembrete. Mapa ainda não carregado não esconde
+    // (a sincronização carrega o mapa junto; o disparo só acontece nos ciclos seguintes).
+    const ignorarLead = (l: any) => ignorar(l?.phone) || !leadEmEtapaPermitida(l, mapaEtapas, userRef.current);
     const cicloDe = (l: any, agora: number) => Math.floor((agora - Date.parse(l.waiting_since)) / CICLO_MS);
 
     const agendar = (minimoMs = 0) => {
@@ -2070,7 +2092,7 @@ export default function App() {
       if (cancelado || !usuarioPodeVerMensagens(userRef.current)) return;
       let proximo = Infinity;
       for (const l of pendentes.values()) {
-        if (ignorar(l.phone)) continue;
+        if (ignorarLead(l)) continue;
         const inicio = Date.parse(l.waiting_since);
         if (!Number.isFinite(inicio)) continue;
         const t = inicio + ((lembretesRef.current.get(String(l.phone)) ?? 0) + 1) * CICLO_MS;
@@ -2091,7 +2113,7 @@ export default function App() {
         const agora = Date.now();
         const devidos: any[] = [];
         for (const l of pendentes.values()) {
-          if (ignorar(l.phone)) continue;
+          if (ignorarLead(l)) continue;
           const ciclo = cicloDe(l, agora);
           if (!Number.isFinite(ciclo) || ciclo < 1) continue;
           const chave = String(l.phone);
@@ -2170,7 +2192,7 @@ export default function App() {
       try {
         const { data, error } = await supabase
           .from('leads')
-          .select('id,phone,full_name,contact_name,whatsapp_name,photo_url,waiting_since,last_client_message_text,last_message_text')
+          .select('id,phone,full_name,contact_name,whatsapp_name,photo_url,waiting_since,last_client_message_text,last_message_text,funnel_stage_id')
           .eq('company_id', 'rafa-arts')
           .not('waiting_since', 'is', null)
           .order('waiting_since', { ascending: true })
@@ -2178,6 +2200,7 @@ export default function App() {
         if (cancelado || error || !data) return;
         const grupos = await carregarInfoGrupos(userRef.current).catch(() => null);
         if (grupos) infoGrupos = grupos;
+        mapaEtapas = await carregarMapaPermissoesEtapas().catch(() => mapaEtapas);
         pendentes.clear();
         for (const l of data as any[]) pendentes.set(String(l.id), l);
         // Respondeu/resolveu: sai da lista e o ciclo recomeca se voltar a esperar.
@@ -2189,7 +2212,7 @@ export default function App() {
         if (primeiraCarga) {
           const agora = Date.now();
           for (const l of data as any[]) {
-            if (ignorar(l.phone)) continue;
+            if (ignorarLead(l)) continue;
             const ciclo = cicloDe(l, agora);
             if (Number.isFinite(ciclo) && ciclo >= 1) lembretesRef.current.set(String(l.phone), ciclo);
           }

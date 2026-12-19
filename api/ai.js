@@ -447,7 +447,7 @@ export default async function handler(req, res) {
     try {
       if (rota === 'push-chave') { res.status(200).json({ chave: push.chavePublicaPush(), configurado: push.pushConfigurado() }); return; }
       if (rota === 'push-inscrever') {
-        await push.salvarInscricao({ inscricao: req.body?.inscricao, userId: req.headers['x-user-id'], userNome: req.body?.userNome, podeVerMensagens: req.body?.podeVerMensagens, aparelho: req.body?.aparelho });
+        await push.salvarInscricao({ inscricao: req.body?.inscricao, userId: req.headers['x-user-id'], userNome: req.body?.userNome, podeVerMensagens: req.body?.podeVerMensagens, ehAdmin: req.body?.ehAdmin, aparelho: req.body?.aparelho });
         res.status(200).json({ ok: true }); return;
       }
       if (rota === 'push-cancelar') { await push.removerInscricao(req.body?.endpoint); res.status(200).json({ ok: true }); return; }

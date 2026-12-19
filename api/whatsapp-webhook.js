@@ -911,11 +911,16 @@ export default async function handler(req, res) {
             waitUntil(analisarMensagemParaAprendizado({ phone, text, leadId: null }));
           }
           // Notificação push (celular/PC com o CRM FECHADO) — só conversa individual, mensagem nova do cliente.
+          // Etapa do funil com visibilidade restrita: o push só vai para quem pode ver a etapa
+          // (senão nome e prévia da conversa restrita vazariam no celular dos outros usuários).
           if (!jaExiste && !ehMinhaMensagem && !ehGrupoMsg) {
-            waitUntil(import('./_lib/push.js').then(({ enviarPush }) => enviarPush({
-              titulo: senderName || phone, corpo: String(text || 'Nova mensagem').slice(0, 140),
-              tag: `msg-${phone}`, phone, tipo: 'mensagem',
-            })).catch(() => null));
+            waitUntil(import('./_lib/push.js').then(async ({ enviarPush, restricaoEtapaDoLead }) => {
+              const restricaoEtapa = await restricaoEtapaDoLead({ stageId: leadAtual?.funnel_stage_id || null, phone }).catch(() => null);
+              return enviarPush({
+                titulo: senderName || phone, corpo: String(text || 'Nova mensagem').slice(0, 140),
+                tag: `msg-${phone}`, phone, tipo: 'mensagem', restricaoEtapa,
+              });
+            }).catch(() => null));
           }
           // Agente de IA (resposta automática): só envia algo se estiver LIGADO e a conversa estiver no
           // modo "Agente de IA" — ver api/_lib/agente.js. Nunca atrasa nem derruba o webhook.

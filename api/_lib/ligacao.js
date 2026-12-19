@@ -185,9 +185,10 @@ export async function tratarLigacao(dados) {
           const l = await rest(`leads?company_id=eq.${COMPANY_ID}&phone=eq.${phone}&select=contact_name,full_name,whatsapp_name&limit=1`).catch(() => null);
           nome = String(l?.[0]?.contact_name || l?.[0]?.full_name || l?.[0]?.whatsapp_name || '').trim();
         }
-        const { enviarPush } = await import('./push.js');
+        const { enviarPush, restricaoEtapaDoLead } = await import('./push.js');
+        const restricaoEtapa = phone ? await restricaoEtapaDoLead({ phone }).catch(() => null) : null;
         await enviarPush({ titulo: '📞 Ligação recebida no WhatsApp', corpo: nome || (phone ? `+${phone}` : 'Ligação de contato desconhecido'),
-          tag: `ligacao-${c.id}`, phone, tipo: 'ligacao' });
+          tag: `ligacao-${c.id}`, phone, tipo: 'ligacao', restricaoEtapa });
       } else if (FIM.has(status)) {
         // "reject" que chega junto com o início da ligação NÃO é o fim: é o aparelho conectado (a Evolution)
         // recusando a chamada nele mesmo, enquanto o celular continua tocando. Desde o ajuste do toque rápido
