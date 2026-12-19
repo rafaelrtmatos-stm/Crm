@@ -2765,6 +2765,25 @@ export default function App() {
         return;
       }
 
+      // LOGIN SO COM LOCALIZACAO (regra do Rafael, 19/12): usuario comum so entra se autorizar
+      // a localizacao do aparelho. Admin/master entra sem essa exigencia (pra nunca ficar
+      // trancado pra fora). Usa o pedido REAL ao navegador, nao o atalho do localStorage:
+      // se a pessoa revogou a permissao nas configuracoes do navegador, volta a bloquear.
+      // Vale pro login manual online; o auto-login (sessao lembrada) e o login offline nao
+      // passam por aqui — a sessao lembrada so existe porque a localizacao ja foi autorizada
+      // num login manual, e o offline e o socorro pra quando nao ha internet.
+      let geoObrigatoria: { lat: number; lng: number; accuracy: number } | null = null;
+      if (!userData.isAdmin) {
+        geoObrigatoria = await requestGeoPermission();
+        if (!geoObrigatoria) {
+          try { localStorage.setItem('rpro_geo_permission', 'denied'); } catch { /* ignora */ }
+          setAuthError('Para entrar no sistema é obrigatório autorizar a localização do aparelho. Toque em "Permitir" quando o navegador pedir. Se você já negou antes, libere a localização nas configurações do navegador para este site e tente de novo.');
+          setIsSubmitting(false);
+          return;
+        }
+        try { localStorage.setItem('rpro_geo_permission', 'granted'); } catch { /* ignora */ }
+      }
+
       const initialTab = resolveValidTabForUser(activeTab, userData);
       setActiveTabState(initialTab);
       try { localStorage.setItem('rpro_active_tab', initialTab); } catch { /* ignora */ }
@@ -2772,7 +2791,9 @@ export default function App() {
       setUser(userData);
       cacheUserOffline(userData);
       sessionStorage.setItem('rpro_logged_user_id', userData.id);
-      const { coords: geoUser, permission: geoPermissionUser } = await getGeoForLogin();
+      const { coords: geoUser, permission: geoPermissionUser } = geoObrigatoria
+        ? { coords: geoObrigatoria, permission: 'granted' as const }
+        : await getGeoForLogin();
       const notifUser = await requestNotificationPermission();
       localStorage.setItem('rpro_geo_permission', geoPermissionUser);
       localStorage.setItem('rpro_notif_permission', notifUser ? 'granted' : 'denied');
