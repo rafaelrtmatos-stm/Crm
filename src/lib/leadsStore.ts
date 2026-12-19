@@ -11,6 +11,25 @@ import { supabase } from '../supabase';
 const EMPRESA = 'rafa-arts';
 const PAGINA = 1000;
 
+// COLUNAS DA LISTA (enxugamento 19/12): a carga da lista baixa SO as colunas que as telas
+// realmente leem das linhas compartilhadas -- uniao do que mapLeadRow (Modules.tsx),
+// mapearLeadDaLista (MessagesSidebarPopup.tsx) e o sino de notificacoes
+// (NotificacaoPendenteBanner.tsx: id, phone, funnel_stage_id) usam. Coluna pesada que a
+// lista nao usa (ex.: campos grandes do cadastro) NAO baixa mais a cada abertura/reconexao;
+// quem precisa do lead completo busca ele sozinho (garantirLead segue com select('*')).
+// O tempo real NAO muda: o aviso do Supabase continua trazendo a linha alterada e o merge
+// em aplicarEvento e o mesmo. Se a consulta enxuta falhar (ex.: coluna renomeada no banco),
+// carregarTudo cai UMA vez pro select('*') pra lista nunca ficar vazia por causa disso.
+const COLUNAS_LISTA = [
+  'id', 'company_id', 'full_name', 'whatsapp_name', 'contact_name', 'first_name', 'last_name',
+  'phone', 'email', 'cpf_cnpj', 'city', 'state', 'priority', 'responsible_user_id',
+  'funnel_id', 'funnel_stage_id', 'source_type',
+  'last_message_text', 'last_message_direction', 'last_message_at', 'last_message_status', 'last_message_by',
+  'last_client_message_text', 'last_client_message_at', 'waiting_since',
+  'photo_url', 'estimated_value', 'order_summary', 'service_name', 'tags', 'tracking',
+  'status', 'muted', 'unread', 'archived', 'created_by', 'updated_by', 'created_at', 'updated_at',
+].join(',');
+
 type Linha = Record<string, any> & { id: string };
 
 let linhas = new Map<string, Linha>();
@@ -39,12 +58,22 @@ async function carregarTudo(): Promise<void> {
   carregando = (async () => {
     duranteCarga = new Map();
     const todos: Linha[] = [];
+    // Tenta a consulta enxuta; se o BANCO rejeitar (coluna inexistente/renomeada), cai pro
+    // select('*') nesta mesma carga -- a lista nao pode ficar vazia por causa do enxugamento.
+    let colunas: string = COLUNAS_LISTA;
     for (let de = 0; ; de += PAGINA) {
-      const { data, error } = await supabase.from('leads').select('*').eq('company_id', EMPRESA)
+      const { data, error } = await supabase.from('leads').select(colunas).eq('company_id', EMPRESA)
         .order('created_at', { ascending: true }).order('id', { ascending: true }).range(de, de + PAGINA - 1);
+      if (error && colunas !== '*') {
+        console.warn('[LEADS] consulta enxuta falhou, voltando ao select completo:', error);
+        colunas = '*';
+        todos.length = 0;
+        de = -PAGINA;
+        continue;
+      }
       // Erro (rede, timeout): NAO apaga o que ja esta na tela; tenta de novo na proxima reconexao.
       if (error) { console.warn('[LEADS] falha ao carregar a lista (mantendo a atual):', error); return; }
-      todos.push(...((data || []) as Linha[]));
+      todos.push(...(((data || []) as unknown) as Linha[]));
       if (!data || data.length < PAGINA) break;
     }
     linhas = new Map(todos.map(l => [l.id, l]));
