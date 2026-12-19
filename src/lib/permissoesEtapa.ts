@@ -1,5 +1,6 @@
-// PERMISSÕES DE ETAPA DO FUNIL — regra ÚNICA, usada pelo Funil, pela aba Conversas e pelo
-// balão de Mensagens do menu lateral.
+// PERMISSÕES DE ETAPA DO FUNIL — regra ÚNICA, usada pelo Funil, pela aba Conversas, pelo
+// balão de Mensagens do menu lateral e pelos AVISOS (sino de notificações, aviso na tela,
+// notificação nativa do navegador, lembrete de 5 min e push com o CRM fechado).
 //
 // A configuração é a que já existe nas configurações do funil (modal "Privacidade da Etapa"):
 // cada etapa de funnel_stages tem `visibilidade` ('todos' | 'admin_only' | 'restrito') e
@@ -69,8 +70,14 @@ export function leadEmEtapaPermitida(
   return usuarioPodeVerEtapa(etapa, user);
 }
 
-/** Baixa as permissões de TODAS as etapas do funil (qualquer funil) e monta o mapa por id. */
-export async function carregarMapaPermissoesEtapas(): Promise<Map<string, EtapaPermissao>> {
+/** Baixa as permissões de TODAS as etapas do funil (qualquer funil) e monta o mapa por id.
+ *  Cache de 60 s: avisos de mensagem nova consultam isto a cada mensagem que chega e a tabela
+ *  é pequena/muda pouco. `forcar` ignora o cache (o hook ao vivo usa, pra refletir na hora
+ *  uma mudança de permissão feita nas configurações do funil). */
+let cacheMapa: { em: number; mapa: Map<string, EtapaPermissao> } | null = null;
+const CACHE_MAPA_MS = 60 * 1000;
+export async function carregarMapaPermissoesEtapas(forcar = false): Promise<Map<string, EtapaPermissao>> {
+  if (!forcar && cacheMapa && Date.now() - cacheMapa.em < CACHE_MAPA_MS) return cacheMapa.mapa;
   const mapa = new Map<string, EtapaPermissao>();
   const { data, error } = await supabase.from('funnel_stages').select('id, visibilidade, allowed_users');
   if (error) {
@@ -81,7 +88,45 @@ export async function carregarMapaPermissoesEtapas(): Promise<Map<string, EtapaP
   for (const row of (data || []) as any[]) {
     mapa.set(row.id, { id: row.id, visibilidade: row.visibilidade, allowed_users: row.allowed_users });
   }
+  cacheMapa = { em: Date.now(), mapa };
   return mapa;
+}
+
+/**
+ * A conversa deste lead/telefone pode ser MOSTRADA em avisos (sino, aviso na tela, notificação
+ * nativa, lembrete) para o usuário? Acha o lead pelo id (preferido) ou pelo telefone e aplica
+ * a regra da etapa dele. Lead não encontrado (ou sem etapa restrita) = liberado — a regra só
+ * esconde quando a etapa é conhecida e o usuário não está liberado nela.
+ */
+export async function conversaLiberadaNosAvisos(
+  leadId: string | null | undefined,
+  phone: string | null | undefined,
+  user: UsuarioPermissao,
+): Promise<boolean> {
+  if (usuarioEhAdmin(user)) return true;
+  try {
+    let lead: any = null;
+    if (leadId) {
+      const { data } = await supabase.from('leads').select('id, funnel_stage_id').eq('id', leadId).limit(1).maybeSingle();
+      lead = data || null;
+    }
+    if (!lead && phone) {
+      const tel = String(phone).replace(/\D/g, '');
+      if (tel) {
+        const { data } = await supabase.from('leads').select('id, funnel_stage_id').eq('company_id', 'rafa-arts').eq('phone', String(phone)).limit(1).maybeSingle();
+        lead = data || null;
+        if (!lead && tel.length >= 8) {
+          const { data: porFinal } = await supabase.from('leads').select('id, funnel_stage_id').eq('company_id', 'rafa-arts').ilike('phone', `%${tel.slice(-8)}`).limit(1).maybeSingle();
+          lead = porFinal || null;
+        }
+      }
+    }
+    if (!lead) return true;
+    const mapa = await carregarMapaPermissoesEtapas();
+    return leadEmEtapaPermitida(lead, mapa, user);
+  } catch {
+    return true; // erro de rede não pode calar TODOS os avisos; a lista de Conversas continua protegida
+  }
 }
 
 /**
@@ -92,7 +137,7 @@ export function usePermissoesEtapas(): Map<string, EtapaPermissao> | null {
   const [mapa, setMapa] = useState<Map<string, EtapaPermissao> | null>(null);
   useEffect(() => {
     let ativo = true;
-    const carregar = () => carregarMapaPermissoesEtapas().then(m => { if (ativo) setMapa(m); }).catch(() => { if (ativo) setMapa(new Map()); });
+    const carregar = () => carregarMapaPermissoesEtapas(true).then(m => { if (ativo) setMapa(m); }).catch(() => { if (ativo) setMapa(new Map()); });
     carregar();
     const canal = supabase.channel(`permissoes-etapas-${Math.random().toString(36).slice(2)}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'funnel_stages' }, carregar)

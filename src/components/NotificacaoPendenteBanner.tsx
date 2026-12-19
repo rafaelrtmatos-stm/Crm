@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertTriangle, BadgeDollarSign, Bell, BellRing, Check, CheckCircle2, User, Users } from 'lucide-react';
 import { supabase } from '../supabase';
@@ -8,6 +8,8 @@ import { FotoNotificacao, showAlert } from '../lib/notify';
 import { ehUuid } from '../lib/uuid';
 import { chaveDoContato, variantesTelefoneBR } from '../lib/phone';
 import { numeroDoPedido, tituloDoPagamento, type PagamentoRecebido } from '../lib/pagamentoRecebido';
+import { conversaLiberadaNosAvisos, leadEmEtapaPermitida, usePermissoesEtapas } from '../lib/permissoesEtapa';
+import { useLeadsCompartilhados } from '../lib/leadsStore';
 
 // NOTIFICACAO PENDENTE de uma conversa (tabela crm_notifications -- ja existe em producao,
 // espelho em supabase/create_crm_notifications.sql). Desde a migration "formato enxuto" (23/09) e
@@ -356,8 +358,11 @@ export const buscarNotificacaoDaMensagem = async (phone?: string | null, user?: 
     const row = data?.[0];
     if (row) {
       const permitidos = row.is_group ? await carregarGruposPermitidos(user?.id, !!user?.isAdmin) : new Set<string>();
+      // Permissão de ETAPA do funil: conversa de lead em etapa que o usuário não pode ver
+      // também não aparece em aviso nenhum (nome/foto/prévia vazariam a conversa restrita).
+      const etapaLiberada = row.is_group ? true : await conversaLiberadaNosAvisos(row.lead_id, row.phone, user).catch(() => true);
       return {
-        visivel: notificacaoVisivelParaUsuario(row, usuarioPodeVerMensagens(user), permitidos),
+        visivel: notificacaoVisivelParaUsuario(row, usuarioPodeVerMensagens(user), permitidos) && etapaLiberada,
         title: (row.title as string | null) || undefined,
         photoUrl: (row.photo_url as string | null) || undefined,
         preview: (row.preview as string | null) || undefined,
@@ -443,7 +448,33 @@ export function useNotificacoesPendentes(user?: AppUser | null) {
     };
   }, [recarregarSemAtropelar, userId, podeVer]);
 
-  return { itens, recarregar: recarregarSemAtropelar };
+  // Permissão de ETAPA do funil no SINO: item de conversa individual cujo lead está numa etapa
+  // que o usuário não pode ver some da lista (e do contador do sino). Grupo não tem etapa.
+  // Enquanto a lista compartilhada de leads ou o mapa de etapas não carregou, o item de lead
+  // COM etapa fica de fora (não vaza); lead sem correspondência na lista mantém o comportamento.
+  const compartilhados = useLeadsCompartilhados();
+  const mapaEtapas = usePermissoesEtapas();
+  const indiceLeads = useMemo(() => {
+    const porId = new Map<string, any>();
+    const porTelefone = new Map<string, any>();
+    for (const l of (compartilhados.linhas || []) as any[]) {
+      if (l?.id) porId.set(String(l.id), l);
+      const tel = String(l?.phone || '').replace(/\D/g, '');
+      if (tel && !porTelefone.has(tel)) porTelefone.set(tel, l);
+    }
+    return { porId, porTelefone };
+  }, [compartilhados]);
+  const itensVisiveis = useMemo(() => itens.filter(n => {
+    if (n.isGroup) return true;
+    const digitos = String(n.phone || '').replace(/\D/g, '');
+    const lead = (n.leadId ? indiceLeads.porId.get(n.leadId) : undefined)
+      || (digitos ? indiceLeads.porTelefone.get(digitos) : undefined);
+    if (!lead || !lead.funnel_stage_id) return true;
+    if (!compartilhados.carregado || !mapaEtapas) return false;
+    return leadEmEtapaPermitida(lead, mapaEtapas, user);
+  }), [itens, indiceLeads, compartilhados.carregado, mapaEtapas, user]);
+
+  return { itens: itensVisiveis, recarregar: recarregarSemAtropelar };
 }
 
 /** Nome exibido no item: titulo/remetente; sem nome, o telefone (contato) ou "Grupo" (JID de grupo nao e legivel). */
