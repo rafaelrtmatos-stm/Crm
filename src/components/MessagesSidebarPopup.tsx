@@ -5,6 +5,7 @@ import { collection, query, where, orderBy, onSnapshot, getDocs, doc, writeBatch
 import { db } from '../firebase';
 import { supabase } from '../supabase';
 import { useLeadsCompartilhados, recarregarLeads } from '../lib/leadsStore';
+import { usePermissoesEtapas, leadEmEtapaPermitida } from '../lib/permissoesEtapa';
 import { AppContext } from '../AppContext';
 import { Lead, Company, AppUser } from '../types';
 import { cn, Button, AvatarPhoto } from './SharedUI';
@@ -537,8 +538,12 @@ export const MessagesSidebarPopup: React.FC<MessagesSidebarPopupProps> = ({
   };
 
   // Conversa de grupo so aparece se o usuario pode ver aquele grupo; nome do grupo no lugar do participante.
+  // E conversa de lead em etapa do funil que este usuário não pode ver (permissões de etapa das
+  // configurações do funil) também não aparece aqui — mesma regra da aba Conversas (permissoesEtapa.ts).
+  const permissoesEtapasMapa = usePermissoesEtapas();
   const nomeDaConversa = (l: Lead) => nomesGrupos.get((l.phone || '').replace(/\D/g, '')) || (l.contactName || l.fullName || l.whatsappName || l.phone || 'Cliente').trim();
   const conversaPermitida = (l: Lead) => {
+    if (!leadEmEtapaPermitida(l, permissoesEtapasMapa, user)) return false;
     const d = (l.phone || '').replace(/\D/g, '');
     return !gruposTodos.has(d) || groupPhones.has(d);
   };
@@ -634,13 +639,18 @@ export const MessagesSidebarPopup: React.FC<MessagesSidebarPopupProps> = ({
     try {
       const { data: existing } = await supabase
         .from('leads')
-        .select('id,phone,full_name')
+        .select('id,phone,full_name,funnel_stage_id')
         .eq('company_id', 'rafa-arts')
         .or(`phone.eq.${raw},phone.eq.${digits},phone.ilike.%${digits.slice(-8)}%`)
         .limit(1)
         .maybeSingle();
 
       if (existing) {
+        // Lead em etapa que este usuário não pode ver: não abre a conversa dele.
+        if (!leadEmEtapaPermitida(existing as any, permissoesEtapasMapa, user)) {
+          showAlert('Esta conversa está numa etapa do funil que você não tem permissão para ver.');
+          return;
+        }
         setPendingOpenLeadId(existing.id);
         setActiveTab('crm');
         setIsNewChatOpen(false);
@@ -701,16 +711,19 @@ export const MessagesSidebarPopup: React.FC<MessagesSidebarPopupProps> = ({
   // ---- Status do WhatsApp (faixa no topo, anel na foto, visualizador e postar) ----
   const leadPorFinal = useMemo(() => {
     const m = new Map<string, Lead>();
-    for (const l of leads) { const k = ultimos8(l.phone || ''); if (k && !m.has(k)) m.set(k, l); }
+    for (const l of leads) {
+      if (!leadEmEtapaPermitida(l, permissoesEtapasMapa, user)) continue; // etapa restrita: nome/foto não vazam nem nos Status
+      const k = ultimos8(l.phone || ''); if (k && !m.has(k)) m.set(k, l);
+    }
     return m;
-  }, [leads]);
+  }, [leads, permissoesEtapasMapa, user]);
   const nomeDoTelefone = useCallback((tel: string) => { const l = leadPorFinal.get(ultimos8(tel)); return l ? nomeDaConversa(l) : null; }, [leadPorFinal]);
   const fotoDoTelefone = useCallback((tel: string) => leadPorFinal.get(ultimos8(tel))?.photoUrl || null, [leadPorFinal]);
   // Contatos do funil para a "Nova conversa" (sem grupos), conversa mais recente primeiro.
   const contatosParaNovaConversa = useMemo<ContatoConversa[]>(() => leads
-    .filter((l) => l.phone && !gruposTodos.has((l.phone || '').replace(/\D/g, '')))
+    .filter((l) => l.phone && !gruposTodos.has((l.phone || '').replace(/\D/g, '')) && leadEmEtapaPermitida(l, permissoesEtapasMapa, user))
     .sort((a, b) => (new Date((b.lastMessageAt as any) || 0).getTime()) - (new Date((a.lastMessageAt as any) || 0).getTime()))
-    .map((l) => ({ chave: l.id, nome: nomeDaConversa(l), telefone: l.phone || '', foto: l.photoUrl || null })), [leads, gruposTodos]); // eslint-disable-line react-hooks/exhaustive-deps
+    .map((l) => ({ chave: l.id, nome: nomeDaConversa(l), telefone: l.phone || '', foto: l.photoUrl || null })), [leads, gruposTodos, permissoesEtapasMapa, user]); // eslint-disable-line react-hooks/exhaustive-deps
   const statusWA = useStatusWhatsApp(user?.id, isOpen, nomeDoTelefone);
   const [statusAberto, setStatusAberto] = useState<GrupoStatus | null>(null);
   const [postandoStatus, setPostandoStatus] = useState(false);

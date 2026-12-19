@@ -277,6 +277,10 @@ export interface FunnelStage extends BaseEntity {
   isLost?: boolean;
   isActive?: boolean;
   slaMinutes?: number;
+  // Privacidade da etapa (configurações do funil): quem pode ver a etapa — e as conversas
+  // dos leads nela (src/lib/permissoesEtapa.ts). Colunas visibilidade/allowed_users de funnel_stages.
+  visibilidade?: 'todos' | 'admin_only' | 'restrito' | string;
+  allowed_users?: string[];
   automations?: {
     createTask?: boolean;
     taskTitle?: string;
