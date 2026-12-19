@@ -33163,13 +33163,21 @@ export const SettingsModule = ({ currentCompany, user }: { currentCompany: Compa
     const q = query(collection(db, 'sessions'), where('isRevoked', '==', false));
     const unsub = onSnapshot(q, (snap) => {
       const sessions = snap.docs.map(d => ({ id: d.id, ...d.data() } as any));
-      // So mostra sessoes com atividade nos ultimos 30 minutos (mais antigas provavelmente ja fecharam a aba)
-      // e nunca mostra a PROPRIA sessao de quem esta olhando — evita clicar Desconectar em si mesmo
-      // sem querer quando a lista reordena sozinha (o "visto por ultimo" atualiza a cada 2min)
-      const now = Date.now();
-      const recent = sessions.filter(s => s.id !== minhaSessaoId && now - new Date(s.lastSeenAt || s.loginAt).getTime() < 30 * 60 * 1000);
-      recent.sort((a, b) => new Date(b.lastSeenAt || b.loginAt).getTime() - new Date(a.lastSeenAt || a.loginAt).getTime());
-      setActiveSessions(recent);
+      // Mostra online E offline (pedido do Rafael, 19/12): quem esta offline aparece com a
+      // ULTIMA localizacao registrada e o "visto por ultimo". Como cada login cria um documento
+      // novo, fica so a sessao MAIS RECENTE de cada aparelho (usuario + aparelho) — senao a
+      // lista enche de login antigo da mesma pessoa. Nunca mostra a PROPRIA sessao de quem
+      // esta olhando — evita clicar Desconectar em si mesmo sem querer.
+      const semAMinha = sessions.filter(s => s.id !== minhaSessaoId);
+      semAMinha.sort((a, b) => new Date(b.lastSeenAt || b.loginAt).getTime() - new Date(a.lastSeenAt || a.loginAt).getTime());
+      const aparelhosVistos = new Set<string>();
+      const recentesPorAparelho = semAMinha.filter(s => {
+        const chave = `${s.userId || s.userName || ''}|${s.device || ''}`;
+        if (aparelhosVistos.has(chave)) return false;
+        aparelhosVistos.add(chave);
+        return true;
+      });
+      setActiveSessions(recentesPorAparelho);
     }, (err) => {
       console.warn('Aviso Firestore sessions (offline/conexão):', err?.message || err);
     });
@@ -35083,18 +35091,18 @@ export const SettingsModule = ({ currentCompany, user }: { currentCompany: Compa
                       <div className="bg-white/[0.02] border border-white/10 rounded-2xl sm:rounded-3xl p-4 sm:p-6 space-y-4">
                          <div>
                             <h3 className="text-base sm:text-lg font-bold text-white tracking-tight italic uppercase flex items-center gap-2">
-                               <Wifi size={18} className="text-primary-400 shrink-0" /> Sessões Ativas ({activeSessions.length})
+                               <Wifi size={18} className="text-primary-400 shrink-0" /> Sessões e Localização ({activeSessions.filter(s => Date.now() - new Date(s.lastSeenAt || s.loginAt).getTime() < 30 * 60 * 1000).length} online)
                             </h3>
-                            <p className="text-[10px] sm:text-[11px] text-white/30 font-medium">Quem está acessando agora, aparelho e localização aproximada</p>
+                            <p className="text-[10px] sm:text-[11px] text-white/30 font-medium">Quem está acessando agora e a última localização de quem está offline</p>
                          </div>
                          {activeSessions.length === 0 ? (
-                            <p className="text-xs text-white/30 py-2">Nenhuma sessão ativa nos últimos 30 minutos.</p>
+                            <p className="text-xs text-white/30 py-2">Nenhuma sessão registrada ainda.</p>
                          ) : (
                             <div className="space-y-2">
-                               {activeSessions.map(s => (
+                               {activeSessions.map(s => { const online = Date.now() - new Date(s.lastSeenAt || s.loginAt).getTime() < 30 * 60 * 1000; return (
                                  <div key={s.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-900/60 border border-white/5 rounded-xl p-3 sm:px-4 sm:py-2.5">
                                     <div className="min-w-0 space-y-0.5">
-                                       <p className="text-xs font-bold text-white">{s.userName}</p>
+                                       <p className="text-xs font-bold text-white">{s.userName} <span className={`ml-1 text-[9px] font-black uppercase ${online ? 'text-emerald-400' : 'text-white/30'}`}>{online ? '● Online' : '● Offline'}</span></p>
                                        <p className="text-[10px] text-white/40 truncate">IP: {s.ip} · {s.device}</p>
                                        {s.location && s.location !== 'desconhecida' && (
                                          <p className="text-[10px] text-white/40">📍 {s.location}</p>
@@ -35121,8 +35129,9 @@ export const SettingsModule = ({ currentCompany, user }: { currentCompany: Compa
                                        {s.locationDenied && s.geoPermission === 'granted' && (
                                          <p className="text-[9px] text-amber-400/70">GPS indisponível no aparelho</p>
                                        )}
-                                       <p className="text-[9px] text-white/20">Visto por último: {safeFormat(s.lastSeenAt || s.loginAt, 'dd/MM/yyyy HH:mm')}</p>
+                                       <p className="text-[9px] text-white/20">{online ? 'Visto por último' : 'Última vez online'}: {safeFormat(s.lastSeenAt || s.loginAt, 'dd/MM/yyyy HH:mm')}</p>
                                     </div>
+                                    {online && (
                                     <div className="flex items-center gap-2 shrink-0 self-end sm:self-auto">
                                       {s.geoPermission === 'granted' && (
                                         <button
@@ -35141,8 +35150,9 @@ export const SettingsModule = ({ currentCompany, user }: { currentCompany: Compa
                                         Desconectar
                                       </button>
                                     </div>
+                                    )}
                                  </div>
-                               ))}
+                               ); })}
                             </div>
                          )}
                          <p className="text-[9px] text-white/20">Endereço MAC físico é bloqueado por privacidade dos navegadores. Para bloquear um colaborador de vez, edite ou desative o acesso na lista abaixo.</p>
