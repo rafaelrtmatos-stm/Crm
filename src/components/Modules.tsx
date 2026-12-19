@@ -297,6 +297,7 @@ import { db } from '../firebase';
 import { supabase } from '../supabase';
 import { subirLogo } from '../lib/logoStorage';
 import { useLeadsCompartilhados, atualizarLeadLocal } from '../lib/leadsStore';
+import { usePermissoesEtapas, usuarioPodeVerEtapa, leadEmEtapaPermitida, carregarMapaPermissoesEtapas } from '../lib/permissoesEtapa';
 import { showAlert, showConfirm, showPrompt, showSelect } from '../lib/notify';
 import { textoComLinks } from '../lib/linkify';
 import { SEM_CRM_MESSAGES } from '../lib/flags';
@@ -646,6 +647,10 @@ const mapFunnelStageRow = (row: any): FunnelStage => ({
   isLost: !!row.is_lost,
   isActive: row.is_active !== false,
   slaMinutes: row.sla_minutes ?? undefined,
+  // Privacidade da etapa: SEM isto o mapa descartava visibilidade/allowed_users e a regra de
+  // quem pode ver a etapa deixava de valer depois de recarregar a tela (ver permissoesEtapa.ts).
+  visibilidade: row.visibilidade || undefined,
+  allowed_users: Array.isArray(row.allowed_users) ? row.allowed_users : undefined,
   automations: row.automations || undefined,
   createdAt: row.created_at,
   updatedAt: row.updated_at,
@@ -11726,6 +11731,14 @@ export const CRMModule = ({ currentCompany, user }: { currentCompany: Company | 
   const [selectedFunnelId, setSelectedFunnelId] = useState<string>('');
   const [stages, setStages] = useState<FunnelStage[]>([]);
   const [selectedLead, setSelectedLead] = useState<Lead | null>(null);
+  // Se o lead aberto for movido para uma etapa que este usuário não pode ver (ex.: outro
+  // usuário passou o cliente para a etapa Pessoal dele), a conversa aberta fecha na hora.
+  const permissoesEtapasMapaCRM = usePermissoesEtapas();
+  useEffect(() => {
+    if (selectedLead && permissoesEtapasMapaCRM && !leadEmEtapaPermitida(selectedLead, permissoesEtapasMapaCRM, user)) {
+      setSelectedLead(null);
+    }
+  }, [selectedLead, permissoesEtapasMapaCRM, user]);
   // true quando o lead foi aberto via "pulo" de outra tela (ex.: popup de
   // Mensagens do menu lateral) — nesse caso o ChatPanel preenche a tela
   // toda (kanban escondido). Clique direto num card do kanban mantém o
@@ -11784,22 +11797,9 @@ export const CRMModule = ({ currentCompany, user }: { currentCompany: Company | 
   // "Concluído" fica SEPARADO do funil: não entra nas setas/bolinhas de etapas; abre pelo botão "Concluídos".
   const ehEtapaConcluido = (s?: { name?: string } | null) => !!s?.name && s.name.toLowerCase().includes('conclu');
   const etapasVisiveis = useMemo(() => {
-    return stages.filter(s => {
-      if (s.isActive === false) return false;
-      // Administrador sempre vê todas as etapas
-      if (user?.isAdmin || (user?.role as any) === 'admin' || (user?.role as any) === 'master') {
-        return true;
-      }
-      const visibilidade = (s as any).visibilidade || 'todos';
-      if (visibilidade === 'todos') return true;
-      if (visibilidade === 'admin_only') return false;
-      if (visibilidade === 'restrito') {
-        const allowed = Array.isArray((s as any).allowed_users) ? (s as any).allowed_users : [];
-        if (!allowed.length) return false;
-        return allowed.includes(user?.id) || allowed.includes(user?.name);
-      }
-      return true;
-    });
+    // Regra única em src/lib/permissoesEtapa.ts (a mesma que a aba Conversas usa):
+    // admin/master vê tudo; 'admin_only' some para os demais; 'restrito' só para os liberados.
+    return stages.filter(s => s.isActive !== false && usuarioPodeVerEtapa(s as any, user));
   }, [stages, user]);
   const activeStages = useMemo(() => etapasVisiveis.filter(s => !ehEtapaConcluido(s)), [etapasVisiveis]);
   const etapaConcluidos = useMemo(() => etapasVisiveis.find(s => ehEtapaConcluido(s)) || null, [etapasVisiveis]);
@@ -12046,7 +12046,16 @@ export const CRMModule = ({ currentCompany, user }: { currentCompany: Company | 
       return;
     }
 
+    // Espera as permissões de etapa carregarem: sem elas, um salto (notificação/balão de
+    // Mensagens) poderia abrir a conversa de um lead numa etapa que este usuário não pode ver.
+    if (!permissoesEtapasMapaCRM) return;
+
     const lead = leads.find(l => l.id === targetLeadId);
+    if (lead && !leadEmEtapaPermitida(lead, permissoesEtapasMapaCRM, user)) {
+      // Lead em etapa restrita para este usuário: consome o pedido e não abre a conversa.
+      consumirPedidos();
+      return;
+    }
     if (lead) {
       if (lead.funnelId && lead.funnelId !== selectedFunnelId && (!funisComEtapasIds || funisComEtapasIds.has(lead.funnelId))) {
         setSelectedFunnelId(lead.funnelId);
@@ -12059,6 +12068,11 @@ export const CRMModule = ({ currentCompany, user }: { currentCompany: Company | 
       supabase.from('leads').select('*').eq('id', targetLeadId).maybeSingle().then(({ data, error }) => {
         if (data && !error) {
           const mapped = mapLeadRow(data);
+          if (!leadEmEtapaPermitida(mapped, permissoesEtapasMapaCRM, user)) {
+            // Etapa restrita para este usuário: não abre nem traz o lead para a lista local.
+            consumirPedidos();
+            return;
+          }
           setLeads(prev => {
             const exists = prev.some(l => l.id === mapped.id);
             return exists ? prev.map(l => l.id === mapped.id ? mapped : l) : [mapped, ...prev];
@@ -12072,7 +12086,7 @@ export const CRMModule = ({ currentCompany, user }: { currentCompany: Company | 
         }
       });
     }
-  }, [pendingOpenLeadId, pendingWhatsAppShare, leads, selectedFunnelId, funisComEtapasIds]);
+  }, [pendingOpenLeadId, pendingWhatsAppShare, leads, selectedFunnelId, funisComEtapasIds, permissoesEtapasMapaCRM]);
 
   const onDragStart = (event: DragStartEvent) => {
     setActiveDragId(event.active.id as string);
@@ -12961,7 +12975,7 @@ export const CRMModule = ({ currentCompany, user }: { currentCompany: Company | 
 
         {buscaFunilAtiva ? (
           <ResultadoBuscaFunil termo={funnelSearchTerm} etapas={stages as any} compacto={!!selectedLead}
-            leads={leads.filter(l => !gruposDigitos.has((l.phone || '').replace(/\D/g, ''))) as any}
+            leads={leads.filter(l => !gruposDigitos.has((l.phone || '').replace(/\D/g, '')) && leadEmEtapaPermitida(l, permissoesEtapasMapaCRM, user)) as any}
             onAbrir={(l, messageId) => {
               setOpenedViaJump(false);
               if (messageId) setPendingOpenMessageId(messageId);
@@ -13563,7 +13577,7 @@ export const CRMModule = ({ currentCompany, user }: { currentCompany: Company | 
         {/* DEPOIS: Lista de contatos da etapa selecionada */}
         {buscaFunilAtiva ? (
           <ResultadoBuscaFunil termo={funnelSearchTerm} etapas={stages as any} compacto={!!selectedLead}
-            leads={leads.filter(l => !gruposDigitos.has((l.phone || '').replace(/\D/g, ''))) as any}
+            leads={leads.filter(l => !gruposDigitos.has((l.phone || '').replace(/\D/g, '')) && leadEmEtapaPermitida(l, permissoesEtapasMapaCRM, user)) as any}
             onAbrir={(l, messageId) => {
               setOpenedViaJump(false);
               if (messageId) setPendingOpenMessageId(messageId);
@@ -14751,6 +14765,9 @@ const GenericListView = ({ title, subtitle, columns, data, icon, onAdd, noHeader
 // --- MESSAGES ---
 export const MessagesModule = ({ currentCompany, user, preselectedLeadId }: { currentCompany: Company | null, user: AppUser | null, preselectedLeadId?: string }) => {
   const { pendingWhatsAppShare, setPendingWhatsAppShare, pendingOpenLeadId, setPendingOpenLeadId, notificacoesPendentes } = React.useContext(AppContext)!;
+  // Permissões de etapa do funil (todas as etapas): decidem quais conversas este usuário
+  // pode ver nesta aba (src/lib/permissoesEtapa.ts). null = ainda carregando.
+  const permissoesEtapasMapa = usePermissoesEtapas();
   const [selectedChat, setSelectedChat] = useState<any>(null);
   const [chatInitialDraft, setChatInitialDraft] = useState('');
   const [leads, setLeads] = useState<Lead[]>([]);
@@ -15053,6 +15070,8 @@ export const MessagesModule = ({ currentCompany, user, preselectedLeadId }: { cu
   const preSelecaoFeitaRef = useRef(false);
   useEffect(() => {
     if (!leadsCompartilhados.carregado || preSelecaoFeitaRef.current) return;
+    // Espera as permissões de etapa: abrir direto uma conversa de etapa restrita vazaria a regra.
+    if (!permissoesEtapasMapa) return;
     preSelecaoFeitaRef.current = true;
     const fetchedLeads = leadsCompartilhados.linhas.filter((r: any) => r.status !== 'EXCLUIDO').map(mapLeadRow);
     if (pendingWhatsAppShare?.rascunho) {
@@ -15064,19 +15083,20 @@ export const MessagesModule = ({ currentCompany, user, preselectedLeadId }: { cu
     }
     if (pendingWhatsAppShare) {
       const target = fetchedLeads.find(l => l.id === pendingWhatsAppShare.leadId);
-      if (target) {
+      if (target && leadEmEtapaPermitida(target, permissoesEtapasMapa, user)) {
         const clientName = (target.contactName || target.fullName || target.whatsappName || target.phone || 'Cliente').trim();
         setSelectedChat({ ...target, name: clientName });
         setChatInitialDraft(pendingWhatsAppShare.prefillMessage);
         setPendingWhatsAppShare(null);
         return;
       }
+      if (target) { setPendingWhatsAppShare(null); return; } // etapa restrita para este usuário: não abre
     }
 
     // Pré-seleciona lead se vindo do popup de mensagens
     if (preselectedLeadId) {
       const target = fetchedLeads.find(l => l.id === preselectedLeadId);
-      if (target) {
+      if (target && leadEmEtapaPermitida(target, permissoesEtapasMapa, user)) {
         const clientName = (target.contactName || target.fullName || target.whatsappName || target.phone || 'Cliente').trim();
         setSelectedChat({ ...target, name: clientName });
         return;
@@ -15086,7 +15106,7 @@ export const MessagesModule = ({ currentCompany, user, preselectedLeadId }: { cu
     // A conversa só abre quando o usuário clica numa mensagem específica.
     // (a criacao automatica de conversas de exemplo foi removida — a lista fica vazia
     // de verdade ate a integracao real do WhatsApp comecar a trazer conversas)
-  }, [leadsCompartilhados.carregado]);
+  }, [leadsCompartilhados.carregado, permissoesEtapasMapa]);
 
   useEffect(() => {
     if (!currentCompany) return;
@@ -15150,22 +15170,32 @@ export const MessagesModule = ({ currentCompany, user, preselectedLeadId }: { cu
   // e o realtime atualiza mensagens e contador. Abrir a conversa NAO resolve a notificacao.
   useEffect(() => {
     if (!pendingOpenLeadId) return;
+    // Espera as permissões de etapa para não abrir conversa de etapa restrita vinda da notificação.
+    if (!permissoesEtapasMapa) return;
     const abrirAlvo = (target: any) => {
       const clientName = (target.contactName || target.fullName || target.whatsappName || target.phone || 'Cliente').trim();
       if (selectedChat?.id !== target.id) setSelectedChat({ ...target, name: clientName });
       setPendingOpenLeadId(null);
     };
     const target = leads.find(l => l.id === pendingOpenLeadId);
-    if (target) { abrirAlvo(target); return; }
+    if (target) {
+      // Etapa restrita para este usuário: consome o pedido sem abrir a conversa.
+      if (leadEmEtapaPermitida(target, permissoesEtapasMapa, user)) abrirAlvo(target);
+      else setPendingOpenLeadId(null);
+      return;
+    }
     // A lista só carrega as 50 mais recentes por vez: conversa fora dela vem direto do banco
     // (antes o pedido ficava parado e a tela continuava na conversa anterior).
     const alvoId = pendingOpenLeadId;
     let ativo = true;
     supabase.from('leads').select('*').eq('id', alvoId).maybeSingle().then(({ data }) => {
-      if (ativo && data) abrirAlvo(mapLeadRow(data));
+      if (!ativo || !data) return;
+      const mapped = mapLeadRow(data);
+      if (leadEmEtapaPermitida(mapped, permissoesEtapasMapa, user)) abrirAlvo(mapped);
+      else setPendingOpenLeadId(null);
     });
     return () => { ativo = false; };
-  }, [pendingOpenLeadId, leads]);
+  }, [pendingOpenLeadId, leads, permissoesEtapasMapa]);
 
   // O som de notificação de mensagem nova (incoming) e a notificação nativa do
   // navegador foram movidos pro shell raiz do app (ver notifyIncomingMessage em
@@ -15190,12 +15220,24 @@ export const MessagesModule = ({ currentCompany, user, preselectedLeadId }: { cu
       .subscribe();
     return () => { ativo = false; supabase.removeChannel(canal); };
   }, [user?.id, user?.isAdmin]);
+  // PERMISSÕES DE ETAPA (configurações do funil): conversa de lead numa etapa que este
+  // usuário não pode ver NÃO aparece nesta aba — mesma regra do Funil (permissoesEtapa.ts).
   const conversaVisivel = (l: Lead): boolean => {
+    if (!leadEmEtapaPermitida(l, permissoesEtapasMapa, user)) return false;
     const d = digitosDoGrupo(l.phone);
     if (infoGrupos) return !infoGrupos.todos.has(d) || infoGrupos.permitidos.has(d);
     return d.length <= 15;
   };
   const nomeDaConversa = (l: Lead): string => infoGrupos?.nomes.get(digitosDoGrupo(l.phone)) || (l.contactName || l.fullName || l.whatsappName || l.phone || 'Cliente').trim();
+
+  // Se a conversa aberta for movida para uma etapa que este usuário não pode ver
+  // (ex.: passaram o cliente para a etapa Pessoal de outro usuário), ela fecha na hora.
+  useEffect(() => {
+    if (selectedChat && permissoesEtapasMapa && !leadEmEtapaPermitida(selectedChat, permissoesEtapasMapa, user)) {
+      setSelectedChat(null);
+      setChatInitialDraft('');
+    }
+  }, [selectedChat, permissoesEtapasMapa, user]);
 
   const unrepliedCount = leads.filter(l => l.waitingSince && conversaVisivel(l)).length;
 
@@ -15268,7 +15310,7 @@ export const MessagesModule = ({ currentCompany, user, preselectedLeadId }: { cu
                 )}
               >
                 Todos
-                <span className="bg-white/10 text-white px-1.5 py-0.5 rounded text-[8px]">{leads.length}</span>
+                <span className="bg-white/10 text-white px-1.5 py-0.5 rounded text-[8px]">{leads.filter(conversaVisivel).length}</span>
               </button>
               <button 
                 onClick={() => setViewFilter('unreplied')}
@@ -15522,12 +15564,15 @@ export const MessagesModule = ({ currentCompany, user, preselectedLeadId }: { cu
         onOpenChatWithPhone={async (phoneToOpen, nomeParticipante) => {
           const digits = (phoneToOpen || '').replace(/\D/g, '');
           if (!digits) return;
+          // Mapa de permissões na hora se o da tela ainda não carregou (não abrir no escuro).
+          const mapaEtapas = permissoesEtapasMapa || await carregarMapaPermissoesEtapas();
           const found = leads.find(l => {
             const ld = (l.phone || '').replace(/\D/g, '');
             return ld && (ld === digits || digits.endsWith(ld) || ld.endsWith(digits));
           });
           if (found) {
-            setSelectedChat(found);
+            // Telefone de lead em etapa restrita para este usuário: não abre a conversa.
+            if (leadEmEtapaPermitida(found, mapaEtapas, user)) setSelectedChat(found);
             return;
           }
           const { data } = await supabase
@@ -15538,7 +15583,7 @@ export const MessagesModule = ({ currentCompany, user, preselectedLeadId }: { cu
             .limit(1);
           if (data && data[0]) {
             const mapped = mapLeadRow(data[0]);
-            setSelectedChat(mapped);
+            if (leadEmEtapaPermitida(mapped, mapaEtapas, user)) setSelectedChat(mapped);
           } else {
             setSelectedChat({
               id: `temp-${digits}`,
