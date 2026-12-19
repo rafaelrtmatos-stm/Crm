@@ -10,7 +10,7 @@
 
 import { pedirAbrirTarefa } from './lib/abrirTarefa';
 import { PinGuard } from './components/PinGuard';
-import React, { useState, useEffect, createContext, useContext, Suspense, useMemo, useRef } from 'react';
+import React, { useState, useEffect, createContext, useContext, Suspense, useMemo, useRef, lazy } from 'react';
 import { 
   LayoutDashboard, 
   Percent, 
@@ -53,7 +53,6 @@ import { ChevronRight } from 'lucide-react';
 import { getNotificationPrefs } from './lib/notificationPrefs';
 import { NotifyHost, showAlert, showConfirm, showMessageToast, urlDeFotoValida, buscarFotoAtual, textoTempoDeEspera } from './lib/notify';
 import { sincronizarFilaOffline } from './lib/sincronizacaoOffline';
-import ComissoesAdminPanel from './comissoes/ComissoesAdminPanel';
 import { motion, AnimatePresence } from 'motion/react';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
@@ -93,32 +92,11 @@ import {
 } from './types';
 import { RafaArtsLogo, BrandLogo } from './components/RafaArtsLogo';
 import { AppContext, useApp, type MainTab, type AppContextType } from './AppContext';
-import { 
-  DashboardModule,
-  CRMModule,
-  MessagesModule,
-  POSModule,
-  ContactsModule,
-  ServicesModule,
-  InventoryModule,
-  ProductionModule,
-  SettingsModule,
-  ClientesEsperaModule
-} from './components/Modules';
-import { AgendaModule } from './components/AgendaModule';
 import { MessagesSidebarPopup, carregarInfoGrupos, grupoEstaSilenciado } from './components/MessagesSidebarPopup';
 import { NotificacoesPendentesBell, useNotificacoesPendentes, buscarNotificacaoDaMensagem, formatarHoraNotificacao, usuarioPodeVerMensagens, buscarLeadsDaConversa, resolverConversaPorTelefone, type NotificacaoPendente } from './components/NotificacaoPendenteBanner';
 import { carregarMapaPermissoesEtapas, conversaLiberadaNosAvisos, leadEmEtapaPermitida, type EtapaPermissao } from './lib/permissoesEtapa';
 import { usePagamentosRecebidos } from './lib/pagamentoRecebido';
-import { RobozinhoRafaModule } from './components/RobozinhoRafaModule';
-import { IntegracoesModule } from './components/IntegracoesModule';
-import { AssistantChatWidget } from './components/AssistantChatWidget';
 import { ModuleErrorBoundary } from './components/SharedUI';
-import { PrecificacaoModule } from './components/PrecificacaoModule';
-import { MateriasPrimasModule } from './components/MateriasPrimasModule';
-import { MaquinasModule } from './components/MaquinasModule';
-import { DespesasFixasModule } from './components/DespesasFixasModule';
-import { PontoApp } from './components/ponto/PontoApp';
 import { AvisoSemMensagens } from './components/AvisoSemMensagens';
 import { FINANCEIRO_TABS, canSeeFinanceiroTab } from './lib/financeiroTabs';
 import { SEM_CRM_MESSAGES } from './lib/flags';
@@ -130,6 +108,35 @@ import { HistoricoLigacoes } from './components/ligacao/HistoricoLigacoes';
 import { normalizarTelefoneBR, variantesTelefoneBR, chaveDoContato, nomeEhPlaceholder } from './lib/phone';
 
 export { AppContext, useApp, type MainTab, type AppContextType };
+
+// -------------------------------------------------------------------------------------------
+// CARREGAMENTO SOB DEMANDA (lazy por aba): cada módulo baixa o próprio pacote só quando a aba
+// é aberta pela primeira vez, em vez de o CRM inteiro baixar na abertura. Os módulos que vivem
+// dentro de components/Modules.tsx compartilham (por enquanto) o mesmo pacote entre si — a
+// separação dele em arquivos próprios é a próxima etapa da auditoria de peso (19/12/2026).
+// -------------------------------------------------------------------------------------------
+const CarregandoModulo = () => (
+  <div className="flex items-center justify-center py-16 text-sm font-medium opacity-50">Carregando…</div>
+);
+const DashboardModule = lazy(() => import('./components/Modules').then(m => ({ default: m.DashboardModule })));
+const CRMModule = lazy(() => import('./components/Modules').then(m => ({ default: m.CRMModule })));
+const MessagesModule = lazy(() => import('./components/Modules').then(m => ({ default: m.MessagesModule })));
+const POSModule = lazy(() => import('./components/Modules').then(m => ({ default: m.POSModule })));
+const ContactsModule = lazy(() => import('./components/Modules').then(m => ({ default: m.ContactsModule })));
+const ServicesModule = lazy(() => import('./components/Modules').then(m => ({ default: m.ServicesModule })));
+const InventoryModule = lazy(() => import('./components/Modules').then(m => ({ default: m.InventoryModule })));
+const ProductionModule = lazy(() => import('./components/Modules').then(m => ({ default: m.ProductionModule })));
+const SettingsModule = lazy(() => import('./components/Modules').then(m => ({ default: m.SettingsModule })));
+const ClientesEsperaModule = lazy(() => import('./components/Modules').then(m => ({ default: m.ClientesEsperaModule })));
+const AgendaModule = lazy(() => import('./components/AgendaModule').then(m => ({ default: m.AgendaModule })));
+const IntegracoesModule = lazy(() => import('./components/IntegracoesModule').then(m => ({ default: m.IntegracoesModule })));
+const PontoApp = lazy(() => import('./components/ponto/PontoApp').then(m => ({ default: m.PontoApp })));
+const DespesasFixasModule = lazy(() => import('./components/DespesasFixasModule').then(m => ({ default: m.DespesasFixasModule })));
+const ComissoesAdminPanel = lazy(() => import('./comissoes/ComissoesAdminPanel'));
+const MateriasPrimasModule = lazy(() => import('./components/MateriasPrimasModule').then(m => ({ default: m.MateriasPrimasModule })));
+const MaquinasModule = lazy(() => import('./components/MaquinasModule').then(m => ({ default: m.MaquinasModule })));
+const PrecificacaoModule = lazy(() => import('./components/PrecificacaoModule').then(m => ({ default: m.PrecificacaoModule })));
+const AssistantChatWidget = lazy(() => import('./components/AssistantChatWidget').then(m => ({ default: m.AssistantChatWidget })));
 
 function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
@@ -302,6 +309,7 @@ const FinanceiroModule = ({ currentCompany, user }: { currentCompany: Company | 
         })}
       </div>
       <div className="flex-1 min-h-0">
+        <Suspense fallback={<CarregandoModulo />}>
         {subTab === 'despesas_fixas' ? (
           <ModuleErrorBoundary label="Despesas Fixas">
             <div className="overflow-y-auto custom-scrollbar h-full pr-1">
@@ -353,6 +361,7 @@ const FinanceiroModule = ({ currentCompany, user }: { currentCompany: Company | 
             </p>
           </div>
         )}
+        </Suspense>
       </div>
     </div>
   );
@@ -3459,6 +3468,7 @@ export default function App() {
                   transition={{ duration: 0.15, ease: "easeOut" }}
                   className={(effectiveTab === 'pos' || effectiveTab === 'crm') ? "h-full flex flex-col min-h-0" : undefined}
                 >
+                  <Suspense fallback={<CarregandoModulo />}>
                   {effectiveTab === 'dashboard' && (!user || user.isAdmin || !user.allowedTabs || user.allowedTabs.includes('dashboard')) && (
                     <DashboardModule user={user} currentCompany={currentCompany} pendingOrders={pendingOrders} setActiveTab={setActiveTab} setIsMessagePopupOpen={setIsMessagePopupOpen} />
                   )}
@@ -3511,6 +3521,7 @@ export default function App() {
                     </PinGuard>
                   )}
                   {effectiveTab === 'settings' && <SettingsModule currentCompany={currentCompany} user={user} />}
+                  </Suspense>
                 </motion.div>
               </AnimatePresence>
             </div>
@@ -3529,7 +3540,9 @@ export default function App() {
       user={user}
     />
 
-    <AssistantChatWidget currentCompany={currentCompany} user={user} />
+    <Suspense fallback={null}>
+      <AssistantChatWidget currentCompany={currentCompany} user={user} />
+    </Suspense>
 
     <LigacaoBanner ligacao={ligacaoAtiva}
       onFechar={() => { if (ligacaoAtiva) avisarVistoNosOutrosAparelhos({ tipo: 'ligacao', id: ligacaoAtiva.id }); setLigacaoAtiva(null); }}
