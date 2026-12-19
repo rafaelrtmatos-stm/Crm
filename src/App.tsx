@@ -2734,9 +2734,10 @@ export default function App() {
         return;
       }
 
-      // Salva as credenciais desse login neste dispositivo, pra permitir login offline
-      // (digitando e-mail/senha do zero) da proxima vez, mesmo sem sessao salva.
-      cacheOfflineCredentials(trimmedEmail, trimmedPassword, userData);
+      // ATENCAO: a credencial offline NAO e salva aqui. Ela so e salva DEPOIS da checagem de
+      // localizacao, em cada caminho (Comissao e usuario comum) — senao quem negasse a
+      // localizacao ganhava a credencial salva e entrava pelo login offline em modo aviao,
+      // contornando a regra (correcao do PR #166, 19/12).
 
       // Usuario "Comissao": nao entra no CRM. Ele so tem acesso a area de Comissoes, entao
       // aqui a gente ja guarda a sessao do colaborador vinculado e manda o navegador direto
@@ -2747,6 +2748,22 @@ export default function App() {
           setAuthError('Este usuário de Comissões ainda não está vinculado a um colaborador. Peça ao administrador para reconfigurar o cadastro.');
           setIsSubmitting(false);
           return;
+        }
+        // Comissao TAMBEM exige localizacao (decisao do Rafael, 19/12) — admin/master livre.
+        if (!userData.isAdmin) {
+          const geoComissao = await requestGeoPermission();
+          if (!geoComissao) {
+            try { localStorage.setItem('rpro_geo_permission', 'denied'); } catch { /* ignora */ }
+            setAuthError('Para entrar é obrigatório autorizar a localização do aparelho. Toque em "Permitir" quando o navegador pedir. Se você já negou antes, libere a localização nas configurações do navegador para este site e tente de novo.');
+            setIsSubmitting(false);
+            return;
+          }
+          try { localStorage.setItem('rpro_geo_permission', 'granted'); } catch { /* ignora */ }
+          // So salva a credencial offline de quem realmente entrou (ver nota acima).
+          cacheOfflineCredentials(trimmedEmail, trimmedPassword, userData);
+          // Registra a sessao com a localizacao, pra aparecer pro admin em "Sessoes e
+          // Localizacao" (a navegacao pra /comissoes encerra os escutadores; o registro fica).
+          try { await Promise.race([registerSession(userData.id, userData.name, geoComissao, 'granted'), new Promise(res => setTimeout(res, 2500))]); } catch { /* ignora */ }
         }
         localStorage.setItem('rpro_comissoes_colaborador_id', userData.colaboradorId);
         // Lembra e-mail e senha para acesso rápido caso precise relogar
@@ -2771,7 +2788,8 @@ export default function App() {
       // se a pessoa revogou a permissao nas configuracoes do navegador, volta a bloquear.
       // Vale pro login manual online; o auto-login (sessao lembrada) e o login offline nao
       // passam por aqui — a sessao lembrada so existe porque a localizacao ja foi autorizada
-      // num login manual, e o offline e o socorro pra quando nao ha internet.
+      // num login manual, e o offline e o socorro pra quando nao ha internet (e a credencial
+      // offline so e salva depois desta checagem, justamente pra nao virar porta dos fundos).
       let geoObrigatoria: { lat: number; lng: number; accuracy: number } | null = null;
       if (!userData.isAdmin) {
         geoObrigatoria = await requestGeoPermission();
@@ -2783,6 +2801,8 @@ export default function App() {
         }
         try { localStorage.setItem('rpro_geo_permission', 'granted'); } catch { /* ignora */ }
       }
+      // Passou pela checagem (ou e admin): agora sim salva a credencial offline deste aparelho.
+      cacheOfflineCredentials(trimmedEmail, trimmedPassword, userData);
 
       const initialTab = resolveValidTabForUser(activeTab, userData);
       setActiveTabState(initialTab);
