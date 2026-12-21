@@ -3,10 +3,12 @@ import { CheckCircle2, RefreshCw, MessageSquareReply, Send } from 'lucide-react'
 import { showAlert, showConfirm } from '../lib/notify';
 
 // Painel de conexao Meta (Facebook + Instagram) da tela Integracoes.
-// O token da Pagina fica SO no servidor (rota connect do api/meta.js) — aqui ele so e digitado uma vez
-// (campo de senha) e nunca volta pra tela. O painel mostra: estado da conexao, qual Pagina/IG
-// esta ligado, a URL + token de verificacao do webhook pra configurar no app da Meta, e a fila
-// de comentarios capturados das publicacoes, com resposta inline (rota send do api/meta.js).
+// Conexao principal: botao "Conectar com Facebook" (OAuth, rotas oauth-* do api/meta.js) — o
+// servidor troca o codigo de login pelo token da Pagina, que fica SO no servidor. Alternativa:
+// colar o token (rota connect), digitado uma vez (campo de senha) e nunca exibido de volta.
+// O painel mostra: estado da conexao, qual Pagina/IG esta ligado, a URL + token de verificacao
+// do webhook pra configurar no app da Meta, e a fila de comentarios capturados das publicacoes,
+// com resposta inline (rota send do api/meta.js).
 
 interface StatusMeta {
   configurado: boolean;
@@ -40,6 +42,11 @@ export const MetaConexaoPanel: React.FC<{ userId?: string }> = ({ userId }) => {
   const [comentarios, setComentarios] = useState<ComentarioMeta[]>([]);
   const [respostas, setRespostas] = useState<Record<string, string>>({});
   const [respondendo, setRespondendo] = useState<string | null>(null);
+  // Conexao por LOGIN (OAuth): botao "Conectar com Facebook" e o retorno ?meta=... na URL.
+  const [conectandoLogin, setConectandoLogin] = useState(false);
+  const [avisoOAuth, setAvisoOAuth] = useState('');
+  const [paginasOAuth, setPaginasOAuth] = useState<{ id: string; nome: string }[] | null>(null);
+  const [chaveOAuth, setChaveOAuth] = useState('');
 
   const headers = { 'Content-Type': 'application/json', 'x-user-id': userId || '' };
 
@@ -60,6 +67,60 @@ export const MetaConexaoPanel: React.FC<{ userId?: string }> = ({ userId }) => {
   }, [userId]);
 
   useEffect(() => { carregar(); }, [carregar]);
+
+  // Retorno do login do Facebook: o servidor volta pra raiz com ?meta=conectado,
+  // ?meta=escolher&chave=... ou ?meta=erro&motivo=... — trata uma vez, ao montar, e limpa a URL.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const meta = params.get('meta');
+    if (!meta) return;
+    window.history.replaceState({}, '', window.location.pathname);
+    if (meta === 'conectado') {
+      setAvisoOAuth('Conectado pelo login do Facebook! As mensagens e comentários passam a chegar no CRM.');
+    } else if (meta === 'erro') {
+      setErroForm(params.get('motivo') || 'O login com o Facebook falhou. Tente de novo ou conecte colando o token.');
+    } else if (meta === 'escolher') {
+      const chave = params.get('chave') || '';
+      setChaveOAuth(chave);
+      (async () => {
+        try {
+          const r = await fetch('/api/meta-oauth-paginas', { method: 'POST', headers, body: JSON.stringify({ chave }) });
+          const j = await r.json().catch(() => ({}));
+          if (!r.ok) throw new Error(j?.error || 'Não foi possível listar as Páginas.');
+          setPaginasOAuth(j.paginas || []);
+        } catch (e: any) { setErroForm(e?.message || 'Falha ao listar as Páginas.'); }
+      })();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const conectarComFacebook = async () => {
+    setConectandoLogin(true); setErroForm('');
+    try {
+      const r = await fetch('/api/meta-oauth-url', { method: 'POST', headers, body: JSON.stringify({}) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j?.url) throw new Error(j?.error || 'Não foi possível iniciar o login com o Facebook.');
+      window.location.href = j.url; // sai pro Facebook; o retorno cai em /?meta=...
+    } catch (e: any) {
+      setErroForm(e?.message || 'Falha ao iniciar o login com o Facebook.');
+      setConectandoLogin(false);
+    }
+  };
+
+  const escolherPaginaOAuth = async (pageId: string) => {
+    setConectando(true); setErroForm('');
+    try {
+      const r = await fetch('/api/meta-oauth-escolher', { method: 'POST', headers, body: JSON.stringify({ chave: chaveOAuth, pageId }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j?.ok) throw new Error(j?.error || 'A Meta recusou a conexão.');
+      setPaginasOAuth(null);
+      showAlert(j.temInstagram
+        ? `Conectado! Página ${j.pageName} e Instagram @${j.igUsername} ligados. As mensagens e comentários passam a chegar no CRM.`
+        : `Conectado! Página ${j.pageName} ligada (Messenger). Nenhum Instagram comercial foi encontrado ligado a essa Página — o Direct fica de fora até ligar um.`);
+      carregar();
+    } catch (e: any) { setErroForm(e?.message || 'Falha ao conectar.'); }
+    finally { setConectando(false); }
+  };
 
   const conectar = async (pageId?: string) => {
     if (!token.trim() && !pageId) { setErroForm('Cole o token de acesso da Página.'); return; }
@@ -107,6 +168,19 @@ export const MetaConexaoPanel: React.FC<{ userId?: string }> = ({ userId }) => {
 
   return (
     <div className="space-y-4 text-left py-1 max-h-[70vh] overflow-y-auto pr-1">
+      {avisoOAuth && (
+        <p className="text-xs text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 rounded-lg px-3 py-2 leading-relaxed">{avisoOAuth}</p>
+      )}
+      {paginasOAuth && paginasOAuth.length > 0 && (
+        <div className="space-y-1.5 rounded-xl bg-white/5 border border-white/10 p-3">
+          <p className="text-[11px] text-white/60 font-bold">Login feito! Escolha qual Página conectar:</p>
+          {paginasOAuth.map((p) => (
+            <button key={p.id} onClick={() => escolherPaginaOAuth(p.id)} disabled={conectando} className="w-full text-left px-3 py-2 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs text-white font-bold disabled:opacity-50 cursor-pointer">
+              {p.nome}
+            </button>
+          ))}
+        </div>
+      )}
       {status?.configurado ? (
         <>
           <div className="flex items-center gap-3">
@@ -171,11 +245,27 @@ export const MetaConexaoPanel: React.FC<{ userId?: string }> = ({ userId }) => {
       ) : (
         <>
           <p className="text-xs text-white/50 leading-relaxed">
-            Cole o <b className="text-white/80">token de acesso da Página</b> do Facebook. Com ele, o CRM recebe e responde
-            o <b className="text-white/80">Messenger</b> e o <b className="text-white/80">Direct do Instagram</b> comercial ligado à Página,
-            e captura os <b className="text-white/80">comentários</b> das publicações. O token fica só no servidor — nunca aparece na tela depois de salvo.
+            Conecte com o <b className="text-white/80">login do Facebook</b> (recomendado): você entra na sua conta,
+            autoriza e escolhe a Página. Com isso, o CRM recebe e responde o <b className="text-white/80">Messenger</b> e
+            o <b className="text-white/80">Direct do Instagram</b> comercial ligado à Página, e captura os
+            <b className="text-white/80"> comentários</b> das publicações.
           </p>
           {status?.erro && <p className="text-xs text-rose-400 leading-relaxed">{status.erro}</p>}
+          <button
+            onClick={conectarComFacebook}
+            disabled={conectandoLogin}
+            className="w-full py-2.5 rounded-xl bg-[#1877F2] hover:bg-[#1663cc] text-white text-xs font-black uppercase tracking-widest disabled:opacity-50 cursor-pointer"
+          >
+            {conectandoLogin ? 'Abrindo o Facebook…' : 'Conectar com Facebook'}
+          </button>
+          <div className="flex items-center gap-3 pt-1">
+            <span className="flex-1 border-t border-white/10" />
+            <span className="text-[10px] font-bold uppercase tracking-widest text-white/35">ou conecte colando o token</span>
+            <span className="flex-1 border-t border-white/10" />
+          </div>
+          <p className="text-xs text-white/50 leading-relaxed">
+            Cole o <b className="text-white/80">token de acesso da Página</b>. O token fica só no servidor — nunca aparece na tela depois de salvo.
+          </p>
           <input
             type="password"
             value={token}
@@ -198,9 +288,9 @@ export const MetaConexaoPanel: React.FC<{ userId?: string }> = ({ userId }) => {
           <button
             onClick={() => conectar()}
             disabled={conectando}
-            className="w-full py-2.5 rounded-xl bg-primary-500 hover:bg-primary-400 text-white text-xs font-black uppercase tracking-widest disabled:opacity-50 cursor-pointer"
+            className="w-full py-2.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/10 text-white text-xs font-black uppercase tracking-widest disabled:opacity-50 cursor-pointer"
           >
-            {conectando ? 'Conectando…' : 'Conectar Página'}
+            {conectando ? 'Conectando…' : 'Conectar Página com token'}
           </button>
           <p className="text-[11px] text-white/35 leading-relaxed">
             Depois de conectar, configure no app da Meta (developers.facebook.com): Webhooks com a URL

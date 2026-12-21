@@ -78,6 +78,26 @@
       "destination": "/api/meta?rota=connect"
     },
     {
+      "source": "/api/meta-oauth-callback",
+      "destination": "/api/meta?rota=oauth-callback"
+    },
+    {
+      "source": "/api/meta-oauth-url",
+      "destination": "/api/meta?rota=oauth-url"
+    },
+    {
+      "source": "/api/meta-oauth-paginas",
+      "destination": "/api/meta?rota=oauth-paginas"
+    },
+    {
+      "source": "/api/meta-oauth-escolher",
+      "destination": "/api/meta?rota=oauth-escolher"
+    },
+    {
+      "source": "/api/meta-exclusao",
+      "destination": "/api/meta?rota=exclusao"
+    },
+    {
       "source": "/api/whatsapp-backfill-status",
       "destination": "/api/whatsapp-messages?rota=backfill-status"
     },
