@@ -87,8 +87,9 @@ async function gravarMensagem({ psid, nome, canal, texto, mid, quando, mediaUrl,
       media_url: mediaUrl || null, content_type: contentType || null, created_at: quando,
     }),
   }).catch((e) => console.error('[meta-webhook] gravar mensagem:', e?.message || e));
+  console.log('[meta-webhook] mensagem processada:', canal, psid, mid || '');
   try {
-    const { sinalizarMensagemNova } = await import('./_lib/realtime-signal.js');
+    const { sinalizarMensagemNova } = await import('./realtime-signal.js');
     await sinalizarMensagemNova(psid);
   } catch { /* sinal e otimizacao; a lista tambem atualiza por postgres_changes */ }
 }
@@ -151,9 +152,14 @@ export default async function handler(req, res) {
   let body = null;
   try { body = JSON.parse(bruto.toString('utf8')); } catch { res.status(400).json({ error: 'JSON invalido.' }); return; }
 
-  // Responde rapido pra Meta nao reenviar; o processamento e leve (poucas gravacoes por evento).
-  res.status(200).send('EVENT_RECEIVED');
+  // Processa ANTES de responder: na Vercel, depois que a resposta sai, a funcao e
+  // encerrada/congelada e o trabalho que sobrou nao executa — foi assim que os eventos
+  // de 21/12 (testes 4 e 5) foram aceitos com 200 mas nunca gravados (a invocacao
+  // quente durou 27 ms). O webhook do WhatsApp ja segue esta ordem: grava tudo e so
+  // responde no fim. Erro de processamento e registrado no log e a resposta continua
+  // 200, pra Meta nao reenviar o mesmo evento.
   try {
+    console.log('[meta-webhook] evento recebido:', body.object, 'entries:', (body?.entry || []).length);
     const cfg = await carregarConfigMeta();
     for (const entry of body?.entry || []) {
       if (body.object === 'page') {
@@ -177,4 +183,5 @@ export default async function handler(req, res) {
   } catch (err) {
     console.error('[meta-webhook] erro processando evento:', err?.message || err);
   }
+  res.status(200).send('EVENT_RECEIVED');
 }
