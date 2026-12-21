@@ -6,6 +6,7 @@ import { BotsModule } from './bots/BotsModule';
 import { FigurinhasManager } from './FigurinhasManager';
 import { QuickRepliesManager } from './QuickRepliesManager';
 import { AgendaCentral } from './AgendaCentral';
+import { MetaConexaoPanel } from './MetaConexaoPanel';
 import { GoogleContactsSyncModal } from './GoogleContactsSyncModal';
 import { getSavedGoogleAccount, getGoogleSyncConfig, exportContactsToGoogle } from '../lib/googleContacts';
 import { Company, AppUser } from '../types';
@@ -30,8 +31,8 @@ interface CanalConexao {
 const CANAIS: CanalConexao[] = [
   { id: 'whatsapp', nome: 'WhatsApp', icon: MessageCircle, cor: 'text-emerald-400 bg-emerald-500/10 border-emerald-500/20', descricao: 'Receba e envie mensagens do WhatsApp direto no Funil de Atendimento.', implementado: true },
   { id: 'google_contacts', nome: 'Google Contatos', icon: GoogleLogo, cor: 'bg-white/10 border-white/20 text-white', descricao: 'Sincronize clientes e telefones automaticamente com a sua conta Google.', implementado: true },
-  { id: 'facebook', nome: 'Facebook', icon: Facebook, cor: 'text-blue-400 bg-blue-500/10 border-blue-500/20', descricao: 'Conecte a página do Facebook para responder mensagens por aqui.', implementado: false },
-  { id: 'instagram', nome: 'Instagram', icon: Instagram, cor: 'text-pink-400 bg-pink-500/10 border-pink-500/20', descricao: 'Conecte o Instagram Direct para centralizar o atendimento.', implementado: false },
+  { id: 'facebook', nome: 'Facebook', icon: Facebook, cor: 'text-blue-400 bg-blue-500/10 border-blue-500/20', descricao: 'Conecte a página do Facebook para responder mensagens por aqui.', implementado: true },
+  { id: 'instagram', nome: 'Instagram', icon: Instagram, cor: 'text-pink-400 bg-pink-500/10 border-pink-500/20', descricao: 'Conecte o Instagram Direct para centralizar o atendimento.', implementado: true },
 ];
 
 export const IntegracoesModule = ({ currentCompany, user }: { currentCompany: Company | null; user: AppUser | null }) => {
@@ -419,7 +420,10 @@ export const IntegracoesModule = ({ currentCompany, user }: { currentCompany: Co
       )}
 
       <Modal isOpen={!!canalSelecionado} onClose={() => setCanalSelecionado(null)} title={canalSelecionado ? `Conectar ${canalSelecionado.nome}` : ''} size="sm" className="max-w-sm">
-        {canalSelecionado && canalSelecionado.implementado && (
+        {canalSelecionado && (canalSelecionado.id === 'facebook' || canalSelecionado.id === 'instagram') && (
+          <MetaConexaoPanel userId={user?.id} />
+        )}
+        {canalSelecionado && canalSelecionado.implementado && canalSelecionado.id === 'whatsapp' && (
           <div className="space-y-3 text-center py-1">
             {whatsappConectado ? (
               <>

@@ -8341,7 +8341,46 @@ export const ChatPanel = ({
         return;
       }
 
-      // Outros canais (Instagram/Facebook etc. ainda sem envio real conectado): comportamento de sempre.
+      // Instagram/Facebook: envio REAL pela Graph API (api/meta-send.js). Igual ao WhatsApp:
+      // so conta como enviada depois que a Meta confirma, e o servidor grava em crm_messages.
+      // Se a Meta recusar, mostra o erro REAL dela e o texto vira "Reenviar".
+      if ((canal === 'Instagram' || canal === 'Facebook') && conversation.phone) {
+        let respData: any = {};
+        try {
+          const resp = await fetch('/api/meta-send', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'x-user-id': user?.id || '' },
+            body: JSON.stringify({
+              phone: conversation.phone,
+              canal,
+              text: textoEnviado,
+              senderName: senderDisplay,
+              leadId: leadId || null,
+            }),
+          });
+          respData = await resp.json().catch(() => ({}));
+          if (!resp.ok) {
+            setReenvioPendente(textoEnviado);
+            showAlert(`Não foi possível enviar a mensagem pro ${canal}: ${respData.error || 'erro desconhecido'}. Toque em "Reenviar" para tentar de novo.`);
+            return;
+          }
+        } catch (sendErr) {
+          console.error('Falha ao disparar mensagem Meta:', sendErr);
+          setReenvioPendente(textoEnviado);
+          showAlert(`Não foi possível enviar a mensagem pro ${canal} (falha de conexão). Toque em "Reenviar" para tentar de novo.`);
+          return;
+        }
+        onLeadPatched?.(leadId, {
+          waitingSince: undefined,
+          lastMessageText: textoEnviado,
+          lastMessageDirection: 'outgoing',
+          lastMessageAt: new Date().toISOString(),
+        });
+        recarregarMensagensRef.current?.();
+        return;
+      }
+
+      // Outros canais (WebChat/E-mail/Telegram etc., sem envio real conectado): comportamento de sempre.
       await supabase.from('crm_messages').insert({
         company_id: 'rafa-arts',
         lead_id: leadId || null,
