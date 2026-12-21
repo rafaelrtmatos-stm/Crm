@@ -98,13 +98,16 @@ export const GoogleContactsSyncModal: React.FC<GoogleContactsSyncModalProps> = (
   const loadClients = async () => {
     setLoadingClients(true);
     try {
-      const { data, error } = await fetchAllRows((from, to) => {
-        let query = supabase.from('clientes').select('*').order('full_name', { ascending: true }).order('id');
+      // Colunas enxutas: a lista, a busca, a detecção de duplicados e a exportação
+      // só leem id/nome/full_name/telefone/phone/email. Se a consulta falhar, o
+      // fetchAllRows volta uma vez pro select('*').
+      const { data, error } = await fetchAllRows((from, to, cols) => {
+        let query = supabase.from('clientes').select(cols).order('full_name', { ascending: true }).order('id');
         if (companyId) {
           query = query.or(`company_id.eq.${companyId},company_id.is.null`);
         }
         return query.range(from, to);
-      });
+      }, 1000, { columns: 'id, nome, full_name, telefone, phone, email' });
       if (error) throw error;
       setClients(data || []);
     } catch (err: any) {

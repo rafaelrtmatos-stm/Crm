@@ -1128,6 +1128,14 @@ const DadosMensagemSheet = ({ m, isGroup, participants, onClose }: { m: any; isG
 // Conversas cujas mensagens antigas ja tiveram os tiques buscados na Evolution nesta sessao (1 vez por conversa).
 const tiquesBackfillFeitoPhones = new Set<string>();
 
+// COLUNAS DAS LISTAS DE MENSAGENS (enxugamento): as cargas de conversa (ultimas 50,
+// anteriores e notas internas) baixam SO as colunas que mapCrmMessageRow le da linha
+// (+ whatsapp_message_id, lido direto por quem chama) -- e a uniao do que o mapeador
+// consome. Se a consulta enxuta falhar (ex.: coluna renomeada no banco), cada carga
+// tenta UMA vez com select('*') — mesmo padrao do leadsStore — pra conversa nunca
+// ficar vazia por causa do enxugamento. O tempo real NAO muda: ele nao usa esta lista.
+const COLUNAS_MENSAGENS_LISTA = 'id, company_id, lead_id, phone, text, direction, is_note, sender_name, sender_phone, channel, media_url, file_name, content_type, transcription, transcription_status, transcription_error, delivery_status, delivered_at, read_at, receipts, versions, current_version_index, last_edited_at, last_edited_by, deleted_at, deleted_by, whatsapp_message_id, quoted_message_id, quoted_text, quoted_sender, quoted_media_url, quoted_media_type, media_duration, created_at';
+
 const mapCrmMessageRow = (row: any): any => {
   const quotedMeta = Array.isArray(row.versions)
     ? row.versions.find((v: any) => v && (v.quotedMessageId || v.quoted_message_id || v.quotedText))
@@ -7422,11 +7430,16 @@ export const ChatPanel = ({
         // Notas internas só existem em crm_messages (a Evolution não tem nota) -- sem isso elas
         // somem do chat do WhatsApp. Só is_note=true: o resto do histórico vem da Evolution, então
         // não duplica nem com a flag WA_SEM_CRM_MESSAGES desligada. Falha aqui não derruba o chat.
-        const { data: notasRows, error: notasErr } = await supabase.from('crm_messages').select('*')
+        const buscarNotas = (cols: string) => supabase.from('crm_messages').select(cols)
           .eq('company_id', 'rafa-arts')
           .in('phone', variantesTelefoneBR(conversation.phone))
           .eq('is_note', true)
           .order('created_at', { ascending: true });
+        let { data: notasRows, error: notasErr } = await buscarNotas(COLUNAS_MENSAGENS_LISTA);
+        if (notasErr) {
+          // Fallback único da consulta enxuta: tenta o select completo antes de desistir das notas.
+          ({ data: notasRows, error: notasErr } = await buscarNotas('*'));
+        }
         if (notasErr) console.warn('[CRM] Falha ao carregar notas internas:', notasErr);
         if (notasRows?.length) {
           mapped = [...mapped, ...notasRows.map(mapCrmMessageRow)]
@@ -7462,11 +7475,16 @@ export const ChatPanel = ({
     const loadMessagesWhatsappCrm = async (): Promise<boolean> => {
       const minhaBusca = ++ultimaBusca;
       try {
-        const { data, error } = await supabase.from('crm_messages').select('*')
+        const buscarMsgs = (cols: string) => supabase.from('crm_messages').select(cols)
           .eq('company_id', 'rafa-arts')
           .in('phone', variantesTelefoneBR(conversation.phone))
           .order('created_at', { ascending: false })
           .limit(50);
+        let { data, error } = await buscarMsgs(COLUNAS_MENSAGENS_LISTA);
+        if (error) {
+          // Fallback único da consulta enxuta: tenta o select completo antes de cair pra fonte reserva.
+          ({ data, error } = await buscarMsgs('*'));
+        }
         if (error) throw error;
         let mapped: any[] = (data || []).reverse().map((r: any) => ({ ...mapCrmMessageRow(r), whatsappMessageId: r.whatsapp_message_id || undefined }));
 
@@ -7542,11 +7560,16 @@ export const ChatPanel = ({
 
     // Canais sem integração: continua exatamente como era antes da Fase 3 (lê crm_messages direto).
     const loadMessagesOutroCanal = async () => {
-      const { data } = await supabase.from('crm_messages').select('*')
+      const buscarMsgs = (cols: string) => supabase.from('crm_messages').select(cols)
         .eq('company_id', 'rafa-arts')
         .in('phone', variantesTelefoneBR(conversation.phone))
         .order('created_at', { ascending: false })
         .limit(50);
+      let { data, error } = await buscarMsgs(COLUNAS_MENSAGENS_LISTA);
+      if (error) {
+        // Fallback único da consulta enxuta: tenta o select completo.
+        ({ data } = await buscarMsgs('*'));
+      }
       setMessages((data || []).reverse().map(mapCrmMessageRow));
     };
 
@@ -7617,12 +7640,17 @@ export const ChatPanel = ({
         if (fones.includes(String(m.phone || '')) && Number.isFinite(v) && v < maisAntiga) maisAntiga = v;
       }
       if (!Number.isFinite(maisAntiga)) { setTemMaisAntigas(false); return; }
-      const { data, error } = await supabase.from('crm_messages').select('*')
+      const buscarAnteriores = (cols: string) => supabase.from('crm_messages').select(cols)
         .eq('company_id', 'rafa-arts')
         .in('phone', fones)
         .lt('created_at', new Date(maisAntiga).toISOString())
         .order('created_at', { ascending: false })
         .limit(50);
+      let { data, error } = await buscarAnteriores(COLUNAS_MENSAGENS_LISTA);
+      if (error) {
+        // Fallback único da consulta enxuta: tenta o select completo.
+        ({ data, error } = await buscarAnteriores('*'));
+      }
       if (cancelado) return;
       if (error) { console.warn('[CRM] Falha ao carregar mensagens anteriores:', error); return; }
       let antigas: any[] = (data || []).reverse().map((r: any) => ehWhatsapp ? { ...mapCrmMessageRow(r), whatsappMessageId: r.whatsapp_message_id || undefined } : mapCrmMessageRow(r));
@@ -16693,12 +16721,12 @@ export const POSModule = ({ currentCompany, addPendingOrder }: { currentCompany:
     setIsLoadingCustomers(true);
     setCustomerLoadError('');
 
-    const fetchClientesComRetry = async (fromIdx: number, limit: number, maxRetries = 2) => {
+    const fetchClientesComRetry = async (fromIdx: number, limit: number, cols: string, maxRetries = 2) => {
       for (let attempt = 0; attempt <= maxRetries; attempt++) {
         try {
           const res = await supabase
             .from('clientes')
-            .select('*')
+            .select(cols)
             .order('created_at', { ascending: false, nullsFirst: false })
             .range(fromIdx, fromIdx + limit - 1);
           if (!res.error && res.data) {
@@ -16727,24 +16755,40 @@ export const POSModule = ({ currentCompany, addPendingOrder }: { currentCompany:
       let hasMore = true;
       let fetchErrorOccurred = false;
 
-      while (hasMore) {
-        const { data, error } = await fetchClientesComRetry(from, pageSize, 2);
+      // Colunas enxutas: uniao do que a busca/selecao do PDV le da linha (nome, contato,
+      // documento, endereco, foto, credito) + o formulario completo de edicao
+      // (startEditCustomer). Se a carga enxuta falhar, refaz UMA vez com select('*')
+      // — mesmo padrao do leadsStore — antes de cair pro cache local.
+      let colunasCarga: string = 'id, full_name, phone, telefone, telefone_alternativo, email, cpf_cnpj, rg, cep, logradouro, numero, complemento, distrito, city, state, nascimento, notes, limite_credito, patrimonios, saldo_credito, photo_url, created_at';
+      for (let tentativa = 0; tentativa < 2; tentativa++) {
+        allLoadedCustomers = [];
+        from = 0;
+        hasMore = true;
+        fetchErrorOccurred = false;
 
-        if (error) {
-          console.warn('Alerta de rede ao carregar clientes no PDV:', error);
-          fetchErrorOccurred = true;
-          break;
-        }
+        while (hasMore) {
+          const { data, error } = await fetchClientesComRetry(from, pageSize, colunasCarga, 2);
 
-        if (data && data.length > 0) {
-          allLoadedCustomers = allLoadedCustomers.concat(data);
-          from += pageSize;
-          if (data.length < pageSize) {
+          if (error) {
+            console.warn('Alerta de rede ao carregar clientes no PDV:', error);
+            fetchErrorOccurred = true;
+            break;
+          }
+
+          if (data && data.length > 0) {
+            allLoadedCustomers = allLoadedCustomers.concat(data);
+            from += pageSize;
+            if (data.length < pageSize) {
+              hasMore = false;
+            }
+          } else {
             hasMore = false;
           }
-        } else {
-          hasMore = false;
         }
+
+        if (!fetchErrorOccurred || colunasCarga === '*') break;
+        console.warn('[CLIENTES] carga enxuta do PDV falhou, refazendo com select completo.');
+        colunasCarga = '*';
       }
 
       if (fetchErrorOccurred && allLoadedCustomers.length === 0) {
@@ -30363,30 +30407,47 @@ export const ContactsModule = ({ currentCompany, onViewHistoryForClient, onStart
   const loadClientes = async () => {
     try {
       const pageSize = 1000;
-      let all: any[] = [];
-      let from = 0;
-      let hasMore = true;
-      while (hasMore) {
-        const { data, error } = await supabase
-          .from('clientes')
-          .select('*')
-          .order('full_name', { ascending: true })
-          .range(from, from + pageSize - 1);
-        if (error) {
-          console.error('Erro ao carregar clientes:', error);
+      // Colunas enxutas: uniao do que a lista, a Ficha do Cliente e os formularios de
+      // edicao (o desta tela e o completo, via onEditFullClient) leem da linha. Se a
+      // carga enxuta falhar, refaz UMA vez com select('*') — mesmo padrao do leadsStore.
+      let colunasCarga: string = 'id, full_name, phone, telefone_alternativo, email, cpf_cnpj, rg, cep, logradouro, numero, complemento, distrito, city, state, nascimento, notes, limite_credito, patrimonios, saldo_credito, created_at';
+      for (let tentativa = 0; tentativa < 2; tentativa++) {
+        let all: any[] = [];
+        let from = 0;
+        let hasMore = true;
+        let erroCarga: any = null;
+        while (hasMore) {
+          const { data, error } = await supabase
+            .from('clientes')
+            .select(colunasCarga)
+            .order('full_name', { ascending: true })
+            .range(from, from + pageSize - 1);
+          if (error) {
+            erroCarga = error;
+            break;
+          }
+          if (data && data.length > 0) {
+            all = all.concat(data);
+            from += pageSize;
+            if (data.length < pageSize) hasMore = false;
+          } else {
+            hasMore = false;
+          }
+        }
+        if (erroCarga && colunasCarga !== '*') {
+          console.warn('[CLIENTES] carga enxuta da Base de Contatos falhou, refazendo com select completo:', erroCarga);
+          colunasCarga = '*';
+          continue;
+        }
+        if (erroCarga) {
+          console.error('Erro ao carregar clientes:', erroCarga);
           setLoading(false);
           return;
         }
-        if (data && data.length > 0) {
-          all = all.concat(data);
-          from += pageSize;
-          if (data.length < pageSize) hasMore = false;
-        } else {
-          hasMore = false;
-        }
+        setClientes(all);
+        setLoading(false);
+        return;
       }
-      setClientes(all);
-      setLoading(false);
     } catch (e) {
       console.error('Erro ao carregar clientes na Base de Contatos:', e);
       setLoading(false);
