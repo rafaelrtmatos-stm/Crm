@@ -14,6 +14,7 @@
 import crypto from 'node:crypto';
 import { SUPABASE_URL, COMPANY_ID, META_APP_SECRET, META_VERIFY_TOKEN, carregarConfigMeta, graph } from './meta-config.js';
 import { supabaseHeaders } from './whatsapp-config.js';
+import { espelharFotoNoStorage } from './foto-perfil-storage.js';
 
 const ROTULO_MIDIA = { image: '📷 Foto', video: '🎥 Vídeo', audio: '🎵 Áudio', file: '📎 Arquivo' };
 
@@ -30,16 +31,16 @@ const nomeEhId = (n, id) => !n || String(n).trim() === String(id) || /^[\d\s()+-
 async function nomeDoPerfil(id, canal, cfg) {
   try {
     if (canal === 'Instagram') {
-      const d = await graph(`${id}?fields=name,username`, { token: cfg.pageToken });
-      return d?.name || (d?.username ? `@${d.username}` : null);
+      const d = await graph(`${id}?fields=name,username,profile_pic`, { token: cfg.pageToken });
+      return { nome: d?.name || (d?.username ? `@${d.username}` : null), foto: d?.profile_pic || null };
     }
-    const d = await graph(`${id}?fields=name`, { token: cfg.pageToken });
-    return d?.name || null;
-  } catch { return null; }
+    const d = await graph(`${id}?fields=name,profile_pic`, { token: cfg.pageToken });
+    return { nome: d?.name || null, foto: d?.profile_pic || null };
+  } catch { return { nome: null, foto: null }; }
 }
 
 async function garantirLead({ psid, nome, canal, texto, quando }) {
-  const rows = await rest(`leads?company_id=eq.${COMPANY_ID}&phone=eq.${encodeURIComponent(psid)}&select=id,full_name,waiting_since&limit=1`).catch(() => []);
+  const rows = await rest(`leads?company_id=eq.${COMPANY_ID}&phone=eq.${encodeURIComponent(psid)}&select=id,full_name,waiting_since,photo_url&limit=1`).catch(() => []);
   if (rows?.[0]) {
     const lead = rows[0];
     const corpo = {
@@ -49,7 +50,7 @@ async function garantirLead({ psid, nome, canal, texto, quando }) {
     };
     if (nome && nomeEhId(lead.full_name, psid)) { corpo.full_name = nome; corpo.whatsapp_name = nome; corpo.contact_name = nome; corpo.first_name = nome.split(' ')[0]; }
     await rest(`leads?id=eq.${lead.id}`, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify(corpo) }).catch(() => null);
-    return lead.id;
+    return { id: lead.id, photoUrl: lead.photo_url || null };
   }
   // Lead novo: entra na etapa inicial do funil padrao, igual a chegada do WhatsApp.
   let funnelId = null; let stageId = null;
@@ -74,11 +75,20 @@ async function garantirLead({ psid, nome, canal, texto, quando }) {
       waiting_since: quando, unread: true,
     }),
   }).catch(() => null);
-  return r?.[0]?.id || null;
+  return { id: r?.[0]?.id || null, photoUrl: null };
 }
 
-async function gravarMensagem({ psid, nome, canal, texto, mid, quando, mediaUrl, contentType }) {
-  const leadId = await garantirLead({ psid, nome, canal, texto, quando });
+async function gravarMensagem({ psid, nome, foto, canal, texto, mid, quando, mediaUrl, contentType }) {
+  const { id: leadId, photoUrl } = await garantirLead({ psid, nome, canal, texto, quando });
+  // Foto de perfil: mesmo padrao do WhatsApp — busca uma vez, espelha no Storage
+  // (a URL da Meta tambem expira) e grava em leads.photo_url, que e o que a tela
+  // de Conversas usa pro avatar. So preenche se o lead ainda nao tiver foto.
+  if (leadId && foto && !photoUrl) {
+    try {
+      const fotoFinal = (await espelharFotoNoStorage(psid, foto).catch(() => null)) || foto;
+      await rest(`leads?id=eq.${leadId}`, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ photo_url: fotoFinal }) }).catch(() => null);
+    } catch { /* foto e enfeite: nunca pode travar a gravacao da mensagem */ }
+  }
   await rest('crm_messages', {
     method: 'POST', headers: { Prefer: 'resolution=ignore-duplicates,return=minimal' },
     body: JSON.stringify({
@@ -117,9 +127,9 @@ async function processarMessaging(ev, canal, cfg) {
   const texto = msg.text || (tipoAnexo ? (ROTULO_MIDIA[tipoAnexo] || '📎 Arquivo') : '');
   if (!texto && !anexo) return;
   const quando = ev.timestamp ? new Date(ev.timestamp).toISOString() : new Date().toISOString();
-  const nome = await nomeDoPerfil(psid, canal, cfg);
+  const { nome, foto } = await nomeDoPerfil(psid, canal, cfg);
   await gravarMensagem({
-    psid, nome, canal, texto, mid: msg.mid || null, quando,
+    psid, nome, foto, canal, texto, mid: msg.mid || null, quando,
     mediaUrl: anexo?.payload?.url || null, contentType: tipoAnexo,
   });
 }
