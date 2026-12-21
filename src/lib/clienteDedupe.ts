@@ -9,6 +9,15 @@
 
 import { supabase } from '../supabase';
 
+// Colunas enxutas das buscas de duplicidade: é tudo que esta lib e os chamadores
+// (Conversas/PDV/Contatos no Modules.tsx) leem da linha encontrada — casamento por
+// telefone, exibição do cadastro vinculado/ficha e o formulário de edição. A
+// mesclagem em si NÃO depende desta linha: quem mescla refaz a busca completa
+// por id antes de montar o payload. Se a consulta enxuta falhar (ex.: coluna
+// renomeada no banco), cada busca tenta UMA vez com select('*') — mesmo padrão
+// do leadsStore — pra nunca deixar de achar um duplicado por causa do enxugamento.
+const COLUNAS_CLIENTE_DEDUPE = 'id, full_name, phone, telefone_alternativo, whatsapp_name, contact_name, email, logradouro, numero, distrito, city, state, cep';
+
 export interface ClienteDuplicadoResult {
   cliente: any;
   motivo: 'cpf' | 'nome' | 'phone';
@@ -39,11 +48,16 @@ export async function buscarClientePorTelefone(phoneRaw: string): Promise<any | 
   ].join(',');
 
   try {
-    const { data } = await supabase
+    const executar = (cols: string) => supabase
       .from('clientes')
-      .select('*')
+      .select(cols)
       .or(orFilters)
       .limit(30);
+    let { data, error } = await executar(COLUNAS_CLIENTE_DEDUPE);
+    if (error) {
+      console.warn('[DEDUPE] consulta enxuta por telefone falhou, tentando select completo:', error);
+      ({ data } = await executar('*'));
+    }
 
     if (data && data.length > 0) {
       // 1. Match exato nos últimos 8 dígitos (desconsiderando caracteres não numéricos)
@@ -95,9 +109,13 @@ export async function buscarClienteDuplicado(params: {
   const phone = (params.phone || '').trim();
 
   if (doc) {
-    let query = supabase.from('clientes').select('*').eq('cpf_cnpj', doc).limit(1);
-    if (params.excludeId) query = query.neq('id', params.excludeId);
-    const { data } = await query;
+    const executar = async (cols: string) => {
+      let query = supabase.from('clientes').select(cols).eq('cpf_cnpj', doc).limit(1);
+      if (params.excludeId) query = query.neq('id', params.excludeId);
+      return query;
+    };
+    let { data, error } = await executar(COLUNAS_CLIENTE_DEDUPE);
+    if (error) ({ data } = await executar('*'));
     if (data && data.length > 0) return { cliente: data[0], motivo: 'cpf' };
   }
   if (phone) {
@@ -107,9 +125,13 @@ export async function buscarClienteDuplicado(params: {
     }
   }
   if (nome) {
-    let query = supabase.from('clientes').select('*').ilike('full_name', nome).limit(1);
-    if (params.excludeId) query = query.neq('id', params.excludeId);
-    const { data } = await query;
+    const executar = async (cols: string) => {
+      let query = supabase.from('clientes').select(cols).ilike('full_name', nome).limit(1);
+      if (params.excludeId) query = query.neq('id', params.excludeId);
+      return query;
+    };
+    let { data, error } = await executar(COLUNAS_CLIENTE_DEDUPE);
+    if (error) ({ data } = await executar('*'));
     if (data && data.length > 0) return { cliente: data[0], motivo: 'nome' };
   }
   return null;

@@ -254,13 +254,16 @@ export async function syncGoogleContactsWithDatabase(
   }
 
   onProgress?.(0, contacts.length, 'Carregando clientes cadastrados no sistema...');
-  const { data: existingClients, error } = await fetchAllRows((from, to) => {
-    let query = supabase.from('clientes').select('*').order('id');
+  // Colunas enxutas: desta carga a sincronização só lê id/full_name/phone/telefone/
+  // telefone_alternativo/email (mapas por telefone e e-mail + completar campos vazios).
+  // Se a consulta falhar, o fetchAllRows volta uma vez pro select('*').
+  const { data: existingClients, error } = await fetchAllRows<any>((from, to, cols) => {
+    let query = supabase.from('clientes').select(cols).order('id');
     if (companyId) {
       query = query.or(`company_id.eq.${companyId},company_id.is.null`);
     }
     return query.range(from, to);
-  });
+  }, 1000, { columns: 'id, full_name, phone, telefone, telefone_alternativo, email' });
   if (error) {
     throw new Error(`Falha ao ler clientes existentes: ${error.message}`);
   }
@@ -512,13 +515,15 @@ export async function exportContactsToGoogle(
     clientsList = selectedClients;
   } else {
     onProgress?.(0, 0, 'Buscando clientes no sistema...');
-    const { data, error } = await fetchAllRows((from, to) => {
-      let query = supabase.from('clientes').select('*').order('id');
+    // Colunas enxutas: a exportação só lê nome/full_name/telefone/phone/email de cada
+    // cliente. Se a consulta falhar, o fetchAllRows volta uma vez pro select('*').
+    const { data, error } = await fetchAllRows((from, to, cols) => {
+      let query = supabase.from('clientes').select(cols).order('id');
       if (companyId) {
         query = query.or(`company_id.eq.${companyId},company_id.is.null`);
       }
       return query.range(from, to);
-    });
+    }, 1000, { columns: 'nome, full_name, telefone, phone, email' });
     if (error) throw new Error(`Falha ao ler clientes: ${error.message}`);
     clientsList = data || [];
   }
