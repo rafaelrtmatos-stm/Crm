@@ -3,10 +3,10 @@ import { CheckCircle2, RefreshCw, MessageSquareReply, Send } from 'lucide-react'
 import { showAlert, showConfirm } from '../lib/notify';
 
 // Painel de conexao Meta (Facebook + Instagram) da tela Integracoes.
-// O token da Pagina fica SO no servidor (api/meta-connect.js) — aqui ele so e digitado uma vez
+// O token da Pagina fica SO no servidor (rota connect do api/meta.js) — aqui ele so e digitado uma vez
 // (campo de senha) e nunca volta pra tela. O painel mostra: estado da conexao, qual Pagina/IG
 // esta ligado, a URL + token de verificacao do webhook pra configurar no app da Meta, e a fila
-// de comentarios capturados das publicacoes, com resposta inline (api/meta-send.js).
+// de comentarios capturados das publicacoes, com resposta inline (rota send do api/meta.js).
 
 interface StatusMeta {
   configurado: boolean;

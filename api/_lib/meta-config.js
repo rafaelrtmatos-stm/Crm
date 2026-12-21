@@ -1,6 +1,6 @@
 // Configuracao central da integracao Meta (Facebook Messenger + Instagram Direct + comentarios).
 // O token da Pagina NUNCA vai pro navegador: ele fica so no servidor, vindo de variavel de
-// ambiente (META_PAGE_TOKEN) ou do registro guardado pela tela Integracoes (api/meta-connect.js)
+// ambiente (META_PAGE_TOKEN) ou do registro guardado pela tela Integracoes (rota connect do api/meta.js)
 // em robozinho_knowledge tipo 'meta_config'. As rotas meta-* importam tudo daqui.
 import { SUPABASE_URL, SUPABASE_ANON_KEY, COMPANY_ID, supabaseHeaders } from './whatsapp-config.js';
 

@@ -8341,7 +8341,7 @@ export const ChatPanel = ({
         return;
       }
 
-      // Instagram/Facebook: envio REAL pela Graph API (api/meta-send.js). Igual ao WhatsApp:
+      // Instagram/Facebook: envio REAL pela Graph API (rota send do api/meta.js). Igual ao WhatsApp:
       // so conta como enviada depois que a Meta confirma, e o servidor grava em crm_messages.
       // Se a Meta recusar, mostra o erro REAL dela e o texto vira "Reenviar".
       if ((canal === 'Instagram' || canal === 'Facebook') && conversation.phone) {
