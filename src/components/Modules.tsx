@@ -5028,6 +5028,37 @@ export const ChatPanel = ({
     return formatLiveWaitingTime(effectiveWaitingSince);
   }, [effectiveWaitingSince, liveChatNow]);
 
+  // Janela de 24h da Meta (Instagram/Facebook): a Meta só aceita resposta livre até 24h depois
+  // da ÚLTIMA mensagem recebida do cliente. O selo acima da caixa de texto mostra quanto tempo
+  // resta (ou avisa que a janela fechou). WhatsApp NÃO tem essa janela — lá o selo não aparece.
+  const canalJanelaMeta = useMemo(() => {
+    const canal = (conversation?.sourceType || conversation?.channel || 'WhatsApp');
+    return canal === 'Instagram' || canal === 'Facebook' ? canal : null;
+  }, [conversation?.sourceType, conversation?.channel]);
+  const [janelaMetaAgora, setJanelaMetaAgora] = useState(() => Date.now());
+  useEffect(() => {
+    if (!canalJanelaMeta) return;
+    setJanelaMetaAgora(Date.now());
+    const t = setInterval(() => setJanelaMetaAgora(Date.now()), 60000);
+    return () => clearInterval(t);
+  }, [canalJanelaMeta, conversation?.id]);
+  const janelaMeta = useMemo(() => {
+    if (!canalJanelaMeta) return null;
+    let ultimaRecebidaMs = 0;
+    for (const m of messages || []) {
+      if (!m || m.isNote || m.direction !== 'incoming') continue;
+      const t = parseMsgDate(m.createdAt)?.getTime() || 0;
+      if (t > ultimaRecebidaMs) ultimaRecebidaMs = t;
+    }
+    if (!ultimaRecebidaMs) return null;
+    const restanteMs = ultimaRecebidaMs + 24 * 60 * 60 * 1000 - janelaMetaAgora;
+    if (restanteMs <= 0) return { aberta: false, texto: '' };
+    const totalMin = Math.floor(restanteMs / 60000);
+    const h = Math.floor(totalMin / 60);
+    const min = totalMin % 60;
+    return { aberta: true, texto: h > 0 ? `${h}h ${String(min).padStart(2, '0')}min` : `${min}min` };
+  }, [canalJanelaMeta, messages, janelaMetaAgora]);
+
   const handleSendImageWithCaption = async (imageUrl: string, captionText: string) => {
     if (!imageUrl || !conversation?.phone) return;
     setEnviandoNotaImagem(true);
@@ -10595,6 +10626,16 @@ export const ChatPanel = ({
                 {enviandoTexto && (
                   <div className="flex items-center gap-1.5 px-3 text-[9px] font-bold text-white/40">
                     <Loader2 size={10} className="animate-spin" /> Enviando mensagem...
+                  </div>
+                )}
+                {janelaMeta && (
+                  <div className={`flex items-center gap-1.5 w-fit max-w-full rounded-xl px-3 py-1.5 border ${janelaMeta.aberta ? 'bg-sky-950/40 border-sky-500/30' : 'bg-amber-950/40 border-amber-500/40'}`}>
+                    <Clock size={12} className={janelaMeta.aberta ? 'text-sky-300 shrink-0' : 'text-amber-300 shrink-0'} />
+                    <span className={`text-[10px] font-bold ${janelaMeta.aberta ? 'text-sky-200' : 'text-amber-200'}`}>
+                      {janelaMeta.aberta
+                        ? `Janela da Meta: faltam ${janelaMeta.texto}`
+                        : 'Janela da Meta fechada — a resposta pode ser recusada; aguarde o cliente escrever de novo'}
+                    </span>
                   </div>
                 )}
                 {replyingToMessage && (
