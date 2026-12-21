@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Plug, Bot, MessageCircle, Facebook, Instagram, QrCode, RefreshCw, CheckCircle2, Smile, Zap, Upload, Clock, Users, Workflow, CalendarClock } from 'lucide-react';
 import { GlassCard, Badge, Modal, GoogleLogo, cn } from './SharedUI';
 import { RobozinhoRafaModule } from './RobozinhoRafaModule';
@@ -27,6 +27,14 @@ interface CanalConexao {
   descricao: string;
   implementado: boolean;
 }
+
+interface StatusMetaResumo {
+  configurado: boolean;
+  igId?: string;
+  igUsername?: string;
+}
+
+type EstadoVerificacaoConexao = 'verificando' | 'conectado' | 'desconectado' | 'indefinido';
 
 const CANAIS: CanalConexao[] = [
   { id: 'whatsapp', nome: 'WhatsApp', icon: MessageCircle, cor: 'text-emerald-400 bg-emerald-500/10 border-emerald-500/20', descricao: 'Receba e envie mensagens do WhatsApp direto no Funil de Atendimento.', implementado: true },
@@ -99,10 +107,18 @@ export const IntegracoesModule = ({ currentCompany, user }: { currentCompany: Co
   };
 
   // --- Status da conexao do WhatsApp (lido do Supabase, atualizado pelo webhook) ---
-  const [whatsappStatus, setWhatsappStatus] = useState<string>('close');
+  // `null` significa "ainda nao verificado": a lista nao pode afirmar desconexao antes
+  // de a primeira consulta voltar (era a causa do selo piscar como nao conectado).
+  const [whatsappStatus, setWhatsappStatus] = useState<string | null>(null);
+  const [whatsappVerificacaoFalhou, setWhatsappVerificacaoFalhou] = useState(false);
   useEffect(() => {
     const loadStatus = async () => {
-      const { data } = await supabase.from('robozinho_config').select('whatsapp_connection_status').eq('company_id', 'rafa-arts').maybeSingle();
+      const { data, error } = await supabase.from('robozinho_config').select('whatsapp_connection_status').eq('company_id', 'rafa-arts').maybeSingle();
+      if (error) {
+        setWhatsappVerificacaoFalhou(true);
+        return;
+      }
+      setWhatsappVerificacaoFalhou(false);
       setWhatsappStatus(data?.whatsapp_connection_status || 'close');
     };
     loadStatus();
@@ -110,6 +126,50 @@ export const IntegracoesModule = ({ currentCompany, user }: { currentCompany: Co
     return () => { supabase.removeChannel(channel); };
   }, []);
   const whatsappConectado = whatsappStatus === 'open';
+
+  // --- Status real da conexao Meta (Facebook + Instagram) ---
+  // A lista usa a MESMA consulta de status do MetaConexaoPanel
+  // (`GET /api/meta-connect?status=1`). Antes, Facebook/Instagram nem entravam no
+  // calculo de `conectado` da lista e ficavam sempre como "Nao conectado".
+  const [metaStatus, setMetaStatus] = useState<StatusMetaResumo | null>(null);
+  const [metaEstado, setMetaEstado] = useState<EstadoVerificacaoConexao>('verificando');
+  const carregarStatusMeta = useCallback(async () => {
+    setMetaEstado('verificando');
+    try {
+      const resp = await fetch('/api/meta-connect?status=1', { headers: { 'x-user-id': user?.id || '' } });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok || typeof data?.configurado !== 'boolean') {
+        throw new Error('Resposta de status da Meta invalida.');
+      }
+      setMetaStatus(data as StatusMetaResumo);
+      setMetaEstado(data.configurado ? 'conectado' : 'desconectado');
+    } catch {
+      // Falha de consulta nao e desconexao: mantem o selo neutro.
+      setMetaStatus(null);
+      setMetaEstado('indefinido');
+    }
+  }, [user?.id]);
+
+  useEffect(() => {
+    carregarStatusMeta();
+  }, [carregarStatusMeta]);
+
+  // Ao fechar o detalhe da Meta, consulta de novo: conectar/desconectar no painel
+  // precisa refletir na lista sem recarregar a pagina. Nao ha polling continuo.
+  const canalMetaAnteriorRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (canalSelecionado?.id === 'facebook' || canalSelecionado?.id === 'instagram') {
+      canalMetaAnteriorRef.current = canalSelecionado.id;
+      return;
+    }
+    if (!canalSelecionado && canalMetaAnteriorRef.current) {
+      canalMetaAnteriorRef.current = null;
+      carregarStatusMeta();
+    }
+  }, [canalSelecionado, carregarStatusMeta]);
+
+  const metaFacebookConectado = metaEstado === 'conectado' && !!metaStatus?.configurado;
+  const metaInstagramConectado = metaFacebookConectado && !!(metaStatus?.igId || metaStatus?.igUsername);
 
   // --- QR Code (busca ao abrir o modal, e fica consultando o status a cada 4s até conectar) ---
   const [qrCode, setQrCode] = useState<string | null>(null);
@@ -158,6 +218,7 @@ export const IntegracoesModule = ({ currentCompany, user }: { currentCompany: Co
       setQrCode(null);
       // Atualiza a tela na hora, sem esperar o round-trip do Supabase Realtime — assim fica
       // claro de imediato que desconectou, em vez de a tela continuar "achando" que segue conectado.
+      setWhatsappVerificacaoFalhou(false);
       setWhatsappStatus('close');
     } catch (err) {
       setQrError('Falha de conexão ao tentar desconectar.');
@@ -174,9 +235,12 @@ export const IntegracoesModule = ({ currentCompany, user }: { currentCompany: Co
     setVerificandoStatus(true);
     try {
       const resp = await fetch('/api/whatsapp-connect?status=1', { headers: { 'x-user-id': user?.id || '' } });
-      const data = await resp.json();
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw new Error('Falha ao verificar status do WhatsApp.');
+      setWhatsappVerificacaoFalhou(false);
       setWhatsappStatus(data.status || 'close');
     } catch (err) {
+      setWhatsappVerificacaoFalhou(true);
       console.error('Falha ao verificar status:', err);
     } finally {
       setVerificandoStatus(false);
@@ -200,6 +264,7 @@ export const IntegracoesModule = ({ currentCompany, user }: { currentCompany: Co
 
   useEffect(() => {
     if (canalSelecionado?.id !== 'whatsapp') return;
+    if (whatsappStatus === null) return; // primeiro confirma o estado real; nao gera QR por suposicao
     if (whatsappConectado) return; // ja conectado, nao precisa de QR
     buscarQrCode();
     // Fica consultando o status a cada 4s — assim que o celular escanear, whatsappStatus
@@ -214,16 +279,17 @@ export const IntegracoesModule = ({ currentCompany, user }: { currentCompany: Co
     const statusPollRef = setInterval(handleVerificarStatusAgora, 5000);
     return () => { if (pollRef.current) clearInterval(pollRef.current); clearInterval(statusPollRef); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [canalSelecionado, whatsappConectado]);
+  }, [canalSelecionado, whatsappConectado, whatsappStatus]);
 
   const estadoAoAbrirRef = useRef<boolean | null>(null);
   useEffect(() => {
     // Modal acabou de abrir pro WhatsApp — guarda o estado de conexao "de largada"
-    if (canalSelecionado?.id === 'whatsapp' && estadoAoAbrirRef.current === null) {
+    // (so depois que o estado real foi verificado; `null` ainda nao e desconectado).
+    if (canalSelecionado?.id === 'whatsapp' && whatsappStatus !== null && estadoAoAbrirRef.current === null) {
       estadoAoAbrirRef.current = whatsappConectado;
     }
     if (!canalSelecionado) estadoAoAbrirRef.current = null; // modal fechou, reseta pra proxima vez que abrir
-  }, [canalSelecionado, whatsappConectado]);
+  }, [canalSelecionado, whatsappConectado, whatsappStatus]);
 
   useEffect(() => {
     if (canalSelecionado?.id !== 'whatsapp') return;
@@ -295,11 +361,33 @@ export const IntegracoesModule = ({ currentCompany, user }: { currentCompany: Co
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {CANAIS.map(canal => {
             const isGoogle = canal.id === 'google_contacts';
-            const conectado = isGoogle ? !!googleAccount : (canal.id === 'whatsapp' && whatsappConectado);
-            const badgeText = conectado ? 'Conectado' : 'Não conectado';
+            const isMeta = canal.id === 'facebook' || canal.id === 'instagram';
+            const conectado = isGoogle
+              ? !!googleAccount
+              : canal.id === 'whatsapp'
+                ? whatsappConectado
+                : canal.id === 'facebook'
+                  ? metaFacebookConectado
+                  : canal.id === 'instagram'
+                    ? metaInstagramConectado
+                    : false;
+            const verificando = canal.id === 'whatsapp'
+              ? whatsappStatus === null && !whatsappVerificacaoFalhou
+              : isMeta && metaEstado === 'verificando';
+            const verificacaoFalhou = canal.id === 'whatsapp'
+              ? whatsappStatus === null && whatsappVerificacaoFalhou
+              : isMeta && metaEstado === 'indefinido';
+            const badgeText = verificacaoFalhou
+              ? 'Não verificado'
+              : verificando
+                ? 'Verificando…'
+                : conectado ? 'Conectado' : 'Não conectado';
+            const badgeClassName = conectado
+              ? "border-emerald-500/30 text-emerald-400"
+              : verificacaoFalhou ? "border-amber-500/30 text-amber-400" : "";
             const buttonText = isGoogle
               ? (googleAccount ? 'Sincronizar / Gerenciar' : 'Conectar')
-              : (conectado ? 'Ver Conexão' : 'Conectar');
+              : (conectado || verificando || verificacaoFalhou ? 'Ver Conexão' : 'Conectar');
 
             const freqLabel = googleSyncConfig.frequency === 'daily'
               ? 'Por Dia'
@@ -319,7 +407,7 @@ export const IntegracoesModule = ({ currentCompany, user }: { currentCompany: Co
                     <div className="min-w-0 flex-1">
                       <p className="text-sm font-bold text-white truncate">{canal.nome}</p>
                       <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
-                        <Badge variant="outline" className={conectado ? "border-emerald-500/30 text-emerald-400" : ""}>
+                        <Badge variant="outline" className={badgeClassName}>
                           {badgeText}
                         </Badge>
                         {isGoogle && googleAccount && (
@@ -425,7 +513,23 @@ export const IntegracoesModule = ({ currentCompany, user }: { currentCompany: Co
         )}
         {canalSelecionado && canalSelecionado.implementado && canalSelecionado.id === 'whatsapp' && (
           <div className="space-y-3 text-center py-1">
-            {whatsappConectado ? (
+            {whatsappStatus === null ? (
+              <div className="py-10">
+                <RefreshCw size={24} className="animate-spin text-primary-400 mx-auto" />
+                <p className="text-xs text-white/40 mt-3">
+                  {whatsappVerificacaoFalhou ? 'Não foi possível verificar a conexão do WhatsApp.' : 'Consultando a conexão…'}
+                </p>
+                {whatsappVerificacaoFalhou && (
+                  <button
+                    onClick={handleVerificarStatusAgora}
+                    disabled={verificandoStatus}
+                    className="text-[11px] font-black uppercase tracking-widest text-primary-400 hover:text-primary-300 mt-3 disabled:opacity-50"
+                  >
+                    {verificandoStatus ? 'Verificando…' : 'Tentar de novo'}
+                  </button>
+                )}
+              </div>
+            ) : whatsappConectado ? (
               <>
                 <div className="w-16 h-16 rounded-2xl flex items-center justify-center border border-emerald-500/20 bg-emerald-500/10 mx-auto">
                   <CheckCircle2 size={28} className="text-emerald-400" />
