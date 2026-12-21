@@ -74,6 +74,14 @@ export default async function handler(req, res) {
     } catch (e) { console.error('[meta-send] envio ok, mas falhou gravar:', e?.message || e); }
     res.status(200).json({ ok: true, saved, messageId: r?.message_id || null, createdAt: quando });
   } catch (err) {
-    res.status(502).json({ error: String(err?.message || err) });
+    const bruto = String(err?.message || err);
+    // Erro mais comum da Meta: responder fora da janela de 24h da ultima mensagem
+    // do cliente. Traduz pro atendente entender, em vez do texto cru da API.
+    const foraDaJanela = /outside of allowed window|outside the allowed|2018278|24[ -]?hour/i.test(bruto);
+    res.status(502).json({
+      error: foraDaJanela
+        ? 'Fora da janela de 24h: o Instagram/Messenger só permite responder até 24 horas depois da última mensagem do cliente. Quando ele mandar outra mensagem, a janela reabre.'
+        : bruto,
+    });
   }
 }
