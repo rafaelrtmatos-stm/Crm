@@ -4,7 +4,7 @@
 //     com phone = ID da pessoa na rede (PSID/IGSID). A tela de Conversas ja trata canais que
 //     nao sao WhatsApp lendo 100% de crm_messages, entao a conversa aparece la sem truque.
 //   - Comentarios     -> robozinho_knowledge tipo 'meta_comentario' (fila pra responder pela
-//     tela de Integracoes / api/meta-send.js acao responderComentario).
+//     tela de Integracoes / rota send acao responderComentario).
 //
 // Configuracao no painel do app da Meta (developers.facebook.com):
 //   Webhooks > Callback URL: https://<dominio-do-crm>/api/meta-webhook
@@ -12,10 +12,8 @@
 //   Assinar: Page -> messages + feed; Instagram -> messages + comments.
 // Assinatura X-Hub-Signature-256 e conferida quando META_APP_SECRET esta configurado.
 import crypto from 'node:crypto';
-import { SUPABASE_URL, COMPANY_ID, META_APP_SECRET, META_VERIFY_TOKEN, carregarConfigMeta, graph } from './_lib/meta-config.js';
-import { supabaseHeaders } from './_lib/whatsapp-config.js';
-
-export const config = { api: { bodyParser: false } };
+import { SUPABASE_URL, COMPANY_ID, META_APP_SECRET, META_VERIFY_TOKEN, carregarConfigMeta, graph } from './meta-config.js';
+import { supabaseHeaders } from './whatsapp-config.js';
 
 const ROTULO_MIDIA = { image: '📷 Foto', video: '🎥 Vídeo', audio: '🎵 Áudio', file: '📎 Arquivo' };
 

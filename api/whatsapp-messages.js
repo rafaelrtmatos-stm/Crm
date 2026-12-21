@@ -149,6 +149,14 @@ function paraStatus(msg) {
 }
 
 export default async function handler(req, res) {
+  // Backfill de tiques das mensagens antigas mora aqui dentro (limite de 12 funcoes do
+  // plano Hobby): /api/whatsapp-backfill-status -> /api/whatsapp-messages?rota=backfill-status
+  // (rewrite no vercel.json; o endereco publico nao muda). Import dinamico pra nao criar
+  // ciclo: o handler do backfill importa os helpers deste arquivo.
+  if (req.query?.rota === 'backfill-status') {
+    const { default: handlerBackfill } = await import('./_lib/whatsapp-backfill-status-handler.js');
+    return handlerBackfill(req, res);
+  }
   if (req.method !== 'POST') {
     res.status(405).json({ error: 'Method not allowed' });
     return;

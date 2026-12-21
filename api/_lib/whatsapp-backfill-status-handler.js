@@ -7,10 +7,10 @@
 // headers: x-user-id: <id do usuario logado>
 // body: { phone: "5592999999999" }
 // resposta: { ok: true, atualizadas: <n> }
-import { EVOLUTION_API_URL, EVOLUTION_API_KEY, INSTANCE_NAME, SUPABASE_URL, SUPABASE_ANON_KEY, COMPANY_ID } from './_lib/whatsapp-config.js';
-import { exigirUsuarioAutorizado } from './_lib/auth.js';
-import { normalizarStatusEntrega, statusMaisAvancado, statusesSubstituiveis } from './_lib/wa-status.js';
-import { resolverRemoteJid, jidsAlternativos, buscarMensagensDoChat } from './whatsapp-messages.js';
+import { EVOLUTION_API_URL, EVOLUTION_API_KEY, INSTANCE_NAME, SUPABASE_URL, SUPABASE_ANON_KEY, COMPANY_ID } from './whatsapp-config.js';
+import { exigirUsuarioAutorizado } from './auth.js';
+import { normalizarStatusEntrega, statusMaisAvancado, statusesSubstituiveis } from './wa-status.js';
+import { resolverRemoteJid, jidsAlternativos, buscarMensagensDoChat } from '../whatsapp-messages.js';
 
 const supaHeaders = { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${SUPABASE_ANON_KEY}`, 'Content-Type': 'application/json' };
 

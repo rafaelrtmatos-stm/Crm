@@ -66,6 +66,22 @@
       "destination": "/api/ai?rota=suggest-reply"
     },
     {
+      "source": "/api/meta-webhook",
+      "destination": "/api/meta?rota=webhook"
+    },
+    {
+      "source": "/api/meta-send",
+      "destination": "/api/meta?rota=send"
+    },
+    {
+      "source": "/api/meta-connect",
+      "destination": "/api/meta?rota=connect"
+    },
+    {
+      "source": "/api/whatsapp-backfill-status",
+      "destination": "/api/whatsapp-messages?rota=backfill-status"
+    },
+    {
       "source": "/(.*)",
       "destination": "/index.html"
     }

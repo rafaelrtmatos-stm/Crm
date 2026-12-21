@@ -2,9 +2,9 @@
 // fila de comentarios. Envia pela Graph API e SO DEPOIS grava em crm_messages (mesma regra do
 // WhatsApp: clicar em enviar nao basta, quem manda e a confirmacao da Meta). Se a Meta recusar,
 // devolve o erro REAL dela (codigo + mensagem) pra tela mostrar — nada de erro generico.
-import { SUPABASE_URL, COMPANY_ID, carregarConfigMeta, graph } from './_lib/meta-config.js';
-import { supabaseHeaders } from './_lib/whatsapp-config.js';
-import { exigirUsuarioAutorizado } from './_lib/auth.js';
+import { SUPABASE_URL, COMPANY_ID, carregarConfigMeta, graph } from './meta-config.js';
+import { supabaseHeaders } from './whatsapp-config.js';
+import { exigirUsuarioAutorizado } from './auth.js';
 
 async function rest(caminho, init = {}) {
   const r = await fetch(`${SUPABASE_URL}/rest/v1/${caminho}`, { ...init, headers: supabaseHeaders({ 'Content-Type': 'application/json', ...(init.headers || {}) }), signal: AbortSignal.timeout(8000) });

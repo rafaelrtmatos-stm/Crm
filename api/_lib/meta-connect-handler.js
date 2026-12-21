@@ -6,9 +6,9 @@
 //          a ela e guarda. O token colado pode ser o da Pagina ou um token de usuario com acesso
 //          a ela — nesse caso trocamos pelo token DA PAGINA (o que nao expira a toa).
 //   DELETE -> apaga a config salva (se o token vier de env var, avisa que ele continua valendo)
-import { COMPANY_ID, SUPABASE_URL, META_VERIFY_TOKEN, carregarConfigMeta, salvarConfigMeta, graph } from './_lib/meta-config.js';
-import { supabaseHeaders } from './_lib/whatsapp-config.js';
-import { exigirUsuarioAutorizado } from './_lib/auth.js';
+import { COMPANY_ID, SUPABASE_URL, META_VERIFY_TOKEN, carregarConfigMeta, salvarConfigMeta, graph } from './meta-config.js';
+import { supabaseHeaders } from './whatsapp-config.js';
+import { exigirUsuarioAutorizado } from './auth.js';
 
 async function rest(caminho, init = {}) {
   const r = await fetch(`${SUPABASE_URL}/rest/v1/${caminho}`, { ...init, headers: supabaseHeaders({ 'Content-Type': 'application/json', ...(init.headers || {}) }), signal: AbortSignal.timeout(8000) });
