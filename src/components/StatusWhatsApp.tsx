@@ -515,6 +515,20 @@ async function paraJpeg(arquivo: File): Promise<Blob> {
   } finally { URL.revokeObjectURL(url); }
 }
 
+/** Mede a duração (segundos) de um vídeo local, sem subir nada; null se o navegador não conseguir ler. */
+function duracaoDoVideo(f: File): Promise<number | null> {
+  return new Promise((resolve) => {
+    try {
+      const url = URL.createObjectURL(f);
+      const v = document.createElement('video');
+      v.preload = 'metadata';
+      v.onloadedmetadata = () => { const d = v.duration; URL.revokeObjectURL(url); resolve(Number.isFinite(d) ? d : null); };
+      v.onerror = () => { URL.revokeObjectURL(url); resolve(null); };
+      v.src = url;
+    } catch { resolve(null); }
+  });
+}
+
 const CORES = ['#128c7e', '#25d366', '#dc2626', '#7c3aed', '#2563eb', '#ea580c', '#0f172a', '#db2777'];
 
 /** Tela para postar status: texto com cor de fundo, ou imagem/vídeo com legenda. */
@@ -695,6 +709,8 @@ export const PostarStatusModal: React.FC<{ userId: string | undefined; onFechar:
     if (!f) return;
     if (!/^image\/|^video\//.test(f.type) && !/\.(jpe?g|png|heic|heif|webp|mp4|mov|m4v)$/i.test(f.name)) { setErro('Escolha uma imagem ou um vídeo.'); return; }
     setErro(''); setArquivo(f); setPreview(URL.createObjectURL(f)); setModo('midia');
+    // Aviso (não bloqueia): .mov do iPhone é o formato que o WhatsApp mais recusa em status via Evolution.
+    if (/\.mov$/i.test(f.name) || f.type === 'video/quicktime') setErro('Aviso: vídeo .mov do iPhone pode ser recusado pelo WhatsApp. Se a postagem falhar, exporte o vídeo como MP4 e tente de novo.');
   };
 
   const publicar = async () => {
@@ -717,7 +733,13 @@ export const PostarStatusModal: React.FC<{ userId: string | undefined; onFechar:
           const jpeg = await paraJpeg(arquivo).catch(() => null);
           if (jpeg) { corpo = jpeg; tipoConteudo = 'image/jpeg'; ext = 'jpg'; }
         }
-        if (tipo === 'video' && corpo.size > 50 * 1024 * 1024) throw new Error('Vídeo muito grande (máx. 50 MB). Grave um vídeo mais curto.');
+        if (tipo === 'video') {
+          if (corpo.size > 50 * 1024 * 1024) throw new Error('Vídeo muito grande (máx. 50 MB). Grave um vídeo mais curto.');
+          // Confere a DURAÇÃO antes de subir: status de vídeo no WhatsApp é de até 60 segundos.
+          // Sem isso, o vídeo longo subia e era recusado sem explicação nenhuma.
+          const dur = await duracaoDoVideo(arquivo).catch(() => null);
+          if (dur != null && dur > 61) throw new Error(`Esse vídeo tem ${Math.round(dur)} segundos — status de vídeo é de até 60 segundos. Corte o vídeo e tente de novo.`);
+        }
         const caminho = `status/enviados/${Date.now()}.${ext}`;
         const { error } = await supabase.storage.from('whatsapp-media').upload(caminho, corpo, { contentType: tipoConteudo, upsert: false });
         if (error) {
@@ -742,7 +764,10 @@ export const PostarStatusModal: React.FC<{ userId: string | undefined; onFechar:
       });
       const j = await r.json().catch(() => ({}));
       if (!r.ok || !j?.ok) throw new Error(j?.error || 'O WhatsApp não aceitou o status.');
-      if (j.lotes > 1) showAlert(`Status publicado! Vai chegando aos ${j.total} contatos em ${j.lotes} lotes (cerca de ${j.lotes} min).`);
+      const partes: string[] = [];
+      if (j.lotes > 1) partes.push(`Status publicado! Vai chegando aos ${j.total} contatos em ${j.lotes} lotes (cerca de ${j.lotes} min).`);
+      if (j.aviso) partes.push(String(j.aviso));
+      if (partes.length) showAlert(partes.join('\n'));
       onPostado();
     } catch (e: any) {
       setErro(e?.message || 'Falha ao postar o status.');

@@ -75,8 +75,39 @@ export async function cancelarStatusAgendado(id) {
   await rest(`robozinho_knowledge?id=eq.${encodeURIComponent(id)}&tipo=eq.${TIPO}&campos->>estado=neq.postando`, { method: 'DELETE', headers: { Prefer: 'return=minimal' } });
 }
 
+/** Resolve os itens presos em 'postando' (1º lote recusado, fila tentando em segundo plano):
+ *  fila ainda aberta -> continua tentando; fila acabou sem entregar tudo -> 'falhou' com o motivo
+ *  real + push; fila acabou entregando -> 'postado'. Sem isso, o item ficaria "Enviando…" para sempre
+ *  ou, pior, marcado como postado sem ter sido. */
+async function resolverPostando() {
+  const travados = await rest(`robozinho_knowledge?company_id=eq.${COMPANY_ID}&tipo=eq.${TIPO}&campos->>estado=eq.postando&select=id,campos&order=id.asc&limit=3`).catch(() => []);
+  for (const l of travados || []) {
+    const postId = l.campos?.postId;
+    if (!postId) continue; // sem postId (registro antigo): não dá para conferir — deixa como está
+    const fila = await rest(`robozinho_knowledge?company_id=eq.${COMPANY_ID}&tipo=eq.status_fila&campos->>postId=eq.${encodeURIComponent(postId)}&select=id&limit=1`).catch(() => []);
+    if (fila?.length) continue; // fila ainda tentando: espera
+    const post = await rest(`robozinho_knowledge?company_id=eq.${COMPANY_ID}&tipo=eq.status_post&titulo=eq.${encodeURIComponent(postId)}&select=campos&limit=1`).catch(() => []);
+    const pc = post?.[0]?.campos || {};
+    let campos;
+    if (pc.falhaFila) {
+      campos = { ...l.campos, estado: 'falhou', erro: `Não chegou para todos: entregue para ${pc.falhaFila.entregues} de ${pc.falhaFila.total} contatos. ${pc.falhaFila.erro || pc.falhaFila.motivo || ''}`.trim() };
+    } else {
+      campos = { ...l.campos, estado: 'postado', postadoEm: new Date().toISOString(), total: pc.total || l.campos.total || null, erro: null };
+    }
+    await rest(`robozinho_knowledge?id=eq.${l.id}`, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ campos }) }).catch(() => null);
+    console.log(`[status-agenda] ${l.id} (postando) -> ${campos.estado}${campos.erro ? ` (${campos.erro})` : ''}`);
+    if (campos.estado === 'falhou') {
+      try {
+        const { enviarPush } = await import('./push.js');
+        await enviarPush({ titulo: 'Status agendado não foi postado', corpo: campos.erro || 'Toque para ver na Agenda.', tag: `status-agendado-${l.id}` });
+      } catch { /* sem push: fica marcado como Falhou na Agenda */ }
+    }
+  }
+}
+
 /** Relógio: posta os vencidos. Trava cada um (pendente -> postando) para dois relógios não postarem o mesmo. */
 export async function processarStatusAgendados() {
+  await resolverPostando().catch((e) => console.warn('[status-agenda] resolverPostando:', e?.message || e));
   const agora = new Date().toISOString();
   const vencidos = await rest(`robozinho_knowledge?company_id=eq.${COMPANY_ID}&tipo=eq.${TIPO}&campos->>estado=eq.pendente&campos->>quando=lte.${encodeURIComponent(agora)}&select=id,campos&order=id.asc&limit=3`).catch(() => []);
   const { postarStatusEmLotes } = await import('./status-fila.js');
@@ -94,9 +125,14 @@ export async function processarStatusAgendados() {
     } else {
       try {
         const r = await postarStatusEmLotes(montarCorpoStatus(l.campos.st));
-        campos = r.primeiro === 'ok' || r.lotes > 1
-          ? { ...l.campos, estado: 'postado', postadoEm: new Date().toISOString(), total: r.total, lotes: r.lotes, erro: null }
-          : { ...l.campos, estado: 'falhou', erro: 'A Evolution não aceitou o status (está conectada?).' };
+        if (r.primeiro === 'falhou') {
+          // 1º lote recusado NÃO é "postado": fica 'postando' com o erro REAL guardado e a fila
+          // tentando em segundo plano; o resolverPostando fecha como 'postado' ou 'falhou'.
+          campos = { ...l.campos, estado: 'postando', postId: r.postId, erroParcial: r.erroPrimeiro, total: r.total, lotes: r.lotes };
+        } else {
+          campos = { ...l.campos, estado: 'postado', postadoEm: new Date().toISOString(), total: r.total, lotes: r.lotes, postId: r.postId, erro: null,
+            ...(r.primeiro === 'inconfirmado' ? { aviso: 'Primeiro lote sem confirmação da Evolution (tempo esgotado).' } : {}) };
+        }
       } catch (err) {
         campos = { ...l.campos, estado: 'falhou', erro: String(err?.message || err).slice(0, 200) };
       }

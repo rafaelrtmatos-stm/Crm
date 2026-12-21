@@ -176,8 +176,13 @@ async function postarStatus(st, res) {
   try {
     const { postarStatusEmLotes } = await import('./_lib/status-fila.js');
     const r = await postarStatusEmLotes(corpo);
-    if (r.primeiro !== 'ok' && r.lotes <= 1) { res.status(502).json({ error: 'A Evolution não aceitou o status. Tente de novo em instantes.' }); return; }
-    res.status(200).json({ ok: true, total: r.total, lotes: r.lotes });
+    if (r.primeiro === 'falhou') {
+      // Nada de "publicado" falso: devolve o erro REAL da Evolution. A fila segue tentando os
+      // lotes em segundo plano; se desistir, a postagem fica marcada e o admin recebe push.
+      res.status(502).json({ error: `A Evolution recusou o status${r.erroPrimeiro ? `: ${r.erroPrimeiro}` : ''}. O sistema continua tentando em segundo plano; se desistir, você recebe um aviso.` });
+      return;
+    }
+    res.status(200).json({ ok: true, total: r.total, lotes: r.lotes, ...(r.primeiro === 'inconfirmado' ? { aviso: 'O primeiro lote ficou sem confirmação da Evolution (tempo esgotado) — ele costuma ser entregue, mas não há confirmação.' } : {}) });
   } catch (err) {
     console.error('[whatsapp-send] status em lotes:', err?.message || err);
     res.status(502).json({ error: 'Não foi possível postar o status agora.' });
