@@ -19,7 +19,7 @@ import { ResultadoBuscaFunil } from './funil/ResultadoBuscaFunil';
 import { useBotsRodando } from '../lib/botsRodando';
 import { BotsRodandoChip } from './bots/BotsRodandoChip';
 import { useGravadorAudio, formatarDuracao, converterParaWav } from '../lib/gravadorAudio';
-import { excluirConversaComBackup } from '../lib/arquivoConversas';
+import { excluirConversaComBackup, apagarConversaCompleta } from '../lib/arquivoConversas';
 import { ConversasArquivadasModal } from './ConversasArquivadasModal';
 import { AnaliseConversasModal } from './AnaliseConversasModal';
 import type { ModoConversa } from '../lib/robozinhoAgente';
@@ -4869,6 +4869,7 @@ export const ChatPanel = ({
   onDraftConsumed,
   fallbackFunnelId,
   onLeadPatched,
+  onConversationDeleted,
   isColumnCollapsed,
   onToggleColumnCollapse,
   unreadTotalCount,
@@ -4883,6 +4884,7 @@ export const ChatPanel = ({
   onDraftConsumed?: () => void;
   fallbackFunnelId?: string;
   onLeadPatched?: (leadId: string, patch: Record<string, any>) => void;
+  onConversationDeleted?: (leadId: string) => void;
   isColumnCollapsed?: boolean;
   onToggleColumnCollapse?: () => void;
   unreadTotalCount?: number;
@@ -6160,6 +6162,30 @@ export const ChatPanel = ({
       showAlert(err?.message || 'Não foi possível fechar a conversa.');
     } finally {
       setFechandoConversa(false);
+    }
+  };
+
+  // "Apagar conversa" (menu Opções): caminho ÚNICO em src/lib/arquivoConversas.ts
+  // (apagarConversaCompleta) — o mesmo do funil e da lista da aba Conversas. Apaga o lead
+  // e todas as mensagens (com backup recuperável em "Conversas excluídas"); o pai é
+  // avisado por onConversationDeleted pra tirar a conversa das listas dele na hora.
+  const [apagandoConversa, setApagandoConversa] = useState(false);
+  const handleApagarConversa = async () => {
+    if (!conversation?.id || conversation?.rascunho || apagandoConversa) return;
+    setShowQuickActions(false);
+    const nome = conversation.contactName || conversation.name || conversation.fullName || conversation.phone || 'este contato';
+    const canal = conversation.sourceType || conversation.channel || 'WhatsApp';
+    if (!(await showConfirm(`Apagar a conversa de "${nome}" (${canal})?\n\nO lead sai do funil e de todas as listas, e as mensagens saem do CRM — ficam guardadas em "Conversas excluídas" (no Funil) e podem ser recuperadas.\n\nSe o cliente mandar mensagem de novo, a conversa recomeça do zero.`))) return;
+    setApagandoConversa(true);
+    try {
+      await apagarConversaCompleta({ leadId: conversation.id, phone: conversation.phone, leadNome: conversation.contactName || conversation.fullName || nome, usuario: user?.name || null });
+      onConversationDeleted?.(conversation.id);
+      onClose?.();
+    } catch (err) {
+      console.error('Erro ao apagar conversa:', err);
+      showAlert('Não foi possível apagar a conversa.');
+    } finally {
+      setApagandoConversa(false);
     }
   };
 
@@ -9417,6 +9443,20 @@ export const ChatPanel = ({
                     <ExternalLink size={14} className="text-sky-400" />
                     <span>{pipWindow ? "Restaurar ao Sistema" : "Sobrepor na Tela (PC)"}</span>
                   </button>
+                  {/* Apagar conversa: mesmo caminho do funil e da lista da aba Conversas */}
+                  {!isGroup && conversation?.id && !conversation?.rascunho && (
+                    <div className="border-t border-white/10 pt-1 mt-1">
+                      <button
+                        type="button"
+                        onClick={handleApagarConversa}
+                        disabled={apagandoConversa}
+                        className="w-full text-left px-3 py-2 rounded-xl text-[11px] font-bold text-rose-300 hover:bg-rose-500/10 flex items-center gap-2.5 transition-colors cursor-pointer disabled:opacity-50"
+                      >
+                        <Trash2 size={14} className="text-rose-400" />
+                        <span>{apagandoConversa ? 'Apagando...' : 'Apagar conversa'}</span>
+                      </button>
+                    </div>
+                  )}
                 </div>
               </>,
               document.body
@@ -12572,36 +12612,18 @@ export const CRMModule = ({ currentCompany, user }: { currentCompany: Company | 
     setSelectedLeadIds(new Set());
   }, [selectedFunnelId]);
 
-  // Exclui um lead da visualização ativa: marca como arquivado/apagado e preserva o histórico de
-  // mensagens para que o Administrador (Adm) possa auditar o histórico de conversas apagadas.
+  // Exclui um lead e a conversa dele: caminho ÚNICO em src/lib/arquivoConversas.ts
+  // (apagarConversaCompleta) — o MESMO usado pela aba Conversas (lista e conversa aberta),
+  // pra apagar numa tela ser apagar em todas: resolve as notificações pendentes, faz backup
+  // das mensagens em "Conversas excluídas" e apaga de crm_messages, e marca o lead como
+  // archived + status 'EXCLUIDO' (some do funil, da vista em lista e da aba Conversas).
+  // Se o contato voltar a mandar mensagem, o fluxo de retorno (App.tsx) reativa o lead como ENTRADA.
   const excluirLeadComCascata = async (lead: Lead) => {
-    if (lead.phone) {
-      try {
-        const raw = String(lead.phone).trim();
-        const clean = raw.replace(/\D/g, '');
-        const ultimos8 = clean.slice(-8);
-        const orClauses = [`phone.eq.${raw}`, `phone.eq.${clean}`];
-        if (ultimos8 && ultimos8.length >= 6) {
-          orClauses.push(`phone.ilike.%${ultimos8}%`);
-        }
-        await supabase
-          .from('crm_notifications')
-          .update({ status: 'resolved', resolved_at: new Date().toISOString(), resolved_by: 'lead_deleted' })
-          .eq('company_id', 'rafa-arts')
-          .or(orClauses.join(','))
-          .eq('status', 'pending');
-      } catch (errNotif) {
-        console.warn('Erro ao resolver notificações na exclusão do lead:', errNotif);
-      }
-    }
-    // Preserva o histórico de mensagens para o Administrador: arquiva o lead em vez de excluir de vez
-    // status 'EXCLUIDO' distingue o lead apagado dos concluídos/arquivados (que também usam archived=true e continuam
-    // no funil). Se o contato voltar a mandar mensagem, o fluxo de retorno (App.tsx) reativa o lead como ENTRADA.
-    await supabase.from('leads').update({ archived: true, status: 'EXCLUIDO', updated_at: new Date().toISOString() }).eq('id', lead.id);
+    await apagarConversaCompleta({ leadId: lead.id, phone: lead.phone, leadNome: lead.contactName || lead.fullName, usuario: user?.name || null });
   };
 
   const handleDeleteLead = async (lead: Lead) => {
-    if (!(await showConfirm(`Excluir o lead "${lead.fullName}" e toda a conversa dele?\n\nEssa ação não pode ser desfeita.`))) return;
+    if (!(await showConfirm(`Excluir o lead "${lead.fullName}" e toda a conversa dele?\n\nO lead sai do funil e da aba Conversas, e as mensagens ficam guardadas em "Conversas excluídas" (podem ser recuperadas).`))) return;
     try {
       await excluirLeadComCascata(lead);
       if (selectedLead?.id === lead.id) setSelectedLead(null);
@@ -12619,7 +12641,7 @@ export const CRMModule = ({ currentCompany, user }: { currentCompany: Company | 
   const handleDeleteSelectedLeads = async () => {
     const ids = Array.from(selectedLeadIds);
     if (ids.length === 0) return;
-    if (!(await showConfirm(`Excluir ${ids.length} lead(s) selecionado(s) e todas as conversas deles?\n\nEssa ação não pode ser desfeita.`))) return;
+    if (!(await showConfirm(`Excluir ${ids.length} lead(s) selecionado(s) e todas as conversas deles?\n\nOs leads saem do funil e da aba Conversas, e as mensagens ficam guardadas em "Conversas excluídas" (podem ser recuperadas).`))) return;
     try {
       const leadsParaExcluir = leads.filter(l => ids.includes(l.id));
       for (const lead of leadsParaExcluir) {
@@ -13944,6 +13966,11 @@ export const CRMModule = ({ currentCompany, user }: { currentCompany: Company | 
               onLeadPatched={(leadId, patch) => {
                 setLeads(prev => prev.map(l => l.id === leadId ? { ...l, ...patch } : l));
                 setSelectedLead(prev => (prev && prev.id === leadId) ? { ...prev, ...patch } : prev);
+              }}
+              onConversationDeleted={(leadId) => {
+                setLeads(prev => prev.filter(l => l.id !== leadId));
+                setSelectedLead(prev => (prev && prev.id === leadId) ? null : prev);
+                setOpenedViaJump(false);
               }}
             />
           </motion.div>
@@ -15338,6 +15365,29 @@ export const MessagesModule = ({ currentCompany, user, preselectedLeadId }: { cu
     } catch (e) {}
   };
 
+  // "Apagar conversa" da aba Conversas: caminho ÚNICO em src/lib/arquivoConversas.ts
+  // (apagarConversaCompleta) — o mesmo do funil e do menu Opções da conversa aberta.
+  // Apagar aqui apaga em todo lugar (funil, vista em lista e esta lista), pros 3 canais.
+  const [apagandoConversaId, setApagandoConversaId] = useState<string | null>(null);
+  const handleApagarConversa = async (l: Lead) => {
+    if (apagandoConversaId) return;
+    const nome = nomeDaConversa(l);
+    const canal = l.sourceType || 'WhatsApp';
+    if (!(await showConfirm(`Apagar a conversa de "${nome}" (${canal})?\n\nO lead sai do funil e de todas as listas, e as mensagens saem do CRM — ficam guardadas em "Conversas excluídas" (no Funil) e podem ser recuperadas.\n\nSe o cliente mandar mensagem de novo, a conversa recomeça do zero.`))) return;
+    setApagandoConversaId(l.id);
+    try {
+      await apagarConversaCompleta({ leadId: l.id, phone: l.phone, leadNome: l.contactName || l.fullName || nome, usuario: user?.name || null });
+      setLeads(prev => prev.filter(x => x.id !== l.id));
+      if (selectedChat?.id === l.id) setSelectedChat(null);
+      showAlert('Conversa apagada.');
+    } catch (err) {
+      console.error('Erro ao apagar conversa:', err);
+      showAlert('Não foi possível apagar a conversa.');
+    } finally {
+      setApagandoConversaId(null);
+    }
+  };
+
   const handleSyncWhatsApp = async () => {
     if (!currentCompany) return;
     setSyncStatus('syncing');
@@ -15932,6 +15982,17 @@ export const MessagesModule = ({ currentCompany, user, preselectedLeadId }: { cu
                       {l.status}
                     </Badge>
                     <div className="ml-auto flex items-center gap-1.5 opacity-60 group-hover:opacity-100 transition-opacity">
+                       {!String(l.phone || '').includes('@g.us') && (
+                         <button
+                           type="button"
+                           onClick={(e) => { e.stopPropagation(); handleApagarConversa(l); }}
+                           disabled={apagandoConversaId === l.id}
+                           title="Apagar conversa (some do funil e das listas; fica guardada no backup)"
+                           className="w-5 h-5 rounded-full border border-rose-500/30 bg-rose-500/10 text-rose-400 hover:bg-rose-500/25 flex items-center justify-center transition-all disabled:opacity-50"
+                         >
+                           <Trash2 size={11} />
+                         </button>
+                       )}
                        <ChannelLogoBadge channel={l.sourceType} className="w-3.5 h-3.5" />
                        <div className="w-3 h-3 rounded-full bg-white/5 flex items-center justify-center">
                           <CheckCircle2 size={10} className="text-emerald-400" />
@@ -15960,6 +16021,7 @@ export const MessagesModule = ({ currentCompany, user, preselectedLeadId }: { cu
         currentCompany={currentCompany}
         user={user}
         onClose={() => setSelectedChat(null)}
+        onConversationDeleted={(leadId) => { setLeads(prev => prev.filter(x => x.id !== leadId)); }}
         unreadTotalCount={notificacoesPendentes.length}
         initialDraft={chatInitialDraft}
         onDraftConsumed={() => setChatInitialDraft('')}

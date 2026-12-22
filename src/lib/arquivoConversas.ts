@@ -74,6 +74,57 @@ export async function listarConversasArquivadas(): Promise<ConversaArquivada[]> 
   }));
 }
 
+/**
+ * APAGAR CONVERSA — caminho ÚNICO de exclusão de conversa do CRM, usado pelo funil
+ * (excluir lead, individual e em massa), pela lista da aba Conversas e pelo menu
+ * "Opções" da conversa aberta. Apagar em qualquer uma dessas telas apaga em todas:
+ *  1) resolve as notificações pendentes daquele telefone (sem alerta fantasma no sino);
+ *  2) faz backup de TODAS as mensagens de crm_messages em crm_conversas_arquivadas e
+ *     apaga de crm_messages (excluirConversaComBackup) — se o backup falhar, lança
+ *     erro e NADA mais é apagado; o histórico fica recuperável em "Conversas excluídas";
+ *  3) marca o lead como archived + status 'EXCLUIDO' — é esse status que tira o lead
+ *     do funil (colunas e vista em lista) e da lista da aba Conversas, que filtram
+ *     leads arquivados/EXCLUIDO ao carregar.
+ * Vale pros 3 canais (WhatsApp, Instagram e Facebook): as conversas dos 3 vivem nas
+ * mesmas tabelas e a chave é o `phone` do lead (no Instagram/Facebook, o PSID/IGSID,
+ * que entra nas variantes como o próprio valor). NADA é apagado nos servidores do
+ * WhatsApp/Meta — é exclusão só dentro do CRM. Se o cliente mandar mensagem nova
+ * depois, o webhook/fluxo de retorno reativa o lead como ENTRADA e a conversa
+ * recomeça do zero (o histórico antigo continua no backup, recuperável).
+ * Devolve quantas mensagens saíram de crm_messages.
+ */
+export async function apagarConversaCompleta(opts: { leadId: string; phone?: string | null; leadNome?: string | null; usuario?: string | null }): Promise<number> {
+  const phone = opts.phone ? String(opts.phone) : '';
+  let totalMensagens = 0;
+  if (phone) {
+    // 1) Notificações pendentes daquele telefone (mesma regra que o excluir lead do
+    // funil já usava): resolve pra não sobrar alerta de conversa que não existe mais.
+    try {
+      const raw = phone.trim();
+      const clean = raw.replace(/\D/g, '');
+      const ultimos8 = clean.slice(-8);
+      const orClauses = [`phone.eq.${raw}`, `phone.eq.${clean}`];
+      if (ultimos8 && ultimos8.length >= 6) {
+        orClauses.push(`phone.ilike.%${ultimos8}%`);
+      }
+      await supabase
+        .from('crm_notifications')
+        .update({ status: 'resolved', resolved_at: new Date().toISOString(), resolved_by: 'lead_deleted' })
+        .eq('company_id', COMPANY_ID)
+        .or(orClauses.join(','))
+        .eq('status', 'pending');
+    } catch (errNotif) {
+      console.warn('Erro ao resolver notificações na exclusão da conversa:', errNotif);
+    }
+    // 2) Mensagens: backup + exclusão de crm_messages (lança erro se o backup falhar).
+    totalMensagens = await excluirConversaComBackup({ phone, leadId: opts.leadId, leadNome: opts.leadNome, usuario: opts.usuario });
+  }
+  // 3) Lead fora de todas as listas (funil, vista em lista e aba Conversas).
+  const { error } = await supabase.from('leads').update({ archived: true, status: 'EXCLUIDO', updated_at: new Date().toISOString() }).eq('id', opts.leadId);
+  if (error) throw error;
+  return totalMensagens;
+}
+
 /** Devolve as mensagens do backup para o CRM (as que já existirem não duplicam). */
 export async function recuperarConversa(id: string): Promise<number> {
   const { data, error } = await supabase.from('crm_conversas_arquivadas').select('mensagens').eq('id', id).single();
