@@ -11829,6 +11829,7 @@ const LEAD_SORT_OPTIONS: { key: LeadSortKey; label: string; defaultDir: 'asc' | 
   { key: 'venda', label: 'Por venda', defaultDir: 'desc' },
 ];
 const LEAD_SORT_STORAGE_KEY = 'crm_lead_sort';
+const FUNIL_VIEW_STORAGE_KEY = 'crm_funil_view_mode';
 
 export const CRMModule = ({ currentCompany, user }: { currentCompany: Company | null, user: AppUser | null }) => {
   const { pendingOpenLeadId, setPendingOpenLeadId, pendingWhatsAppShare, setPendingWhatsAppShare, notificacoesPendentes, setPendingOpenMessageId } = React.useContext(AppContext)!;
@@ -12262,6 +12263,17 @@ export const CRMModule = ({ currentCompany, user }: { currentCompany: Company | 
     return { key: 'ultima_mensagem', dir: 'desc' };
   });
   const [sortMenuOpen, setSortMenuOpen] = useState(false);
+
+  // Modo de exibição do funil: 'colunas' (Kanban clássico, o de sempre) ou 'lista'
+  // (todas as etapas visíveis empilhadas numa lista só, estilo Kommo). A escolha fica
+  // lembrada neste aparelho (mesmo padrão da ordenação dos cards, acima).
+  const [funilViewMode, setFunilViewMode] = useState<'colunas' | 'lista'>(() => {
+    try { return localStorage.getItem(FUNIL_VIEW_STORAGE_KEY) === 'lista' ? 'lista' : 'colunas'; } catch { return 'colunas'; }
+  });
+  const handleSetFunilViewMode = (mode: 'colunas' | 'lista') => {
+    setFunilViewMode(mode);
+    try { localStorage.setItem(FUNIL_VIEW_STORAGE_KEY, mode); } catch { /* ignora */ }
+  };
 
   const handlePickSort = (key: LeadSortKey) => {
     const opt = LEAD_SORT_OPTIONS.find(o => o.key === key)!;
@@ -13005,6 +13017,9 @@ export const CRMModule = ({ currentCompany, user }: { currentCompany: Company | 
                   )}
                 </div>
 
+                {/* Alternância de vista do funil: Colunas x Lista (estilo Kommo) */}
+                <FunilViewToggle mode={funilViewMode} onChange={handleSetFunilViewMode} />
+
                 {/* 4. Modo Seleção de Leads em Massa */}
                 <button
                   type="button"
@@ -13092,6 +13107,48 @@ export const CRMModule = ({ currentCompany, user }: { currentCompany: Company | 
               salvarBuscaNoHistorico(funnelSearchTerm);
               setFunnelSearchTerm('');
             }} />
+        ) : funilViewMode === 'lista' ? (
+        <DndContext
+          sensors={sensors}
+          collisionDetection={closestCorners}
+          onDragStart={onDragStart}
+          onDragEnd={onDragEnd}
+        >
+          {/* Vista em LISTA (estilo Kommo): todas as etapas VISÍVEIS empilhadas numa
+              lista só. etapasVisiveis já aplica a regra única de permissão de etapa
+              (src/lib/permissoesEtapa.ts) — quem não vê a etapa nas colunas também
+              não a vê aqui. Os cards são os mesmos das colunas (KanbanCardLegacy). */}
+          <div className="flex flex-col gap-3 pb-1 grow min-h-0 overflow-y-auto custom-scrollbar h-full">
+            {etapasVisiveis.map(stage => {
+              const stageLeads = filteredLeads.filter(l => !gruposDigitos.has((l.phone || '').replace(/\D/g, ''))).filter(l => l.funnelStageId === stage.id || (!l.funnelStageId && (stage.isInitial || stage.order === 0)));
+              return (
+                <FunilListaEtapa
+                  key={stage.id}
+                  stage={stage}
+                  leads={stageLeads}
+                  cardVariant="legacy"
+                  onLeadClick={(l) => { setOpenedViaJump(false); setSelectedLead(l); }}
+                  selectedLeadId={selectedLead?.id}
+                  selectionMode={leadSelectionMode}
+                  selectedLeadIds={selectedLeadIds}
+                  onToggleLeadSelected={toggleLeadSelected}
+                  onDeleteLead={handleDeleteLead}
+                />
+              );
+            })}
+            {etapasVisiveis.length === 0 && (
+              <p className="text-[11px] font-bold text-white/40 text-center py-10">Nenhuma etapa visível neste funil.</p>
+            )}
+          </div>
+          <DragOverlay>
+            {activeDragId ? (
+              <KanbanCardLegacy
+                lead={leads.find(l => l.id === activeDragId)!}
+                isDragging
+              />
+            ) : null}
+          </DragOverlay>
+        </DndContext>
         ) : (
         <DndContext
           sensors={sensors}
@@ -13470,6 +13527,9 @@ export const CRMModule = ({ currentCompany, user }: { currentCompany: Company | 
             )}
           </div>
 
+          {/* Alternância de vista do funil: Colunas x Lista (estilo Kommo) */}
+          <FunilViewToggle mode={funilViewMode} onChange={handleSetFunilViewMode} />
+
           {/* “+” para Novo Lead no canto superior direito */}
           <button
             type="button"
@@ -13483,7 +13543,7 @@ export const CRMModule = ({ currentCompany, user }: { currentCompany: Company | 
         </div>
 
         {/* Card da Etapa Atual (Fiel à referência: navegação lateral + apenas etapa atual + indicadores de paginação) */}
-        {!isColumnCollapsed && currentStageObj && (
+        {funilViewMode === 'colunas' && !isColumnCollapsed && currentStageObj && (
           <div 
             onTouchStart={handleTouchStart}
             onTouchEnd={handleTouchEnd}
@@ -13694,6 +13754,48 @@ export const CRMModule = ({ currentCompany, user }: { currentCompany: Company | 
               salvarBuscaNoHistorico(funnelSearchTerm);
               setFunnelSearchTerm('');
             }} />
+        ) : funilViewMode === 'lista' ? (
+        <DndContext
+          sensors={sensors}
+          collisionDetection={closestCorners}
+          onDragStart={onDragStart}
+          onDragEnd={onDragEnd}
+        >
+          {/* Vista em LISTA (estilo Kommo): todas as etapas VISÍVEIS empilhadas numa
+              lista só. etapasVisiveis já aplica a regra única de permissão de etapa
+              (src/lib/permissoesEtapa.ts) — quem não vê a etapa nas colunas também
+              não a vê aqui. Os cards são os mesmos das colunas (KanbanCard). */}
+          <div className="flex flex-col gap-3 pb-1 grow min-h-0 overflow-y-auto custom-scrollbar h-full w-full">
+            {etapasVisiveis.map(stage => {
+              const stageLeads = filteredLeads.filter(l => !gruposDigitos.has((l.phone || '').replace(/\D/g, ''))).filter(l => l.funnelStageId === stage.id || (!l.funnelStageId && (stage.isInitial || stage.order === 0)));
+              return (
+                <FunilListaEtapa
+                  key={stage.id}
+                  stage={stage}
+                  leads={stageLeads}
+                  cardVariant="padrao"
+                  onLeadClick={(l) => { setOpenedViaJump(false); setSelectedLead(l); }}
+                  selectedLeadId={selectedLead?.id}
+                  selectionMode={leadSelectionMode}
+                  selectedLeadIds={selectedLeadIds}
+                  onToggleLeadSelected={toggleLeadSelected}
+                  onDeleteLead={handleDeleteLead}
+                />
+              );
+            })}
+            {etapasVisiveis.length === 0 && (
+              <p className="text-[11px] font-bold text-white/40 text-center py-10">Nenhuma etapa visível neste funil.</p>
+            )}
+          </div>
+          <DragOverlay>
+            {activeDragId ? (
+              <KanbanCard
+                lead={leads.find(l => l.id === activeDragId)!}
+                isDragging
+              />
+            ) : null}
+          </DragOverlay>
+        </DndContext>
         ) : (
         <DndContext
           sensors={sensors}
@@ -13701,7 +13803,7 @@ export const CRMModule = ({ currentCompany, user }: { currentCompany: Company | 
           onDragStart={onDragStart}
           onDragEnd={onDragEnd}
         >
-          <div 
+          <div
             onTouchStart={handleTouchStart}
             onTouchEnd={handleTouchEnd}
             onTouchCancel={handleTouchCancel}
@@ -14470,8 +14572,124 @@ const KanbanCardLegacy = ({ lead, onClick, isSelected, isDragging, selectionMode
   );
 };
 
+// Alternância de vista do funil (estilo Kommo): dois botões num trilho só —
+// "Colunas" (o Kanban de sempre) e "Lista" (todas as etapas empilhadas).
+const FunilViewToggle = ({ mode, onChange }: { mode: 'colunas' | 'lista', onChange: (m: 'colunas' | 'lista') => void }) => (
+  <div className="flex items-center bg-white/5 border border-white/10 rounded-xl p-0.5 shrink-0" role="group" aria-label="Modo de exibição do funil">
+    <button
+      type="button"
+      onClick={() => onChange('colunas')}
+      title="Ver o funil em colunas"
+      className={cn(
+        "h-7 px-2 rounded-lg text-[11px] font-bold flex items-center gap-1.5 transition-all cursor-pointer",
+        mode === 'colunas' ? "bg-white/15 text-white shadow-sm" : "text-white/50 hover:text-white"
+      )}
+    >
+      <LayoutGrid size={13} />
+      <span className="hidden sm:inline">Colunas</span>
+    </button>
+    <button
+      type="button"
+      onClick={() => onChange('lista')}
+      title="Ver todas as etapas numa lista só"
+      className={cn(
+        "h-7 px-2 rounded-lg text-[11px] font-bold flex items-center gap-1.5 transition-all cursor-pointer",
+        mode === 'lista' ? "bg-white/15 text-white shadow-sm" : "text-white/50 hover:text-white"
+      )}
+    >
+      <List size={13} />
+      <span className="hidden sm:inline">Lista</span>
+    </button>
+  </div>
+);
+
+// Seção de UMA etapa na vista em LISTA do funil: cabeçalho (cor + nome + total de
+// leads + aguardando resposta) e os cards empilhados embaixo. Reaproveita os MESMOS
+// cards das colunas (KanbanCard no mobile, KanbanCardLegacy no desktop) e o mesmo
+// arrastar-e-soltar: a seção é alvo de drop com o id da etapa, igual à coluna, e os
+// leads entram no mesmo SortableContext — clicar abre a conversa do mesmo jeito.
+// Mostra 50 por etapa; "Carregar mais" mostra mais 50 (igual às colunas).
+const FunilListaEtapa = ({
+  stage,
+  leads,
+  onLeadClick,
+  selectedLeadId,
+  selectionMode,
+  selectedLeadIds,
+  onToggleLeadSelected,
+  onDeleteLead,
+  cardVariant,
+}: {
+  stage: FunnelStage,
+  leads: Lead[],
+  onLeadClick: (l: Lead) => void,
+  selectedLeadId?: string,
+  selectionMode?: boolean,
+  selectedLeadIds?: Set<string>,
+  onToggleLeadSelected?: (leadId: string) => void,
+  onDeleteLead?: (lead: Lead) => void,
+  cardVariant: 'legacy' | 'padrao',
+}) => {
+  const [limite, setLimite] = useState(50);
+  const leadsVisiveis = leads.slice(0, limite);
+  const restantes = Math.max(0, leads.length - limite);
+  const { setNodeRef } = useSortable({ id: stage.id, data: { type: 'column', stageId: stage.id } });
+  const CardComp = cardVariant === 'legacy' ? KanbanCardLegacy : KanbanCard;
+  const waitingCount = leads.filter(l => Boolean(l.waitingSince) || (l.lastMessageDirection === 'incoming' && Boolean(l.lastClientMessageAt || l.lastMessageAt))).length;
+
+  return (
+    <section className="shrink-0">
+      <div className="flex items-center gap-1.5 px-1 py-1">
+        <span className="w-2.5 h-2.5 rounded-full shrink-0 border border-white/20" style={{ backgroundColor: stage.color || '#4cc9f0' }} />
+        <h3 className="text-[11px] font-black uppercase tracking-wider text-white/90 truncate">{stage.name}</h3>
+        <span className="text-[10px] font-bold text-white/50 px-1.5 py-0.5 rounded-md bg-white/5 shrink-0">{leads.length}</span>
+        {waitingCount > 0 && (
+          <span className="flex items-center gap-1 text-[9px] font-black text-red-300 bg-red-500/25 border border-red-500/40 px-1.5 py-0.5 rounded-full animate-pulse shrink-0" title={`${waitingCount} lead(s) aguardando resposta nesta etapa`}>
+            <span className="w-1.5 h-1.5 rounded-full bg-red-400 animate-ping" />
+            <span>{waitingCount}</span>
+          </span>
+        )}
+      </div>
+      <div
+        ref={setNodeRef}
+        className="bg-white/[0.02] border border-white/5 claro:bg-slate-200/70 claro:border-slate-300/70 claro:shadow-none rounded-xl p-1.5 flex flex-col gap-1.5 shadow-inner transition-all"
+        style={stage.color ? { borderTopColor: stage.color, borderTopWidth: "3px" } : undefined}
+      >
+        <SortableContext items={leadsVisiveis.map(l => l.id)} strategy={verticalListSortingStrategy}>
+          {leadsVisiveis.map(lead => (
+            <CardComp
+              key={lead.id}
+              lead={lead}
+              onClick={() => onLeadClick(lead)}
+              isSelected={selectedLeadId === lead.id}
+              selectionMode={selectionMode}
+              isChecked={!!selectedLeadIds?.has(lead.id)}
+              onToggleSelected={() => onToggleLeadSelected?.(lead.id)}
+              onDelete={() => onDeleteLead?.(lead)}
+            />
+          ))}
+        </SortableContext>
+
+        {restantes > 0 && (
+          <button
+            type="button"
+            onClick={() => setLimite(n => n + 50)}
+            className="shrink-0 w-full py-2 rounded-lg border border-white/10 bg-white/[0.04] hover:bg-white/[0.08] text-[10px] font-black uppercase tracking-wider text-white/60 hover:text-white transition-colors cursor-pointer"
+          >
+            Carregar mais ({restantes})
+          </button>
+        )}
+
+        {leads.length === 0 && (
+          <p className="text-[10px] font-bold uppercase tracking-widest text-white/30 text-center py-3">Sem contatos nesta etapa</p>
+        )}
+      </div>
+    </section>
+  );
+};
+
 const KanbanColumn = ({ 
-  stage, 
+  stage,
   leads, 
   onLeadClick, 
   selectedLeadId, 
