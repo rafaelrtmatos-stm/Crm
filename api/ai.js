@@ -34,6 +34,8 @@
 // POST /api/ai?rota=regras-etapa   (CRM, x-user-id) — roda as regras das etapas na hora, _lib/regras-etapa.js
 // POST /api/ai?rota=conversa-fechar   (CRM, x-user-id) — "Fechar conversa" no chat, _lib/conversa.js
 // POST /api/ai?rota=conhecimento-arquivo   (CRM, x-user-id) — lê PDF/link pro conhecimento do Robozinho
+// POST /api/consumo-nuvem   (chega aqui como ?rota=consumo-nuvem, CRM, x-user-id) — painel de
+//   consumo Vercel + Supabase (Integrações → Conexões), lógica em _lib/consumo-nuvem.js
 // POST /api/ai/suggest-reply  (chega aqui como ?rota=suggest-reply)
 //   headers: x-user-id: <id do usuário logado>
 //   body: { clientMessage: "...", history: [{ direction: "incoming"|"outgoing", text: "..." }], clientName?: "..." }
@@ -517,6 +519,12 @@ export default async function handler(req, res) {
     // Robozinho: lê o texto de um PDF ou link e guarda no conhecimento (x-user-id) — _lib/conhecimento-arquivo.js
     const { handleConhecimentoArquivo } = await import('./_lib/conhecimento-arquivo.js');
     await handleConhecimentoArquivo(req, res);
+    return;
+  }
+  if (rota === 'consumo-nuvem') {
+    // Painel de consumo Vercel + Supabase (x-user-id; a checagem é feita dentro do handler) — _lib/consumo-nuvem.js
+    const { handleConsumoNuvem } = await import('./_lib/consumo-nuvem.js');
+    await handleConsumoNuvem(req, res);
     return;
   }
   if (rota === 'suggest-reply') {
