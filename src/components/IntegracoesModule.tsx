@@ -8,6 +8,7 @@ import { QuickRepliesManager } from './QuickRepliesManager';
 import { AgendaCentral } from './AgendaCentral';
 import { MetaConexaoPanel } from './MetaConexaoPanel';
 import { DiscoServidorCard } from './DiscoServidorCard';
+import { ConsumoNuvemCard } from './ConsumoNuvemCard';
 import { GoogleContactsSyncModal } from './GoogleContactsSyncModal';
 import { getSavedGoogleAccount, getGoogleSyncConfig, exportContactsToGoogle } from '../lib/googleContacts';
 import { Company, AppUser } from '../types';
@@ -553,6 +554,7 @@ export const IntegracoesModule = ({ currentCompany, user }: { currentCompany: Co
             );
           })}
           <DiscoServidorCard />
+          <ConsumoNuvemCard userId={user?.id} />
         </div>
       )}
 

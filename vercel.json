@@ -66,6 +66,10 @@
       "destination": "/api/ai?rota=suggest-reply"
     },
     {
+      "source": "/api/consumo-nuvem",
+      "destination": "/api/ai?rota=consumo-nuvem"
+    },
+    {
       "source": "/api/meta-webhook",
       "destination": "/api/meta?rota=webhook"
     },
