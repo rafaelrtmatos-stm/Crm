@@ -267,6 +267,32 @@ export const IntegracoesModule = ({ currentCompany, user }: { currentCompany: Co
     }
   };
 
+  // --- Reiniciar a conexao (restart da instancia, sem desconectar o numero) — destrava o
+  // socket quando ele fica zumbi (consta conectado mas nao recebe) ou preso em "connecting".
+  // Antes esse restart so era possivel por fora do CRM (SSH/manager da Evolution). ---
+  const [reiniciando, setReiniciando] = useState(false);
+  const [reiniciarError, setReiniciarError] = useState<string | null>(null);
+  const handleReiniciarConexao = async () => {
+    if (!(await showConfirm('Reiniciar a conexão do WhatsApp? Leva cerca de 30 segundos e NÃO desconecta o número — a sessão fica salva. Use quando as mensagens pararem de chegar ou a conexão travar.'))) return;
+    setReiniciarError(null);
+    setReiniciando(true);
+    try {
+      const resp = await fetch('/api/whatsapp-connect?reiniciar=1', { method: 'POST', headers: { 'x-user-id': user?.id || '' } });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        setReiniciarError(data.error || 'Não foi possível reiniciar a conexão.');
+        return;
+      }
+      // Atualiza o status na tela na hora: se o restart restabeleceu, volta a mostrar
+      // conectado; se a instancia ficou desconectada, o fluxo de QR/codigo assume sozinho
+      await handleVerificarStatusAgora();
+    } catch (err) {
+      setReiniciarError('Falha de conexão ao tentar reiniciar.');
+    } finally {
+      setReiniciando(false);
+    }
+  };
+
   const buscarQrCode = async () => {
     setLoadingQr(true);
     setQrError(null);
@@ -639,6 +665,14 @@ export const IntegracoesModule = ({ currentCompany, user }: { currentCompany: Co
                 )}
 
                 <button
+                  onClick={handleReiniciarConexao}
+                  disabled={reiniciando || desconectando}
+                  className="text-[11px] font-black uppercase tracking-widest text-white/50 hover:text-white disabled:opacity-50 mx-auto block pt-2"
+                >
+                  {reiniciando ? 'Reiniciando...' : 'Reiniciar conexão'}
+                </button>
+
+                <button
                   onClick={handleDesconectar}
                   disabled={desconectando}
                   className="text-[11px] font-black uppercase tracking-widest text-rose-400 hover:text-rose-300 disabled:opacity-50 mx-auto block pt-2"
@@ -647,6 +681,9 @@ export const IntegracoesModule = ({ currentCompany, user }: { currentCompany: Co
                 </button>
                 {qrError && (
                   <p className="text-xs text-rose-400 leading-relaxed max-w-xs mx-auto pt-1">{qrError}</p>
+                )}
+                {reiniciarError && (
+                  <p className="text-xs text-rose-400 leading-relaxed max-w-xs mx-auto pt-1">{reiniciarError}</p>
                 )}
               </>
             ) : (
@@ -757,6 +794,18 @@ export const IntegracoesModule = ({ currentCompany, user }: { currentCompany: Co
                 </div>
               </>
             )}
+              <div className="pt-1">
+                <button
+                  onClick={handleReiniciarConexao}
+                  disabled={reiniciando}
+                  className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white/5 hover:bg-white/10 text-white/60 hover:text-white text-[10px] font-bold uppercase tracking-wide transition-colors disabled:opacity-40 mx-auto"
+                >
+                  <RefreshCw size={12} className={reiniciando ? 'animate-spin' : ''} /> {reiniciando ? 'Reiniciando...' : 'Reiniciar conexão'}
+                </button>
+                {reiniciarError && (
+                  <p className="text-xs text-rose-400 leading-relaxed max-w-xs mx-auto pt-2">{reiniciarError}</p>
+                )}
+              </div>
               </>
             )}
           </div>

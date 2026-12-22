@@ -6,6 +6,8 @@
 //         o pairingCode pra digitar no WhatsApp do celular (Aparelhos conectados > Conectar com
 //         numero de telefone), sem precisar escanear QR
 //  GET    /api/whatsapp-connect?status=1 -> so consulta o status atual da conexao (usado no poll)
+//  POST   /api/whatsapp-connect?reiniciar=1 -> reinicia a conexao (restart da instancia) SEM
+//         desconectar o numero — destrava o socket quando ele fica zumbi ou preso em "connecting"
 //  DELETE /api/whatsapp-connect          -> desconecta o numero (logout), mantendo a instancia pra reconectar depois
 //
 // Variaveis de ambiente necessarias (configurar em Vercel > Settings > Environment Variables):
@@ -78,6 +80,32 @@ export default async function handler(req, res) {
         body: JSON.stringify({ company_id: 'rafa-arts', whatsapp_connection_status: 'close', updated_at: new Date().toISOString() }),
       }).catch((err) => console.error('Falha ao sincronizar status no Supabase apos logout:', err));
       res.status(200).json({ ok: true });
+      return;
+    }
+
+    // --- Reiniciar a conexao (restart da instancia) — destrava o socket quando ele fica
+    // zumbi: consta "open" mas nao recebe nada, ou preso em "connecting" sem sair do lugar
+    // (aconteceu 2x em 21/12/2026 e so o restart via SSH destravou). NAO desconecta o numero:
+    // a sessao fica salva na Evolution e a conexao se restabelece sozinha em ~30s. Se a
+    // instancia estiver desconectada, o restart dispara o fluxo de conexao de novo — e a
+    // resposta do restart pode trazer QR Code no corpo, que aqui e ignorado DE PROPOSITO:
+    // so interessa o estado; quem mostra QR/codigo e o fluxo normal de conexao. ---
+    if (req.method === 'POST' && req.query.reiniciar) {
+      const r = await fetch(`${EVOLUTION_API_URL}/instance/restart/${INSTANCE_NAME}`, { method: 'POST', headers });
+      if (!r.ok) {
+        const errBody = await r.text().catch(() => '');
+        console.error('Evolution API recusou o restart da instancia:', errBody.slice(0, 300));
+        res.status(502).json({ error: 'A Evolution API recusou reiniciar a conexão. Tente de novo em alguns segundos.' });
+        return;
+      }
+      // Espera um instante e confirma o estado real — o restart responde antes de a conexao
+      // se restabelecer, entao o estado logo depois costuma ser "connecting" (subindo) ou o
+      // estado em que a instancia ficou
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      const stateRes = await fetch(`${EVOLUTION_API_URL}/instance/connectionState/${INSTANCE_NAME}`, { headers }).catch(() => null);
+      const stateData = stateRes && stateRes.ok ? await stateRes.json().catch(() => null) : null;
+      const estadoAtual = stateData?.instance?.state || stateData?.state || 'connecting';
+      res.status(200).json({ ok: true, status: estadoAtual });
       return;
     }
 
