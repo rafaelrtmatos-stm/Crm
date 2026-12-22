@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { Plug, Bot, MessageCircle, Facebook, Instagram, QrCode, RefreshCw, CheckCircle2, Smile, Zap, Upload, Clock, Users, Workflow, CalendarClock } from 'lucide-react';
+import { Plug, Bot, MessageCircle, Facebook, Instagram, QrCode, Hash, RefreshCw, CheckCircle2, Smile, Zap, Upload, Clock, Users, Workflow, CalendarClock } from 'lucide-react';
 import { GlassCard, Badge, Modal, GoogleLogo, cn } from './SharedUI';
 import { RobozinhoRafaModule } from './RobozinhoRafaModule';
 import { BotsModule } from './bots/BotsModule';
@@ -217,6 +217,7 @@ export const IntegracoesModule = ({ currentCompany, user }: { currentCompany: Co
         return;
       }
       setQrCode(null);
+      setPairingCode(null);
       // Atualiza a tela na hora, sem esperar o round-trip do Supabase Realtime — assim fica
       // claro de imediato que desconectou, em vez de a tela continuar "achando" que segue conectado.
       setWhatsappVerificacaoFalhou(false);
@@ -230,6 +231,24 @@ export const IntegracoesModule = ({ currentCompany, user }: { currentCompany: Co
 
   const [qrError, setQrError] = useState<string | null>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  // --- Conexao por codigo de pareamento (alternativa ao QR): o usuario informa o numero e a
+  // Evolution devolve um codigo pra ele digitar no WhatsApp do celular (Aparelhos conectados >
+  // Conectar com numero de telefone). Serve quando o QR nao pega (camera, outro aparelho etc).
+  // O poll de status de 5s continua valendo pros dois modos: conectou, o modal percebe sozinho. ---
+  const [modoConexao, setModoConexao] = useState<'qr' | 'codigo'>('qr');
+  const [numeroTelefone, setNumeroTelefone] = useState('');
+  const [pairingCode, setPairingCode] = useState<string | null>(null);
+  const [loadingCodigo, setLoadingCodigo] = useState(false);
+  const [codigoError, setCodigoError] = useState<string | null>(null);
+  // Espelho do modo em ref pro intervalo de renovacao do QR saber se pode rodar: no modo
+  // "codigo" ele NAO pode pedir QR novo, senao a Evolution cancela o codigo de pareamento
+  const modoConexaoRef = useRef<'qr' | 'codigo'>('qr');
+  useEffect(() => { modoConexaoRef.current = modoConexao; }, [modoConexao]);
+  // Fechou o modal, volta tudo pro padrao (QR) pra proxima abertura comecar limpa
+  useEffect(() => {
+    if (!canalSelecionado) { setModoConexao('qr'); setPairingCode(null); setCodigoError(null); }
+  }, [canalSelecionado]);
 
   const [verificandoStatus, setVerificandoStatus] = useState(false);
   const handleVerificarStatusAgora = async () => {
@@ -263,6 +282,62 @@ export const IntegracoesModule = ({ currentCompany, user }: { currentCompany: Co
     }
   };
 
+  // Mascara simples do campo de numero: agrupa DDI + DDD + numero enquanto digita
+  // (ex.: 5593992332012 vira "+55 (93) 99233-2012"). So exibicao — o envio usa os digitos puros.
+  const formatarNumeroTelefone = (valor: string) => {
+    const d = valor.replace(/\D/g, '').slice(0, 13);
+    if (d.length <= 2) return d;
+    if (d.length <= 4) return `+${d.slice(0, 2)} ${d.slice(2)}`;
+    const ddi = d.slice(0, 2);
+    const ddd = d.slice(2, 4);
+    const resto = d.slice(4);
+    const corte = resto.length > 8 ? 5 : 4;
+    const parte1 = resto.slice(0, corte);
+    const parte2 = resto.slice(corte);
+    return `+${ddi} (${ddd}) ${parte1}${parte2 ? `-${parte2}` : ''}`;
+  };
+
+  // Codigo de pareamento vem da Evolution com ou sem traco — exibe sempre em dois blocos
+  const formatarPairingCode = (codigo: string) => {
+    const limpo = codigo.replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+    return limpo.length > 4 ? `${limpo.slice(0, 4)}-${limpo.slice(4)}` : limpo;
+  };
+
+  const buscarCodigoPareamento = async () => {
+    const digitos = numeroTelefone.replace(/\D/g, '');
+    if (digitos.length < 12 || digitos.length > 13) {
+      setCodigoError('Informe o número completo, com código do país (55) e DDD — só números.');
+      return;
+    }
+    setLoadingCodigo(true);
+    setCodigoError(null);
+    try {
+      const resp = await fetch(`/api/whatsapp-connect?numero=${digitos}`, { headers: { 'x-user-id': user?.id || '' } });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) { setPairingCode(null); setCodigoError(data.error || 'Não foi possível gerar o código.'); return; }
+      if (data.pairingCode) {
+        setPairingCode(data.pairingCode);
+      } else if (data.status === 'open') {
+        setPairingCode(null);
+        setCodigoError('Esse número já está conectado. Se quiser conectar outro número, desconecte o atual primeiro.');
+      } else {
+        setPairingCode(null);
+        setCodigoError('A Evolution não devolveu um código agora. Aguarde alguns segundos e tente de novo.');
+      }
+    } catch (err) {
+      setCodigoError('Falha de conexão ao gerar o código.');
+    } finally {
+      setLoadingCodigo(false);
+    }
+  };
+
+  const trocarModoConexao = (modo: 'qr' | 'codigo') => {
+    setModoConexao(modo);
+    // Voltou pro QR: limpa o erro do codigo e busca um QR fresco (o anterior pode ter vencido
+    // enquanto o usuario estava no modo codigo, com a renovacao automatica pausada)
+    if (modo === 'qr') { setCodigoError(null); buscarQrCode(); }
+  };
+
   useEffect(() => {
     if (canalSelecionado?.id !== 'whatsapp') return;
     if (whatsappStatus === null) return; // primeiro confirma o estado real; nao gera QR por suposicao
@@ -271,8 +346,10 @@ export const IntegracoesModule = ({ currentCompany, user }: { currentCompany: Co
     // Fica consultando o status a cada 4s — assim que o celular escanear, whatsappStatus
     // vira 'open' sozinho (via Realtime, atualizado pelo webhook) e fecha o modal
     // Renova o QR a cada 15s — o QR do Baileys costuma expirar perto dos 20s, então
-    // com 20s o usuário frequentemente escaneava uma imagem já vencida ("QR code inválido")
-    pollRef.current = setInterval(buscarQrCode, 15000);
+    // com 20s o usuário frequentemente escaneava uma imagem já vencida ("QR code inválido").
+    // No modo "codigo" a renovacao fica pausada: pedir um QR novo cancelaria o codigo de
+    // pareamento que o usuario esta digitando no celular.
+    pollRef.current = setInterval(() => { if (modoConexaoRef.current === 'qr') buscarQrCode(); }, 15000);
     // Respaldo: alem de esperar o webhook avisar via Realtime, tambem CONSULTA o status
     // direto na Evolution API a cada 5s. Cobre o caso do webhook nao avisar por algum
     // motivo (evento com nome diferente do esperado, falha ao gravar, etc) - sem isso, o
@@ -572,7 +649,71 @@ export const IntegracoesModule = ({ currentCompany, user }: { currentCompany: Co
                   <p className="text-xs text-rose-400 leading-relaxed max-w-xs mx-auto pt-1">{qrError}</p>
                 )}
               </>
-            ) : qrError ? (
+            ) : (
+              <>
+                {/* Alternancia QR x codigo por numero — os dois caminhos conectam o mesmo numero;
+                    o codigo ajuda quando o QR nao pega (antes era preciso ir no manager da Evolution) */}
+                <div className="flex items-center justify-center gap-1 p-1 rounded-xl bg-white/5 w-fit mx-auto">
+                  <button
+                    onClick={() => trocarModoConexao('qr')}
+                    className={cn("flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[10px] font-bold uppercase tracking-wide transition-colors", modoConexao === 'qr' ? "bg-primary-500 text-white" : "text-white/50 hover:text-white")}
+                  >
+                    <QrCode size={12} /> QR Code
+                  </button>
+                  <button
+                    onClick={() => trocarModoConexao('codigo')}
+                    className={cn("flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[10px] font-bold uppercase tracking-wide transition-colors", modoConexao === 'codigo' ? "bg-primary-500 text-white" : "text-white/50 hover:text-white")}
+                  >
+                    <Hash size={12} /> Código por número
+                  </button>
+                </div>
+                {modoConexao === 'codigo' ? (
+              <>
+                <div className="space-y-0.5">
+                  <p className="text-sm font-bold text-white">Conectar pelo número de telefone</p>
+                  <p className="text-xs text-white/40 leading-relaxed max-w-[280px] mx-auto">
+                    Informe o número que vai conectar e digite o código gerado no WhatsApp desse celular — sem precisar escanear QR.
+                  </p>
+                </div>
+                <input
+                  type="tel"
+                  inputMode="numeric"
+                  autoComplete="tel"
+                  value={numeroTelefone}
+                  onChange={(e) => setNumeroTelefone(formatarNumeroTelefone(e.target.value))}
+                  placeholder="Ex.: +55 (11) 99999-9999"
+                  className="w-full max-w-[280px] mx-auto block bg-white/5 border border-white/10 rounded-lg px-3 py-2.5 text-white text-center text-sm tracking-wider placeholder:text-white/25 focus:outline-none focus:border-primary-400/60"
+                />
+                {pairingCode && (
+                  <>
+                    <div className="py-1">
+                      <p className="text-[10px] font-bold uppercase tracking-widest text-white/40 mb-1">Seu código de conexão</p>
+                      <p className="text-4xl font-black font-mono tracking-[0.25em] text-white">{formatarPairingCode(pairingCode)}</p>
+                    </div>
+                    <ol className="text-left text-xs text-white/50 leading-relaxed max-w-[290px] mx-auto space-y-1 list-decimal list-inside">
+                      <li>No celular desse número, abra o WhatsApp</li>
+                      <li>Toque em <span className="text-white/80 font-semibold">Aparelhos conectados</span> → <span className="text-white/80 font-semibold">Conectar aparelho</span></li>
+                      <li>Toque em <span className="text-white/80 font-semibold">Conectar com número de telefone</span></li>
+                      <li>Digite o código acima</li>
+                    </ol>
+                    <p className="text-[11px] text-amber-400/90 leading-relaxed max-w-[280px] mx-auto">O código vale por poucos minutos. Se expirar, gere outro aqui embaixo.</p>
+                  </>
+                )}
+                {codigoError && (
+                  <p className="text-xs text-rose-400 leading-relaxed max-w-xs mx-auto">{codigoError}</p>
+                )}
+                <div className="pt-1">
+                  <button
+                    onClick={buscarCodigoPareamento}
+                    disabled={loadingCodigo}
+                    className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-lg bg-primary-500 hover:bg-primary-400 text-white text-[11px] font-bold uppercase tracking-widest transition-colors disabled:opacity-50"
+                  >
+                    {loadingCodigo ? <><RefreshCw size={12} className="animate-spin" /> Gerando...</> : pairingCode ? <><RefreshCw size={12} /> Gerar outro código</> : 'Gerar código'}
+                  </button>
+                </div>
+                <p className="text-[11px] text-white/30 leading-relaxed max-w-[280px] mx-auto">Assim que o código for aceito no celular, esta tela reconhece a conexão sozinha.</p>
+              </>
+                ) : qrError ? (
               <>
                 <p className="text-sm font-bold text-rose-400">Não foi possível gerar o QR Code</p>
                 <p className="text-xs text-white/40 leading-relaxed max-w-xs mx-auto">{qrError}</p>
@@ -614,6 +755,8 @@ export const IntegracoesModule = ({ currentCompany, user }: { currentCompany: Co
                     <CheckCircle2 size={12} className={verificandoStatus ? 'animate-pulse' : ''} /> Já escaneei
                   </button>
                 </div>
+              </>
+            )}
               </>
             )}
           </div>

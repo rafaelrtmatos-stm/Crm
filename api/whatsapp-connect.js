@@ -2,6 +2,9 @@
 // direto com a Evolution API (evita expor a API Key dela no navegador). Esse endpoint:
 //
 //  GET    /api/whatsapp-connect          -> cria a instancia (se nao existir) e devolve o QR Code
+//  GET    /api/whatsapp-connect?numero=5593999999999 -> conexao por codigo de pareamento: devolve
+//         o pairingCode pra digitar no WhatsApp do celular (Aparelhos conectados > Conectar com
+//         numero de telefone), sem precisar escanear QR
 //  GET    /api/whatsapp-connect?status=1 -> so consulta o status atual da conexao (usado no poll)
 //  DELETE /api/whatsapp-connect          -> desconecta o numero (logout), mantendo a instancia pra reconectar depois
 //
@@ -130,6 +133,19 @@ export default async function handler(req, res) {
       return;
     }
 
+    // --- Conexao por codigo de pareamento (?numero=): valida o numero ANTES de mexer na
+    // instancia. So digitos, com DDI+DDD: 13 caracteres (celular com 9 digitos) ou 12 (fixo).
+    // Numero fora desse formato nem chega na Evolution — devolve 400 com a explicacao. ---
+    let numeroPareamento = null;
+    if (req.query.numero !== undefined) {
+      const digitos = String(req.query.numero || '').replace(/\D/g, '');
+      if (digitos.length < 12 || digitos.length > 13) {
+        res.status(400).json({ error: 'Número inválido. Informe o número completo, com código do país e DDD, só dígitos (12 ou 13 números no total).' });
+        return;
+      }
+      numeroPareamento = digitos;
+    }
+
     // --- Fluxo normal: garante que a instancia existe, com o webhook configurado, e devolve o QR ---
     // 1) Tenta criar a instancia (se ja existir, a Evolution API devolve erro — ignora e segue)
     const siteUrl = `https://${req.headers.host}`;
@@ -160,16 +176,33 @@ export default async function handler(req, res) {
       body: JSON.stringify({ webhook: { ...webhookConfig, enabled: true } }),
     }).catch((err) => console.error('Falha ao configurar webhook (instancia pode ja ter, ou API antiga):', err));
 
-    // 2) Busca o QR Code atual da instancia
-    const qrRes = await fetch(`${EVOLUTION_API_URL}/instance/connect/${INSTANCE_NAME}`, { headers });
-    const qrData = await qrRes.json();
+    // 2) Busca o QR Code atual da instancia — ou, se veio ?numero=, pede a conexao por codigo
+    // de pareamento: a Evolution aceita ?phoneNumber=<so digitos com DDI> no mesmo endpoint e
+    // devolve o pairingCode na resposta, pro usuario digitar no WhatsApp do celular em vez de
+    // escanear o QR (util quando a camera nao le o QR ou o numero esta em outro aparelho)
+    const connectUrl = numeroPareamento
+      ? `${EVOLUTION_API_URL}/instance/connect/${INSTANCE_NAME}?phoneNumber=${numeroPareamento}`
+      : `${EVOLUTION_API_URL}/instance/connect/${INSTANCE_NAME}`;
+    const qrRes = await fetch(connectUrl, { headers });
+    const qrData = await qrRes.json().catch(() => null);
+
+    // No fluxo por numero, um erro da Evolution (instancia ja conectada, numero recusado etc)
+    // precisa chegar no modal como erro legivel — sem isso o front so veria "sem codigo" e o
+    // usuario ficaria sem saber o que houve. No fluxo por QR o comportamento segue o de sempre.
+    if (numeroPareamento && !qrRes.ok) {
+      const detalhe = String(qrData?.response?.message || qrData?.error || qrData?.message || '').slice(0, 200);
+      console.error('Evolution API recusou a conexao por numero:', detalhe || qrRes.status);
+      res.status(502).json({ error: `A Evolution não conseguiu gerar o código pra esse número.${detalhe ? ` Detalhe: ${detalhe}` : ''}` });
+      return;
+    }
 
     // A Evolution API costuma devolver o QR em base64 (as vezes ja com o prefixo data:image, as
     // vezes so o base64 puro, dependendo da versao) — normaliza os dois formatos aqui
     const qrRaw = qrData?.base64 || qrData?.qrcode?.base64 || null;
     const qrBase64 = qrRaw && !qrRaw.startsWith('data:') ? `data:image/png;base64,${qrRaw}` : qrRaw;
+    const pairingCode = qrData?.pairingCode || qrData?.qrcode?.pairingCode || null;
 
-    res.status(200).json({ qrCode: qrBase64, status: qrData?.instance?.state || 'connecting' });
+    res.status(200).json({ qrCode: qrBase64, pairingCode, status: qrData?.instance?.state || 'connecting' });
   } catch (err) {
     console.error('Erro ao conectar com a Evolution API:', err);
     res.status(500).json({ error: 'Não foi possível conectar com a Evolution API. Confira se ela está no ar.' });
