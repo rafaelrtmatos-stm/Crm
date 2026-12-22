@@ -21,6 +21,7 @@ import { BotsRodandoChip } from './bots/BotsRodandoChip';
 import { useGravadorAudio, formatarDuracao, converterParaWav } from '../lib/gravadorAudio';
 import { excluirConversaComBackup } from '../lib/arquivoConversas';
 import { ConversasArquivadasModal } from './ConversasArquivadasModal';
+import { AnaliseConversasModal } from './AnaliseConversasModal';
 import type { ModoConversa } from '../lib/robozinhoAgente';
 import { AppContext } from '../AppContext';
 import React, { useState, useEffect, useMemo, useRef, Suspense, useCallback } from 'react';
@@ -15099,6 +15100,8 @@ export const MessagesModule = ({ currentCompany, user, preselectedLeadId }: { cu
   const [leads, setLeads] = useState<Lead[]>([]);
   const [filter, setFilter] = useState('');
   const [viewFilter, setViewFilter] = useState<'all' | 'unreplied'>('all');
+  // Painel "Análise" (botão no cabeçalho): quem está sem resposta, por maior espera.
+  const [analiseAberta, setAnaliseAberta] = useState(false);
   // Lista de conversas: mostra as 50 mais recentes; "Carregar mais" mostra mais 50.
   const [limiteConversas, setLimiteConversas] = useState(50);
   const [infoGrupos, setInfoGrupos] = useState<InfoGrupos | null>(null); // grupos do WhatsApp: quais existem e quais ESTE usuario pode ver
@@ -15599,7 +15602,19 @@ export const MessagesModule = ({ currentCompany, user, preselectedLeadId }: { cu
                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
               </h3>
               <div className="flex items-center gap-2">
-                 <button 
+                 <button
+                   type="button"
+                   onClick={() => setAnaliseAberta(true)}
+                   className="flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-[9px] font-black uppercase tracking-wider cursor-pointer transition-all active:scale-95 bg-primary-500/10 border-primary-500/20 text-primary-300 hover:bg-primary-500/20"
+                   title="Ver quem está sem resposta, por maior tempo de espera"
+                 >
+                   <BarChart3 size={10} />
+                   <span>Análise</span>
+                   {unrepliedCount > 0 && (
+                     <span className="bg-rose-500 text-white px-1.5 py-0.5 rounded-full text-[8px] font-black">{unrepliedCount}</span>
+                   )}
+                 </button>
+                 <button
                    type="button"
                    onClick={handleSyncWhatsApp}
                    disabled={syncStatus === 'syncing'}
@@ -15929,6 +15944,15 @@ export const MessagesModule = ({ currentCompany, user, preselectedLeadId }: { cu
       />
 
       {/* MODAL SIMULADOR DE MENSAGENS RECEBIDAS (TESTE MULTICANAL DE CRM) */}
+      <AnaliseConversasModal
+        aberto={analiseAberta}
+        onFechar={() => setAnaliseAberta(false)}
+        leads={leads.filter(l => l.waitingSince && conversaVisivel(l))}
+        user={user}
+        getNome={nomeDaConversa}
+        onAbrirConversa={(l) => { setAnaliseAberta(false); setSelectedChat({ ...l, name: nomeDaConversa(l) }); }}
+      />
+
       {isSimulateModalOpen && (
         <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in duration-200">
           <GlassCard className="max-w-lg w-full p-6 space-y-5 bg-slate-900 border-white/10 shadow-2xl">
