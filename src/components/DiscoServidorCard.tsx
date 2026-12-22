@@ -12,6 +12,8 @@ import { supabase } from '../supabase';
 //     swap: { total_gb, usado_gb },
 //     ultima_faxina: { quando, liberado_mb } | null }
 // `ram` pode não existir nas linhas mais antigas — nesse caso a barra de RAM some.
+// Nas partes, `banco` e `midia` são volumes DENTRO do total `docker` — por isso o
+// cartão exibe o docker líquido (docker − banco − midia), pra soma fechar no usado.
 // O vigia pode gravar o JSON em `conteudo` (texto) ou em `campos` (jsonb): a leitura
 // tenta `conteudo` primeiro e cai pra `campos`, com parse defensivo dos dois.
 
@@ -111,7 +113,7 @@ const corPorPct = (pct: number) =>
 const PARTES: { chave: 'banco' | 'midia' | 'docker' | 'logs' | 'outros'; rotulo: string; cor: string }[] = [
   { chave: 'banco', rotulo: 'Banco de dados', cor: 'bg-sky-500' },
   { chave: 'midia', rotulo: 'Mídia do WhatsApp', cor: 'bg-violet-500' },
-  { chave: 'docker', rotulo: 'Docker', cor: 'bg-cyan-500' },
+  { chave: 'docker', rotulo: 'Docker (imagens e sistema)', cor: 'bg-cyan-500' },
   { chave: 'logs', rotulo: 'Logs', cor: 'bg-amber-500' },
   { chave: 'outros', rotulo: 'Outros', cor: 'bg-slate-400' },
 ];
@@ -256,8 +258,13 @@ export const DiscoServidorCard = () => {
               <div className="p-3 rounded-xl bg-white/5 border border-white/5 space-y-2">
                 <p className="text-[10px] font-black uppercase tracking-widest text-white/40">O que está ocupando</p>
                 {PARTES.map(parte => {
-                  const valor = atual.partesGb?.[parte.chave];
-                  if (valor === undefined) return null;
+                  const bruto = atual.partesGb?.[parte.chave];
+                  if (bruto === undefined) return null;
+                  // Banco e mídia vivem dentro do volume Docker: exibe o Docker
+                  // líquido (sem banco/mídia) pra soma das partes fechar no usado.
+                  const valor = parte.chave === 'docker'
+                    ? Math.max(0, bruto - (atual.partesGb?.banco ?? 0) - (atual.partesGb?.midia ?? 0))
+                    : bruto;
                   const pctParte = atual.totalGb > 0 ? (valor / atual.totalGb) * 100 : 0;
                   return (
                     <div key={parte.chave} className="space-y-1">
