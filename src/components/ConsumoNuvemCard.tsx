@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { Cloud, RefreshCw, AlertTriangle, Triangle, Database } from 'lucide-react';
+import { Cloud, RefreshCw, AlertTriangle, Triangle, Database, CalendarDays } from 'lucide-react';
 import { GlassCard, Badge, cn } from './SharedUI';
 import { supabase } from '../supabase';
 
@@ -14,6 +14,12 @@ import { supabase } from '../supabase';
 //     o cartão mostra o estado vazio (ou a última leitura antiga, com a data dela);
 //   - métrica sem limite conhecido aparece só com o valor absoluto; a barra só
 //     aparece quando o servidor confirmou o plano e mandou o limite junto.
+// O painel obedece ao CICLO DO RAFAEL (começa dia 21, fecha dia 20): o servidor
+// devolve a janela vigente em `ciclo.rotulo` ("21/12 a 20/01") e as métricas da
+// Vercel já vêm como consumo do ciclo (campo `base: 'ciclo'`), medidas contra a
+// cota na barra. Quando ainda não há leitura de referência pro delta, a métrica
+// mantém o valor do período da Vercel com o selo discreto da fonte
+// ("desde a 1ª leitura do painel"). Os tamanhos do Supabase são foto atual.
 
 type UnidadeConsumo = 'GB' | 'GB-h' | 'min' | 'bytes' | 'contagem';
 
@@ -24,6 +30,7 @@ interface MetricaConsumo {
   unidade: UnidadeConsumo;
   limite: number | null;
   limiteRotulo: string | null;
+  base: 'ciclo' | 'periodo' | null; // 'ciclo' = já é consumo do ciclo do Rafael
 }
 
 interface FonteConsumo {
@@ -33,6 +40,7 @@ interface FonteConsumo {
   periodoInicio: string | null;
   periodoFim: string | null;
   periodoRotulo: string | null;
+  selo: string | null; // aviso discreto (ex.: valores ainda do período da Vercel)
   metricas: MetricaConsumo[];
   projetoNome?: string;
   projetoStatus?: string;
@@ -41,6 +49,7 @@ interface FonteConsumo {
 
 interface LeituraConsumo {
   atualizadoEm: string;
+  cicloRotulo: string | null; // janela do ciclo do Rafael, ex.: "21/12 a 20/01"
   vercel: FonteConsumo;
   supabase: FonteConsumo;
 }
@@ -64,6 +73,7 @@ function normalizarFonte(raw: any): FonteConsumo {
         unidade,
         limite: numero(m?.limite),
         limiteRotulo: typeof m?.limiteRotulo === 'string' && m.limiteRotulo ? m.limiteRotulo : null,
+        base: m?.base === 'ciclo' || m?.base === 'periodo' ? m.base : null,
       } as MetricaConsumo;
     })
     .filter((m: MetricaConsumo | null): m is MetricaConsumo => !!m);
@@ -74,6 +84,7 @@ function normalizarFonte(raw: any): FonteConsumo {
     periodoInicio: typeof raw?.periodoInicio === 'string' ? raw.periodoInicio : null,
     periodoFim: typeof raw?.periodoFim === 'string' ? raw.periodoFim : null,
     periodoRotulo: typeof raw?.periodoRotulo === 'string' ? raw.periodoRotulo : null,
+    selo: typeof raw?.selo === 'string' && raw.selo ? raw.selo : null,
     metricas,
     projetoNome: typeof raw?.projetoNome === 'string' ? raw.projetoNome : undefined,
     projetoStatus: typeof raw?.projetoStatus === 'string' ? raw.projetoStatus : undefined,
@@ -96,6 +107,7 @@ function extrairLeitura(row: any): LeituraConsumo | null {
   if (!obj || typeof obj !== 'object' || !obj.vercel || !obj.supabase) return null;
   return {
     atualizadoEm: typeof obj.atualizadoEm === 'string' && obj.atualizadoEm ? obj.atualizadoEm : (row?.created_at || new Date().toISOString()),
+    cicloRotulo: typeof obj.ciclo?.rotulo === 'string' && obj.ciclo.rotulo ? obj.ciclo.rotulo : null,
     vercel: normalizarFonte(obj.vercel),
     supabase: normalizarFonte(obj.supabase),
   };
@@ -206,6 +218,10 @@ const SecaoFonte = ({ titulo, icone, fonte }: { titulo: string; icone: React.Rea
         <p className="text-[10px] text-white/35 -mt-1">{periodoVercel || fonte.periodoRotulo}</p>
       )}
 
+      {fonte.selo && (
+        <p className="text-[10px] text-white/35 italic -mt-1">{fonte.selo}</p>
+      )}
+
       {!fonte.configurado ? (
         <p className="text-[11px] text-white/40 leading-relaxed">Leitura não configurada neste servidor.</p>
       ) : fonte.metricas.length > 0 ? (
@@ -234,6 +250,7 @@ const SecaoFonte = ({ titulo, icone, fonte }: { titulo: string; icone: React.Rea
 
 export const ConsumoNuvemCard = ({ userId }: { userId?: string | null }) => {
   const [leitura, setLeitura] = useState<LeituraConsumo | null>(null); // null = ainda consultando
+  const [cicloRotulo, setCicloRotulo] = useState<string | null>(null); // vem em toda resposta, mesmo sem token
   const [configurado, setConfigurado] = useState<boolean | null>(null); // null = ainda não consultou o servidor
   const [atualizando, setAtualizando] = useState(false);
   const [falhou, setFalhou] = useState(false);
@@ -262,15 +279,17 @@ export const ConsumoNuvemCard = ({ userId }: { userId?: string | null }) => {
       const data = await resp.json().catch(() => null);
       if (!resp.ok || !data) throw new Error('falha na consulta');
       setConfigurado(data.configurado === true);
+      if (typeof data.ciclo?.rotulo === 'string' && data.ciclo.rotulo) setCicloRotulo(data.ciclo.rotulo);
       setFalhou(false);
       if (data.configurado && data.vercel && data.supabase) {
         const nova: LeituraConsumo = {
           atualizadoEm: typeof data.atualizadoEm === 'string' ? data.atualizadoEm : new Date().toISOString(),
+          cicloRotulo: typeof data.ciclo?.rotulo === 'string' && data.ciclo.rotulo ? data.ciclo.rotulo : null,
           vercel: normalizarFonte(data.vercel),
           supabase: normalizarFonte(data.supabase),
         };
         setLeitura(prev => prev
-          ? { atualizadoEm: nova.atualizadoEm, vercel: mesclarFonte(prev.vercel, nova.vercel), supabase: mesclarFonte(prev.supabase, nova.supabase) }
+          ? { atualizadoEm: nova.atualizadoEm, cicloRotulo: nova.cicloRotulo ?? prev.cicloRotulo, vercel: mesclarFonte(prev.vercel, nova.vercel), supabase: mesclarFonte(prev.supabase, nova.supabase) }
           : nova);
       }
     } catch {
@@ -326,6 +345,13 @@ export const ConsumoNuvemCard = ({ userId }: { userId?: string | null }) => {
           <RefreshCw size={13} className={atualizando ? 'animate-spin' : ''} />
         </button>
       </div>
+
+      {(cicloRotulo || leitura?.cicloRotulo) && (
+        <p className="flex items-center gap-1.5 text-[11px] font-bold text-white/50 -mt-1">
+          <CalendarDays size={12} className="shrink-0" />
+          Ciclo: {cicloRotulo || leitura?.cicloRotulo}
+        </p>
+      )}
 
       {consultando ? (
         <div className="py-6 text-center">
