@@ -8,8 +8,10 @@ import { supabase } from '../supabase';
 // tipo 'disco_vm' — o vigia da VM grava uma linha por leitura com um JSON:
 //   { ts, total_gb, usado_gb, livre_gb, pct,
 //     partes_gb: { banco, midia, docker, logs, outros },
+//     ram: { total_gb, usado_gb },
 //     swap: { total_gb, usado_gb },
 //     ultima_faxina: { quando, liberado_mb } | null }
+// `ram` pode não existir nas linhas mais antigas — nesse caso a barra de RAM some.
 // O vigia pode gravar o JSON em `conteudo` (texto) ou em `campos` (jsonb): a leitura
 // tenta `conteudo` primeiro e cai pra `campos`, com parse defensivo dos dois.
 
@@ -20,6 +22,7 @@ interface LeituraDiscoVm {
   livreGb: number;
   pct: number;
   partesGb: { banco?: number; midia?: number; docker?: number; logs?: number; outros?: number } | null;
+  ram: { totalGb: number; usadoGb: number } | null;
   swap: { totalGb: number; usadoGb: number } | null;
   ultimaFaxina: { quando: string; liberadoMb: number } | null;
 }
@@ -52,6 +55,9 @@ function extrairLeitura(row: any): LeituraDiscoVm | null {
   const pct = numero(obj.pct) ?? (usadoGb / totalGb) * 100;
 
   const partes = obj.partes_gb && typeof obj.partes_gb === 'object' ? obj.partes_gb : null;
+  const ramBruta = obj.ram && typeof obj.ram === 'object' ? obj.ram : null;
+  const ramTotal = ramBruta ? numero(ramBruta.total_gb) : null;
+  const ramUsado = ramBruta ? numero(ramBruta.usado_gb) : null;
   const swapBruto = obj.swap && typeof obj.swap === 'object' ? obj.swap : null;
   const swapTotal = swapBruto ? numero(swapBruto.total_gb) : null;
   const swapUsado = swapBruto ? numero(swapBruto.usado_gb) : null;
@@ -72,6 +78,7 @@ function extrairLeitura(row: any): LeituraDiscoVm | null {
           outros: numero(partes.outros) ?? undefined,
         }
       : null,
+    ram: ramTotal !== null && ramTotal > 0 && ramUsado !== null ? { totalGb: ramTotal, usadoGb: ramUsado } : null,
     swap: swapTotal !== null && swapUsado !== null ? { totalGb: swapTotal, usadoGb: swapUsado } : null,
     ultimaFaxina:
       faxina && typeof faxina.quando === 'string' && faxina.quando && numero(faxina.liberado_mb) !== null
@@ -108,6 +115,34 @@ const PARTES: { chave: 'banco' | 'midia' | 'docker' | 'logs' | 'outros'; rotulo:
   { chave: 'logs', rotulo: 'Logs', cor: 'bg-amber-500' },
   { chave: 'outros', rotulo: 'Outros', cor: 'bg-slate-400' },
 ];
+
+// Medidor no estilo "uso de armazenamento do celular": número grande, barra cheia
+// na largura do cartão e o usado/total em GB — feito pra ler de relance no telefone.
+const MedidorUso = ({ titulo, pct, usadoGb, totalGb }: { titulo: string; pct: number; usadoGb: number; totalGb: number }) => {
+  const c = corPorPct(pct);
+  const livreGb = Math.max(0, totalGb - usadoGb);
+  return (
+    <div className="p-4 rounded-2xl bg-white/5 border border-white/5 space-y-2.5">
+      <div className="flex items-baseline justify-between gap-2">
+        <p className="text-[11px] font-black uppercase tracking-widest text-white/50">{titulo}</p>
+        <p className="text-[11px] text-white/40">{fmtGb(livreGb)} livres</p>
+      </div>
+      <p className={cn('text-4xl font-black leading-none tracking-tight', c.texto)}>
+        {pct.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}
+        <span className="text-2xl">%</span>
+      </p>
+      <div className="w-full h-3.5 bg-white/10 rounded-full overflow-hidden">
+        <div
+          className={cn('h-full rounded-full transition-all', c.barra)}
+          style={{ width: `${Math.min(100, Math.max(0, pct))}%` }}
+        />
+      </div>
+      <p className="text-xs text-white/60">
+        <span className="font-bold text-white/85">{fmtGb(usadoGb)}</span> de {fmtGb(totalGb)} usados
+      </p>
+    </div>
+  );
+};
 
 export const DiscoServidorCard = () => {
   const [leituras, setLeituras] = useState<LeituraDiscoVm[] | null>(null); // null = ainda consultando
@@ -196,24 +231,20 @@ export const DiscoServidorCard = () => {
         </div>
       ) : (
         <>
-          <div className="space-y-1.5">
-            <div className="flex items-end justify-between gap-2 flex-wrap">
-              <p className="text-xs text-white/70">
-                <span className={cn('text-base font-black', cores?.texto)}>
-                  {atual.pct.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%
-                </span>{' '}
-                — {fmtGb(atual.usadoGb)} de {fmtGb(atual.totalGb)} usados
-              </p>
-              <p className="text-[11px] text-white/40">{fmtGb(atual.livreGb)} livres</p>
-            </div>
-            <div className="w-full h-3 bg-white/5 rounded-full overflow-hidden">
-              <div
-                className={cn('h-full rounded-full transition-all', cores?.barra)}
-                style={{ width: `${Math.min(100, Math.max(0, atual.pct))}%` }}
-              />
+          <div className="space-y-2">
+            <div className={cn('grid gap-3', atual.ram ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1')}>
+              <MedidorUso titulo="Disco" pct={atual.pct} usadoGb={atual.usadoGb} totalGb={atual.totalGb} />
+              {atual.ram && (
+                <MedidorUso
+                  titulo="Memória RAM"
+                  pct={atual.ram.totalGb > 0 ? (atual.ram.usadoGb / atual.ram.totalGb) * 100 : 0}
+                  usadoGb={atual.ram.usadoGb}
+                  totalGb={atual.ram.totalGb}
+                />
+              )}
             </div>
             {atual.pct > 85 && (
-              <p className="flex items-center gap-1.5 text-[11px] font-bold text-rose-400 pt-0.5">
+              <p className="flex items-center gap-1.5 text-[11px] font-bold text-rose-400">
                 <AlertTriangle size={12} className="shrink-0" />
                 Disco quase cheio — o WhatsApp pode parar de receber mídia se o disco lotar.
               </p>
