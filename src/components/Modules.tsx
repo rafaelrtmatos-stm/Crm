@@ -11821,13 +11821,14 @@ export const ChatPanel = ({
 // --- CRM / FUNNEL ---
 // Opcoes do menu "Ordenar" do Funil CRM (mesmas do Kommo). defaultDir = direcao usada ao
 // escolher a opcao pela primeira vez; clicar na opcao ja ativa inverte a direcao.
-type LeadSortKey = 'ultima_mensagem' | 'ultimo_evento' | 'criacao' | 'nome' | 'venda';
+type LeadSortKey = 'ultima_mensagem' | 'ultimo_evento' | 'criacao' | 'nome' | 'venda' | 'etapa';
 const LEAD_SORT_OPTIONS: { key: LeadSortKey; label: string; defaultDir: 'asc' | 'desc' }[] = [
   { key: 'ultima_mensagem', label: 'Pela última mensagem', defaultDir: 'desc' },
   { key: 'ultimo_evento', label: 'Por último evento', defaultDir: 'desc' },
   { key: 'criacao', label: 'Por data de criação', defaultDir: 'desc' },
   { key: 'nome', label: 'Por nome', defaultDir: 'asc' },
   { key: 'venda', label: 'Por venda', defaultDir: 'desc' },
+  { key: 'etapa', label: 'Por etapa', defaultDir: 'asc' },
 ];
 const LEAD_SORT_STORAGE_KEY = 'crm_lead_sort';
 const FUNIL_VIEW_STORAGE_KEY = 'crm_funil_view_mode';
@@ -12266,8 +12267,9 @@ export const CRMModule = ({ currentCompany, user }: { currentCompany: Company | 
   const [sortMenuOpen, setSortMenuOpen] = useState(false);
 
   // Modo de exibição do funil: 'colunas' (Kanban clássico, o de sempre) ou 'lista'
-  // (todas as etapas visíveis empilhadas numa lista só, estilo Kommo). A escolha fica
-  // lembrada neste aparelho (mesmo padrão da ordenação dos cards, acima).
+  // (UMA lista única com os contatos de todas as etapas visíveis misturados, na
+  // ordem global do "Ordenar"). A escolha fica lembrada neste aparelho (mesmo
+  // padrão da ordenação dos cards, acima).
   const [funilViewMode, setFunilViewMode] = useState<'colunas' | 'lista'>(() => {
     try { return localStorage.getItem(FUNIL_VIEW_STORAGE_KEY) === 'lista' ? 'lista' : 'colunas'; } catch { return 'colunas'; }
   });
@@ -12310,6 +12312,24 @@ export const CRMModule = ({ currentCompany, user }: { currentCompany: Company | 
     // cai na data de criação do lead (NUNCA em updatedAt, para que editar nomes ou dados não
     // faça a conversa subir pro topo das colunas do funil).
     const horMensagem = (l: Lead) => ms(l.lastMessageAt) || ms(l.lastClientMessageAt) || ms(l.createdAt);
+    // Critério "Por etapa": ordena GLOBALMENTE pela posição da etapa no funil
+    // (`stages` já chega do banco ordenado pelo campo `order`). Dentro da mesma
+    // etapa, vale o critério padrão: última mensagem, mais recente primeiro.
+    // Lead sem etapa cai na etapa inicial, igual às colunas fazem.
+    if (leadSort.key === 'etapa') {
+      const ativas = stages.filter(s => s.isActive !== false);
+      const indice = new Map<string, number>();
+      ativas.forEach((s, i) => indice.set(s.id, i));
+      const idInicial = ativas.find(s => s.isInitial || s.order === 0)?.id;
+      const idx = (l: Lead) => indice.get(l.funnelStageId || idInicial || '') ?? Number.MAX_SAFE_INTEGER;
+      const sinalEtapa = leadSort.dir === 'asc' ? 1 : -1;
+      return [...leads].sort((a, b) => {
+        const d = (idx(a) - idx(b)) * sinalEtapa;
+        if (d !== 0) return d;
+        const h = horMensagem(b) - horMensagem(a);
+        return h !== 0 ? h : ms(b.createdAt) - ms(a.createdAt);
+      });
+    }
     const chave = (l: Lead): number | string => {
       switch (leadSort.key) {
         case 'ultima_mensagem':
@@ -12331,7 +12351,7 @@ export const CRMModule = ({ currentCompany, user }: { currentCompany: Company | 
       // Desempate estável por data de criação (nunca por updatedAt)
       return cmp !== 0 ? cmp * sinal : ms(b.createdAt) - ms(a.createdAt);
     });
-  }, [leads, leadSort]);
+  }, [leads, leadSort, stages]);
 
   // Pesquisa e Filtros no Funil (busca por texto, filtro de data, origem e status)
   const [funnelSearchTerm, setFunnelSearchTerm] = useState('');
@@ -12390,6 +12410,26 @@ export const CRMModule = ({ currentCompany, user }: { currentCompany: Company | 
       return true;
     });
   }, [sortedLeads, funnelSearchTerm, dateFilter, sourceFilter, statusFilter]);
+
+  // Vista em LISTA do funil = UMA lista única e MISTURADA (correção pedida pelo
+  // Rafael ao testar o PR #184, que agrupava por etapa): entram todos os leads
+  // das etapas VISÍVEIS (etapasVisiveis já aplica a permissão de
+  // src/lib/permissoesEtapa.ts), na ordem GLOBAL que o "Ordenar" manda —
+  // filteredLeads herda a ordem de sortedLeads, cujo padrão é "última mensagem"
+  // (lastMessageAt, caindo pra lastClientMessageAt e depois createdAt): mexeu
+  // na conversa, ela sobe pro topo. Só agrupa por etapa se o critério escolhido
+  // no Ordenar for "Por etapa". Sem consulta nova: é o mesmo conjunto das colunas.
+  const etapasVisiveisIds = useMemo(() => new Set(etapasVisiveis.map(s => s.id)), [etapasVisiveis]);
+  const etapaInicialVisivel = useMemo(() => etapasVisiveis.find(s => s.isInitial || s.order === 0) || null, [etapasVisiveis]);
+  const listaUnicaLeads = useMemo(() => filteredLeads
+    .filter(l => !gruposDigitos.has((l.phone || '').replace(/\D/g, '')))
+    .filter(l => l.funnelStageId ? etapasVisiveisIds.has(l.funnelStageId) : !!etapaInicialVisivel),
+  [filteredLeads, gruposDigitos, etapasVisiveisIds, etapaInicialVisivel]);
+  // Etapa de um lead na lista única (pro selo cor+nome no card): lead sem etapa
+  // pertence à etapa inicial, igual às colunas consideram.
+  const etapaDoLead = (l: Lead): FunnelStage | null => l.funnelStageId
+    ? (etapasVisiveis.find(s => s.id === l.funnelStageId) || null)
+    : etapaInicialVisivel;
 
   // Mantem o lead selecionado sincronizado com a lista ao vivo (onSnapshot) --
   // sem isso, depois de mudar a etapa (ou qualquer outro campo) pelo proprio
@@ -13115,30 +13155,26 @@ export const CRMModule = ({ currentCompany, user }: { currentCompany: Company | 
           onDragStart={onDragStart}
           onDragEnd={onDragEnd}
         >
-          {/* Vista em LISTA (estilo Kommo): todas as etapas VISÍVEIS empilhadas numa
-              lista só. etapasVisiveis já aplica a regra única de permissão de etapa
-              (src/lib/permissoesEtapa.ts) — quem não vê a etapa nas colunas também
-              não a vê aqui. Os cards são os mesmos das colunas (KanbanCardLegacy). */}
+          {/* Vista em LISTA: UMA lista única e MISTURADA com os contatos de todas
+              as etapas visíveis (listaUnicaLeads), na ordem global do "Ordenar"
+              (padrão: última mensagem). Cada card mostra a etapa dele no selo
+              (stageBadge), porque aqui não há seção por etapa. Os cards são os
+              mesmos das colunas (KanbanCardLegacy). */}
           <div className="flex flex-col gap-3 pb-1 grow min-h-0 overflow-y-auto custom-scrollbar h-full">
-            {etapasVisiveis.map(stage => {
-              const stageLeads = filteredLeads.filter(l => !gruposDigitos.has((l.phone || '').replace(/\D/g, ''))).filter(l => l.funnelStageId === stage.id || (!l.funnelStageId && (stage.isInitial || stage.order === 0)));
-              return (
-                <FunilListaEtapa
-                  key={stage.id}
-                  stage={stage}
-                  leads={stageLeads}
-                  cardVariant="legacy"
-                  onLeadClick={(l) => { setOpenedViaJump(false); setSelectedLead(l); }}
-                  selectedLeadId={selectedLead?.id}
-                  selectionMode={leadSelectionMode}
-                  selectedLeadIds={selectedLeadIds}
-                  onToggleLeadSelected={toggleLeadSelected}
-                  onDeleteLead={handleDeleteLead}
-                />
-              );
-            })}
-            {etapasVisiveis.length === 0 && (
+            {etapasVisiveis.length === 0 ? (
               <p className="text-[11px] font-bold text-white/40 text-center py-10">Nenhuma etapa visível neste funil.</p>
+            ) : (
+              <FunilListaUnica
+                leads={listaUnicaLeads}
+                etapaDoLead={etapaDoLead}
+                cardVariant="legacy"
+                onLeadClick={(l) => { setOpenedViaJump(false); setSelectedLead(l); }}
+                selectedLeadId={selectedLead?.id}
+                selectionMode={leadSelectionMode}
+                selectedLeadIds={selectedLeadIds}
+                onToggleLeadSelected={toggleLeadSelected}
+                onDeleteLead={handleDeleteLead}
+              />
             )}
           </div>
           <DragOverlay>
@@ -13762,30 +13798,26 @@ export const CRMModule = ({ currentCompany, user }: { currentCompany: Company | 
           onDragStart={onDragStart}
           onDragEnd={onDragEnd}
         >
-          {/* Vista em LISTA (estilo Kommo): todas as etapas VISÍVEIS empilhadas numa
-              lista só. etapasVisiveis já aplica a regra única de permissão de etapa
-              (src/lib/permissoesEtapa.ts) — quem não vê a etapa nas colunas também
-              não a vê aqui. Os cards são os mesmos das colunas (KanbanCard). */}
+          {/* Vista em LISTA: UMA lista única e MISTURADA com os contatos de todas
+              as etapas visíveis (listaUnicaLeads), na ordem global do "Ordenar"
+              (padrão: última mensagem). Cada card mostra a etapa dele no selo
+              (stageBadge), porque aqui não há seção por etapa. Os cards são os
+              mesmos das colunas (KanbanCard). */}
           <div className="flex flex-col gap-3 pb-1 grow min-h-0 overflow-y-auto custom-scrollbar h-full w-full">
-            {etapasVisiveis.map(stage => {
-              const stageLeads = filteredLeads.filter(l => !gruposDigitos.has((l.phone || '').replace(/\D/g, ''))).filter(l => l.funnelStageId === stage.id || (!l.funnelStageId && (stage.isInitial || stage.order === 0)));
-              return (
-                <FunilListaEtapa
-                  key={stage.id}
-                  stage={stage}
-                  leads={stageLeads}
-                  cardVariant="padrao"
-                  onLeadClick={(l) => { setOpenedViaJump(false); setSelectedLead(l); }}
-                  selectedLeadId={selectedLead?.id}
-                  selectionMode={leadSelectionMode}
-                  selectedLeadIds={selectedLeadIds}
-                  onToggleLeadSelected={toggleLeadSelected}
-                  onDeleteLead={handleDeleteLead}
-                />
-              );
-            })}
-            {etapasVisiveis.length === 0 && (
+            {etapasVisiveis.length === 0 ? (
               <p className="text-[11px] font-bold text-white/40 text-center py-10">Nenhuma etapa visível neste funil.</p>
+            ) : (
+              <FunilListaUnica
+                leads={listaUnicaLeads}
+                etapaDoLead={etapaDoLead}
+                cardVariant="padrao"
+                onLeadClick={(l) => { setOpenedViaJump(false); setSelectedLead(l); }}
+                selectedLeadId={selectedLead?.id}
+                selectionMode={leadSelectionMode}
+                selectedLeadIds={selectedLeadIds}
+                onToggleLeadSelected={toggleLeadSelected}
+                onDeleteLead={handleDeleteLead}
+              />
             )}
           </div>
           <DragOverlay>
@@ -14374,9 +14406,12 @@ const KanbanColumnLegacy = ({
   );
 };
 
-const KanbanCardLegacy = ({ lead, onClick, isSelected, isDragging, selectionMode, isChecked, onToggleSelected, onDelete }: {
+const KanbanCardLegacy = ({ lead, onClick, isSelected, isDragging, selectionMode, isChecked, onToggleSelected, onDelete, stageBadge }: {
   key?: any, lead: Lead, onClick?: () => void, isSelected?: boolean, isDragging?: boolean,
   selectionMode?: boolean, isChecked?: boolean, onToggleSelected?: () => void, onDelete?: () => void,
+  // Selo da etapa (cor + nome): só a vista em LISTA passa, porque nela os
+  // contatos de todas as etapas ficam misturados. Nas colunas fica sem selo.
+  stageBadge?: { name: string, color?: string | null } | null,
 }) => {
   const { setPrefilledCustomer, setActiveTab } = React.useContext(AppContext)!;
   const cardClientName = (lead.contactName || (!isPhoneLike(lead.fullName) ? lead.fullName : '') || lead.whatsappName || lead.fullName || lead.phone || 'Cliente').trim();
@@ -14506,6 +14541,16 @@ const KanbanCardLegacy = ({ lead, onClick, isSelected, isDragging, selectionMode
           </div>
         )}
 
+        {/* Selo da etapa (só na vista em lista, onde os contatos se misturam) */}
+        {stageBadge && (
+          <div className="mb-1 flex items-center gap-1">
+            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-white/5 border border-white/10 text-white/60 font-bold text-[9px] tracking-tight truncate max-w-full" title={`Etapa: ${stageBadge.name}`}>
+              <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: stageBadge.color || '#4cc9f0' }} />
+              <span className="truncate">{stageBadge.name}</span>
+            </span>
+          </div>
+        )}
+
         {/* Linha 2: Última mensagem + Botão Venda */}
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1 text-[10.5px] text-white/50 truncate flex-1 leading-snug font-normal min-w-0">
@@ -14574,7 +14619,7 @@ const KanbanCardLegacy = ({ lead, onClick, isSelected, isDragging, selectionMode
 };
 
 // Alternância de vista do funil (estilo Kommo): dois botões num trilho só —
-// "Colunas" (o Kanban de sempre) e "Lista" (todas as etapas empilhadas).
+// "Colunas" (o Kanban de sempre) e "Lista" (todos os contatos numa lista só).
 const FunilViewToggle = ({ mode, onChange }: { mode: 'colunas' | 'lista', onChange: (m: 'colunas' | 'lista') => void }) => (
   <div className="flex items-center bg-white/5 border border-white/10 rounded-xl p-0.5 shrink-0" role="group" aria-label="Modo de exibição do funil">
     <button
@@ -14604,15 +14649,20 @@ const FunilViewToggle = ({ mode, onChange }: { mode: 'colunas' | 'lista', onChan
   </div>
 );
 
-// Seção de UMA etapa na vista em LISTA do funil: cabeçalho (cor + nome + total de
-// leads + aguardando resposta) e os cards empilhados embaixo. Reaproveita os MESMOS
-// cards das colunas (KanbanCard no mobile, KanbanCardLegacy no desktop) e o mesmo
-// arrastar-e-soltar: a seção é alvo de drop com o id da etapa, igual à coluna, e os
-// leads entram no mesmo SortableContext — clicar abre a conversa do mesmo jeito.
-// Mostra 50 por etapa; "Carregar mais" mostra mais 50 (igual às colunas).
-const FunilListaEtapa = ({
-  stage,
+// Vista em LISTA do funil: UMA lista única e MISTURADA com os contatos de todas
+// as etapas visíveis, já na ordem GLOBAL do "Ordenar" (a lista chega pronta de
+// listaUnicaLeads — padrão: última mensagem, mais recente primeiro; só agrupa
+// por etapa quando o critério escolhido é "Por etapa"). NÃO há seção por etapa:
+// cada card mostra a etapa dele no selo (stageBadge, cor + nome). Reaproveita
+// os MESMOS cards das colunas (KanbanCard no mobile, KanbanCardLegacy no
+// desktop) e o mesmo arrastar-e-soltar: todos os cards ficam num único
+// SortableContext e o onDragEnd do funil resolve a etapa de destino pelo card
+// sobre o qual soltou — soltar sobre um card de outra etapa move o lead pra
+// etapa dele. Clicar abre a conversa do mesmo jeito. Paginação global de 50 em
+// 50 ("Carregar mais"), igual ao padrão das colunas.
+const FunilListaUnica = ({
   leads,
+  etapaDoLead,
   onLeadClick,
   selectedLeadId,
   selectionMode,
@@ -14621,8 +14671,8 @@ const FunilListaEtapa = ({
   onDeleteLead,
   cardVariant,
 }: {
-  stage: FunnelStage,
   leads: Lead[],
+  etapaDoLead: (l: Lead) => FunnelStage | null,
   onLeadClick: (l: Lead) => void,
   selectedLeadId?: string,
   selectionMode?: boolean,
@@ -14634,41 +14684,39 @@ const FunilListaEtapa = ({
   const [limite, setLimite] = useState(50);
   const leadsVisiveis = leads.slice(0, limite);
   const restantes = Math.max(0, leads.length - limite);
-  const { setNodeRef } = useSortable({ id: stage.id, data: { type: 'column', stageId: stage.id } });
   const CardComp = cardVariant === 'legacy' ? KanbanCardLegacy : KanbanCard;
   const waitingCount = leads.filter(l => Boolean(l.waitingSince) || (l.lastMessageDirection === 'incoming' && Boolean(l.lastClientMessageAt || l.lastMessageAt))).length;
 
   return (
     <section className="shrink-0">
       <div className="flex items-center gap-1.5 px-1 py-1">
-        <span className="w-2.5 h-2.5 rounded-full shrink-0 border border-white/20" style={{ backgroundColor: stage.color || '#4cc9f0' }} />
-        <h3 className="text-[11px] font-black uppercase tracking-wider text-white/90 truncate">{stage.name}</h3>
+        <h3 className="text-[11px] font-black uppercase tracking-wider text-white/90 truncate">Todos os contatos</h3>
         <span className="text-[10px] font-bold text-white/50 px-1.5 py-0.5 rounded-md bg-white/5 shrink-0">{leads.length}</span>
         {waitingCount > 0 && (
-          <span className="flex items-center gap-1 text-[9px] font-black text-red-300 bg-red-500/25 border border-red-500/40 px-1.5 py-0.5 rounded-full animate-pulse shrink-0" title={`${waitingCount} lead(s) aguardando resposta nesta etapa`}>
+          <span className="flex items-center gap-1 text-[9px] font-black text-red-300 bg-red-500/25 border border-red-500/40 px-1.5 py-0.5 rounded-full animate-pulse shrink-0" title={`${waitingCount} lead(s) aguardando resposta`}>
             <span className="w-1.5 h-1.5 rounded-full bg-red-400 animate-ping" />
             <span>{waitingCount}</span>
           </span>
         )}
       </div>
-      <div
-        ref={setNodeRef}
-        className="bg-white/[0.02] border border-white/5 claro:bg-slate-200/70 claro:border-slate-300/70 claro:shadow-none rounded-xl p-1.5 flex flex-col gap-1.5 shadow-inner transition-all"
-        style={stage.color ? { borderTopColor: stage.color, borderTopWidth: "3px" } : undefined}
-      >
+      <div className="bg-white/[0.02] border border-white/5 claro:bg-slate-200/70 claro:border-slate-300/70 claro:shadow-none rounded-xl p-1.5 flex flex-col gap-1.5 shadow-inner transition-all">
         <SortableContext items={leadsVisiveis.map(l => l.id)} strategy={verticalListSortingStrategy}>
-          {leadsVisiveis.map(lead => (
-            <CardComp
-              key={lead.id}
-              lead={lead}
-              onClick={() => onLeadClick(lead)}
-              isSelected={selectedLeadId === lead.id}
-              selectionMode={selectionMode}
-              isChecked={!!selectedLeadIds?.has(lead.id)}
-              onToggleSelected={() => onToggleLeadSelected?.(lead.id)}
-              onDelete={() => onDeleteLead?.(lead)}
-            />
-          ))}
+          {leadsVisiveis.map(lead => {
+            const st = etapaDoLead(lead);
+            return (
+              <CardComp
+                key={lead.id}
+                lead={lead}
+                stageBadge={st ? { name: st.name, color: st.color } : null}
+                onClick={() => onLeadClick(lead)}
+                isSelected={selectedLeadId === lead.id}
+                selectionMode={selectionMode}
+                isChecked={!!selectedLeadIds?.has(lead.id)}
+                onToggleSelected={() => onToggleLeadSelected?.(lead.id)}
+                onDelete={() => onDeleteLead?.(lead)}
+              />
+            );
+          })}
         </SortableContext>
 
         {restantes > 0 && (
@@ -14682,7 +14730,7 @@ const FunilListaEtapa = ({
         )}
 
         {leads.length === 0 && (
-          <p className="text-[10px] font-bold uppercase tracking-widest text-white/30 text-center py-3">Sem contatos nesta etapa</p>
+          <p className="text-[10px] font-bold uppercase tracking-widest text-white/30 text-center py-3">Sem contatos para mostrar</p>
         )}
       </div>
     </section>
@@ -14864,9 +14912,12 @@ const KanbanColumn = ({
   );
 };
 
-const KanbanCard = ({ lead, onClick, isSelected, isDragging, selectionMode, isChecked, onToggleSelected, onDelete }: {
+const KanbanCard = ({ lead, onClick, isSelected, isDragging, selectionMode, isChecked, onToggleSelected, onDelete, stageBadge }: {
   key?: any, lead: Lead, onClick?: () => void, isSelected?: boolean, isDragging?: boolean,
   selectionMode?: boolean, isChecked?: boolean, onToggleSelected?: () => void, onDelete?: () => void,
+  // Selo da etapa (cor + nome): só a vista em LISTA passa, porque nela os
+  // contatos de todas as etapas ficam misturados. Nas colunas fica sem selo.
+  stageBadge?: { name: string, color?: string | null } | null,
 }) => {
   const { setPrefilledCustomer, setActiveTab } = React.useContext(AppContext)!;
   const cardClientName = (lead.contactName || (!isPhoneLike(lead.fullName) ? lead.fullName : '') || lead.whatsappName || lead.fullName || lead.phone || 'Cliente').trim();
@@ -14985,6 +15036,16 @@ const KanbanCard = ({ lead, onClick, isSelected, isDragging, selectionMode, isCh
                       • R$ {Number(lead.estimatedValue).toFixed(2).replace('.', ',')}
                     </span>
                   )}
+                </span>
+              </div>
+            )}
+
+            {/* Selo da etapa (só na vista em lista, onde os contatos se misturam) */}
+            {stageBadge && (
+              <div className="mb-1 flex items-center gap-1">
+                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-white/5 border border-white/10 text-white/60 font-bold text-[9px] tracking-tight truncate max-w-full" title={`Etapa: ${stageBadge.name}`}>
+                  <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: stageBadge.color || '#4cc9f0' }} />
+                  <span className="truncate">{stageBadge.name}</span>
                 </span>
               </div>
             )}
