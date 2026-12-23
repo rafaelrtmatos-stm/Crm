@@ -42,6 +42,7 @@ import {
   Eye,
   EyeOff,
   AlertCircle,
+  MapPin,
   ShieldCheck,
   Key,
   Bot,
@@ -1677,6 +1678,11 @@ export default function App() {
   });
   const [showPassword, setShowPassword] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  // Estado do bloqueio por localizacao no login (regra do PR #166): 'prompt' = o navegador
+  // ainda pode mostrar o popup nativo de permissao; 'denied' = a pessoa ja negou antes e o
+  // navegador NAO mostra o popup de novo — nesse caso a tela mostra o passo a passo de como
+  // liberar naquele navegador, em vez do aviso generico que deixava a pessoa sem saida.
+  const [geoBloqueio, setGeoBloqueio] = useState<'prompt' | 'denied' | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [rememberMe, setRememberMe] = useState(() => {
     return localStorage.getItem('rpro_remember_me') === 'true';
@@ -1730,6 +1736,42 @@ export default function App() {
         { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 }
       );
     });
+  };
+
+  // Consulta o estado REAL da permissao de geolocalizacao neste navegador, sem disparar o
+  // pedido: 'granted' (liberada), 'denied' (negada — o navegador nao mostra o popup de novo)
+  // ou 'prompt' (ainda nao decidiu — o popup nativo ainda pode aparecer num novo pedido).
+  // Navegador sem Permissions API (ex.: Safari antigo): devolve 'prompt', e a tela cai no
+  // fluxo do botao que dispara o pedido de novo.
+  const consultarPermissaoGeo = async (): Promise<'granted' | 'denied' | 'prompt'> => {
+    try {
+      if (!navigator.permissions?.query) return 'prompt';
+      const status = await navigator.permissions.query({ name: 'geolocation' as PermissionName });
+      if (status.state === 'granted' || status.state === 'denied') return status.state;
+      return 'prompt';
+    } catch {
+      return 'prompt';
+    }
+  };
+
+  // Navegador + sistema da pessoa, pra mostrar o passo a passo certo de como liberar a
+  // localizacao quando ela esta negada (mesma deteccao por user-agent do describeDevice).
+  const detectarAmbienteGeo = (): { navegador: 'edge' | 'chrome' | 'firefox' | 'safari' | 'outro'; ehWindows: boolean } => {
+    const ua = navigator.userAgent;
+    let navegador: 'edge' | 'chrome' | 'firefox' | 'safari' | 'outro' = 'outro';
+    if (/edg\//i.test(ua)) navegador = 'edge';
+    else if (/firefox\//i.test(ua)) navegador = 'firefox';
+    else if (/chrome\//i.test(ua)) navegador = 'chrome';
+    else if (/safari\//i.test(ua)) navegador = 'safari';
+    return { navegador, ehWindows: /windows/i.test(ua) };
+  };
+
+  // Quando o login de nao-admin falha na localizacao, descobre o estado real da permissao e
+  // liga o painel de orientacao da tela de login (prompt x denied), em vez de deixar so o
+  // aviso generico. A REGRA nao muda: sem localizacao autorizada, o login nao completa.
+  const registrarBloqueioGeo = async () => {
+    const estado = await consultarPermissaoGeo();
+    setGeoBloqueio(estado === 'denied' ? 'denied' : 'prompt');
   };
 
   // So dispara o pedido de localizacao se o usuario AINDA NAO tinha aceitado antes nesse
@@ -2457,6 +2499,7 @@ export default function App() {
   const handlePasswordLogin = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     setAuthError(null);
+    setGeoBloqueio(null);
     setIsSubmitting(true);
 
     const trimmedEmail = loginEmail.trim().toLowerCase();
@@ -2764,6 +2807,7 @@ export default function App() {
           if (!geoComissao) {
             try { localStorage.setItem('rpro_geo_permission', 'denied'); } catch { /* ignora */ }
             setAuthError('Para entrar é obrigatório autorizar a localização do aparelho. Toque em "Permitir" quando o navegador pedir. Se você já negou antes, libere a localização nas configurações do navegador para este site e tente de novo.');
+            await registrarBloqueioGeo();
             setIsSubmitting(false);
             return;
           }
@@ -2805,6 +2849,7 @@ export default function App() {
         if (!geoObrigatoria) {
           try { localStorage.setItem('rpro_geo_permission', 'denied'); } catch { /* ignora */ }
           setAuthError('Para entrar no sistema é obrigatório autorizar a localização do aparelho. Toque em "Permitir" quando o navegador pedir. Se você já negou antes, libere a localização nas configurações do navegador para este site e tente de novo.');
+          await registrarBloqueioGeo();
           setIsSubmitting(false);
           return;
         }
@@ -3285,6 +3330,68 @@ export default function App() {
                 <span className="leading-relaxed text-[11px]">{authError}</span>
               </div>
             )}
+
+            {/* Painel de orientacao quando o login trava na localizacao (regra do PR #166).
+                Sem esse painel, quem ja tinha negado a permissao caia num beco: o navegador
+                nao mostra o popup de novo e o aviso generico nao dizia onde liberar. */}
+            {geoBloqueio && (() => {
+              const { navegador, ehWindows } = detectarAmbienteGeo();
+              const passosNavegador =
+                navegador === 'firefox'
+                  ? 'No Firefox: toque no cadeado ao lado do endereço do site (no alto da tela) → "Conexão segura" → "Mais informações" → aba "Permissões" → em "Acessar sua localização", desmarque "Usar padrão" e marque "Permitir".'
+                  : navegador === 'safari'
+                    ? 'No Safari: menu Safari → "Ajustes para este site" → em "Localização", escolha "Permitir". No iPhone/iPad: Ajustes → Privacidade → Serviços de Localização → deixe ligado e permita o Safari/navegador.'
+                    : 'No Chrome/Edge: toque no cadeado (ou no ícone de ajustes) ao lado do endereço do site, no alto do navegador → "Configurações do site" (ou "Permissões para este site") → "Localização" → marque "Permitir".';
+              return (
+                <div className="p-3 rounded-xl bg-amber-950/40 border border-amber-600/40 text-amber-100 text-xs font-medium space-y-2.5 animate-in fade-in slide-in-from-top-1 duration-200 shadow-lg shadow-amber-950/30">
+                  <div className="flex items-start gap-2">
+                    <MapPin size={15} className="shrink-0 text-amber-400 mt-0.5" />
+                    <span className="leading-relaxed text-[11px] font-bold">
+                      {geoBloqueio === 'prompt'
+                        ? 'Falta só autorizar a localização deste aparelho.'
+                        : 'A localização deste site está bloqueada no navegador.'}
+                    </span>
+                  </div>
+                  {geoBloqueio === 'prompt' ? (
+                    <>
+                      <p className="leading-relaxed text-[11px] text-amber-200/90">
+                        Toque no botão abaixo: o navegador vai mostrar o pedido de localização — toque em <strong>"Permitir"</strong> para entrar.
+                      </p>
+                      <button
+                        type="button"
+                        disabled={isSubmitting}
+                        onClick={() => { void handlePasswordLogin(); }}
+                        className="w-full h-9 bg-amber-500 hover:bg-amber-400 active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed text-amber-950 font-bold text-[11px] uppercase tracking-wider rounded-lg transition-all flex items-center justify-center gap-2 cursor-pointer"
+                      >
+                        <MapPin size={14} />
+                        <span>Permitir localização e entrar</span>
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <p className="leading-relaxed text-[11px] text-amber-200/90">
+                        Você (ou alguém neste aparelho) já negou a localização antes, então o navegador não pergunta de novo. Libere seguindo estes passos e depois toque em tentar de novo — não precisa fechar nem recarregar a página:
+                      </p>
+                      <p className="leading-relaxed text-[11px] text-amber-200/90">{passosNavegador}</p>
+                      {ehWindows && (
+                        <p className="leading-relaxed text-[11px] text-amber-200/90">
+                          No Windows, confira também: Configurações → Privacidade e segurança → Localização → deixe "Serviços de localização" LIGADO e permita que os aplicativos/navegador acessem a localização.
+                        </p>
+                      )}
+                      <button
+                        type="button"
+                        disabled={isSubmitting}
+                        onClick={() => { void handlePasswordLogin(); }}
+                        className="w-full h-9 bg-amber-500 hover:bg-amber-400 active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed text-amber-950 font-bold text-[11px] uppercase tracking-wider rounded-lg transition-all flex items-center justify-center gap-2 cursor-pointer"
+                      >
+                        <MapPin size={14} />
+                        <span>Já liberei, tentar de novo</span>
+                      </button>
+                    </>
+                  )}
+                </div>
+              );
+            })()}
 
             {/* Submit Button */}
             <button
