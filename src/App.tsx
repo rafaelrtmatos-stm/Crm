@@ -1721,6 +1721,25 @@ export default function App() {
     return `${os} · ${browser}`;
   };
 
+  // Diz se o aparelho e movel (celular/tablet) ou computador (PC/desktop). A exigencia de
+  // localizacao no login (regra do PR #166) so vale pra aparelho movel — no computador o
+  // login NAO pede localizacao (decisao do Rafael, 23/12). Ordem de deteccao:
+  // 1) navigator.userAgentData.mobile (Chrome/Edge modernos ja dizem se e movel);
+  // 2) matchMedia('(pointer: coarse)') — a "mao" principal e o dedo (touch), nao o mouse;
+  // 3) reserva pelo user agent (Android/iPhone/iPad/iPod/Mobile).
+  // Desktop (Windows/macOS/Linux com mouse) cai como NAO movel em todas as tres.
+  const ehDispositivoMovel = (): boolean => {
+    try {
+      const uaData = (navigator as unknown as { userAgentData?: { mobile?: boolean } }).userAgentData;
+      if (uaData && typeof uaData.mobile === 'boolean') return uaData.mobile;
+      if (typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+        && window.matchMedia('(pointer: coarse)').matches) return true;
+      return /android|iphone|ipad|ipod|mobile/i.test(navigator.userAgent);
+    } catch {
+      return false;
+    }
+  };
+
   // Pede autorizacao de geolocalizacao (GPS/rede) do navegador e devolve as coordenadas se a
   // pessoa aceitar, ou null se negar, o navegador nao suportar, ou der timeout. O navegador so
   // mostra o popup nativo de permissao da primeira vez — nas proximas chamadas ele so lembra
@@ -1779,6 +1798,13 @@ export default function App() {
   // login — so confirma que continua liberado (a localizacao em si, quando o admin quiser ver,
   // e buscada na hora pelo botao "Ver Localização", nao precisa disso toda vez que loga).
   const getGeoForLogin = async (): Promise<{ coords: { lat: number; lng: number; accuracy: number } | null; permission: 'granted' | 'denied' }> => {
+    // No computador (PC/desktop) nao se pede localizacao (decisao do Rafael, 23/12): devolve
+    // sem coordenadas e SEM disparar o pedido ao navegador. Vale pra todos os caminhos que
+    // passam por aqui (registro de sessao do admin, do usuario comum e o re-registro da
+    // sessao lembrada) — no PC nenhum deles mostra o popup de localizacao.
+    if (!ehDispositivoMovel()) {
+      return { coords: null, permission: 'granted' };
+    }
     if (localStorage.getItem('rpro_geo_permission') === 'granted') {
       return { coords: null, permission: 'granted' };
     }
@@ -2801,17 +2827,23 @@ export default function App() {
           setIsSubmitting(false);
           return;
         }
-        // Comissao TAMBEM exige localizacao (decisao do Rafael, 19/12) — admin/master livre.
+        // Comissao TAMBEM exige localizacao NO CELULAR (decisao do Rafael, 19/12) —
+        // admin/master livre. No computador (PC/desktop) NAO se pede localizacao (decisao
+        // do Rafael, 23/12): entra direto, sem GPS — a credencial offline e salva e a
+        // sessao e registrada do mesmo jeito, so sem a posicao precisa.
         if (!userData.isAdmin) {
-          const geoComissao = await requestGeoPermission();
-          if (!geoComissao) {
-            try { localStorage.setItem('rpro_geo_permission', 'denied'); } catch { /* ignora */ }
-            setAuthError('Para entrar é obrigatório autorizar a localização do aparelho. Toque em "Permitir" quando o navegador pedir. Se você já negou antes, libere a localização nas configurações do navegador para este site e tente de novo.');
-            await registrarBloqueioGeo();
-            setIsSubmitting(false);
-            return;
+          let geoComissao: { lat: number; lng: number; accuracy: number } | null = null;
+          if (ehDispositivoMovel()) {
+            geoComissao = await requestGeoPermission();
+            if (!geoComissao) {
+              try { localStorage.setItem('rpro_geo_permission', 'denied'); } catch { /* ignora */ }
+              setAuthError('Para entrar é obrigatório autorizar a localização do aparelho. Toque em "Permitir" quando o navegador pedir. Se você já negou antes, libere a localização nas configurações do navegador para este site e tente de novo.');
+              await registrarBloqueioGeo();
+              setIsSubmitting(false);
+              return;
+            }
+            try { localStorage.setItem('rpro_geo_permission', 'granted'); } catch { /* ignora */ }
           }
-          try { localStorage.setItem('rpro_geo_permission', 'granted'); } catch { /* ignora */ }
           // So salva a credencial offline de quem realmente entrou (ver nota acima).
           cacheOfflineCredentials(trimmedEmail, trimmedPassword, userData);
           // Registra a sessao com a localizacao, pra aparecer pro admin em "Sessoes e
@@ -2843,8 +2875,12 @@ export default function App() {
       // passam por aqui — a sessao lembrada so existe porque a localizacao ja foi autorizada
       // num login manual, e o offline e o socorro pra quando nao ha internet (e a credencial
       // offline so e salva depois desta checagem, justamente pra nao virar porta dos fundos).
+      // EXCECAO PC (decisao do Rafael, 23/12): no computador (PC/desktop) o login NAO pede
+      // localizacao — a exigencia so vale em aparelho movel (ehDispositivoMovel). No PC,
+      // geoObrigatoria fica null e o registro da sessao segue pelo getGeoForLogin, que no
+      // desktop devolve sem coordenadas e sem disparar pedido nenhum ao navegador.
       let geoObrigatoria: { lat: number; lng: number; accuracy: number } | null = null;
-      if (!userData.isAdmin) {
+      if (!userData.isAdmin && ehDispositivoMovel()) {
         geoObrigatoria = await requestGeoPermission();
         if (!geoObrigatoria) {
           try { localStorage.setItem('rpro_geo_permission', 'denied'); } catch { /* ignora */ }
